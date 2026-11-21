@@ -210,7 +210,23 @@ Triangles split 4:1 in both. **Smooth** (0–100%) is a localized form fillet
 that modifies the geometry of corners, edges, spike tips, and concave inner
 joints without inflating flat face interiors or multiplying openings when
 Subdivide is None:
-- When **Subdivide is None (`subdiv = 0`)**, Smooth runs directly in the
+- When **Subdivide is None (`subdiv = 0`)** on a **convex shape with Centre
+  openings or none**, Smooth is a form the shell moves onto
+  (`src/solid/form.js`). The shell is laid out on the plain faces (borders,
+  openings, rim roundovers, both skins), then every vertex moves along its ray
+  from the centre onto the rolling-ball form $K_R \oplus B_R$: the solid inset
+  by $R = s \cdot r_{\text{in}}$ and grown by a ball of the same radius. Face
+  interiors stay flat and in place; edges are cylinder strips and corners
+  sphere patches that meet tangentially, including at corners of four or more
+  faces. $R$ stops at 99% of the nearest face's distance, where the form is
+  close to the ball inscribed in those faces. Openings keep their place as seen from the centre and move in with
+  the surface, so they get smaller in millimetres as Smooth rises; Border is
+  reported as laid out. Rounding adds its millimetres to $R$ and still rounds
+  the rims. The inner skin is the outer form scaled (Scaled walls), or the
+  same inset body with a ball of $R - \text{wall}$ (Even walls; the plain
+  sharp inner faces while $R \le \text{wall}$).
+- When **Subdivide is None** on a **spiked shape**, or with **Straight or
+  Through** openings, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with
   cylindrical fillet strips, and concave spike valleys with concave circular

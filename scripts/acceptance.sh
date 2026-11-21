@@ -5,8 +5,8 @@
 # Draft/Fine on the default solid (2) + jittered random (1) + 3 random
 # seeds × Draft/Fine (6) + M5 irregular extremes (8) = 77, plus rounding,
 # truncate, split halves, subdiv+rounding, spike, the dual / ellipse
-# ring-ball cases, normal-axis and through openings, and Scaled walls (every other
-# case builds Even walls, the default). Count is EXPECTED below.
+# ring-ball cases, normal-axis and through openings, Smooth as a form, and Scaled
+# walls (every other case builds Even walls, the default). Count is EXPECTED below.
 #
 # Requires: node, and .venv with prototype/requirements.txt installed.
 set -euo pipefail
@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=128
+EXPECTED=131
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -249,6 +249,18 @@ emitHollowOpen("cube_soften50_rounding15__hollow_open.stl", {
 });
 emitHollowOpen("sphere_spike__hollow_open.stl", {
   base: "sphere", spike: 1.4, filletMm: 1.5,
+});
+
+// Smooth as a form (convex shapes): a corner of four faces at full Smooth
+// on a thick Even wall, Scaled walls with Rounding, and an irregular hull.
+emitHollowOpen("cuboctahedron_soften100_wall63__hollow_open.stl", {
+  base: "cuboctahedron", soften: 100, wallMm: 6.3, borderFraction: 0.36, filletMm: 4.5,
+});
+emitHollowOpen("icosidodeca_soften60_scaled_rounding1__hollow_open.stl", {
+  base: "icosidodeca", soften: 60, wallMode: "scaled", roundingMm: 1, borderFraction: 0.36,
+});
+emitHollowOpen("random_soften40__hollow_open.stl", {
+  base: "random", soften: 40,
 });
 
 // Dual + ellipse openings — the ring-ball family.

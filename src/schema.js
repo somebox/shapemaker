@@ -285,9 +285,11 @@ export const CONTROL_DEFS = [
     inertWhen: (s) => !(s.subdiv > 0),
   },
   {
-    // Polygonal subdivision fairing: softens corners, ridges, and concave
-    // spike valleys into flowing surfaces; auto-refines when Subdivide is
-    // None so dragging Smooth works directly on any shape.
+    // Rounds the overall form. Convex shapes with Subdivide None move onto
+    // a rolling-ball form (solid/form.js): flat faces stay, edges and
+    // corners round, up to a ball at 100. Spiked shapes and Straight /
+    // Through openings fillet in the solidifier; subdivided shapes project
+    // onto the rounded parent (subdivide.js).
     key: "soften",
     group: "shape",
     label: "Smooth",

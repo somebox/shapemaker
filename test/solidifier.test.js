@@ -479,21 +479,25 @@ describe("edge rounding with subdivision", () => {
 
     // Small physical roundingMm on a smoothed closed cube must not jump to the
     // full face allowance, and metrics.roundingMm reports only physical rounding.
+    // On a convex shape Smooth is a form (solid/form.js) and Rounding adds its
+    // millimetres to the form's radius, so neither slider hides the other.
     clearPipelineCache();
     const smoothOnly = compile({ base: "cube", depth: "solid", openings: false, soften: 50, roundingMm: 0 });
     const smoothPlusSmall = compile({ base: "cube", depth: "solid", openings: false, soften: 50, roundingMm: 1.5 });
     assert.ok(Math.abs(smoothPlusSmall.metrics.roundingMm.max - 1.5) < 1e-6);
-    assert.ok(Math.abs(smoothPlusSmall.metrics.volumeMm3 - smoothOnly.metrics.volumeMm3) < 1e-6);
+    assert.ok(
+      Math.abs(smoothPlusSmall.metrics.formRadiusMm - smoothOnly.metrics.formRadiusMm - 1.5) < 1e-9,
+    );
+    assert.ok(smoothPlusSmall.metrics.volumeMm3 < smoothOnly.metrics.volumeMm3);
 
-    // Smooth affects only the outer shape geometry and never contracts the
-    // openings or alters their border widths.
+    // Smooth keeps the border as laid out on the plain face. The opening
+    // keeps its place as seen from the centre and moves in with the surface,
+    // so it is smaller in millimetres (test/form.test.js).
     clearPipelineCache();
     const open0 = compile({ base: "cube", soften: 0 });
     const open80 = compile({ base: "cube", soften: 80 });
     assert.equal(open80.validation.ok, true);
-    assert.ok(
-      Math.abs(open80.metrics.openingMinDiameterMm - open0.metrics.openingMinDiameterMm) < 1e-9,
-    );
+    assert.ok(open80.metrics.openingMinDiameterMm < open0.metrics.openingMinDiameterMm);
     assert.ok(
       Math.abs(open80.metrics.borderMm.min - open0.metrics.borderMm.min) < 1e-9,
     );

@@ -377,3 +377,124 @@ before and after implementation:
    - Run the full unit suite (`npm test`) and Python mesh acceptance matrix
      (`bash scripts/acceptance.sh`) for watertightness, winding, and zero
      self-intersections; update `docs/SPEC.md`.
+
+## 6. Form-first Smooth on convex shapes (stage 1)
+
+Decided 2026-11-21, after reviewing PR #4. Built on branch
+`claude/smooth-form-first`, on top of PR #4.
+
+### 6.1 Why
+
+Smooth at `subdiv = 0` shared one fillet pass with Rounding
+(`r = max(rRound, rSmooth)`), bounded by 88% of the border. Two limits
+followed, and neither can be tuned away inside that pass:
+
+- **Range.** An opening is a centroid scale of its face, so its clearance at
+  a face corner shrinks in the same proportion as the strips grow. A fillet
+  that only widens toward corners gains about `filletMm · (1/sin(γ/2) − 1)`,
+  1.5 mm on a Stella octangula face.
+- **Corners of four or more faces.** No one ball is tangent to four faces of
+  two kinds, so the corner cap was a stitched blend. It folded 36° on the
+  cuboctahedron and 26° on the icosidodecahedron.
+
+### 6.2 What changed
+
+`src/solid/form.js` holds the form and `buildShell` uses it when Smooth is on,
+the skeleton is convex, and openings are Centre or off.
+
+1. **Lay out** the shell on the plain faces exactly as at Smooth 0: borders,
+   openings, rim roundovers, both skins.
+2. **Move** every vertex along its ray from the centre onto the form
+   $K_R \oplus B_R$, where $K_R = \bigcap \{n \cdot x \le d - R\}$ and
+   $R = s \cdot r_{\text{in}} + \text{roundingMm}$, capped at
+   $0.99\,r_{\text{in}}$.
+
+Moving along rays keeps the order of the layout around every face, so the
+mesh keeps its structure and neither skin can fold over itself.
+
+**Ray exit, closed form.** $K_R$'s corners, edges and face adjacency come from
+the hull of its planes' dual points (`insetBody`), recomputed for each $R$
+because faces drop out of the inset body (the cuboctahedron's triangles past
+$R = 0.56\,a$). The form is the union of a flat patch per face, a cylinder
+per edge and a sphere per corner, all inside it, so the exit along a ray is
+the largest exit over the pieces. `ballForm.exit` walks from a hint to the
+piece the ray leaves through and checks it exactly; it agrees with the full
+search to $10^{-9}$ on every base tested. The first attempt, Dykstra's
+projection per vertex (`projectOntoInset`), took 59 s on the default shape.
+
+**Sampling.** The plain layout gets vertices where the form bends: the
+form's normal may turn at most `75° / edgeDiv` (5° to 15°) between
+neighbours. Edges gain samples near corners, and each band between a face's
+boundary and its opening gains rings. Quads are split after the move, along
+the diagonal that folds away from the centre.
+
+**Rounding.** A Rounding strip laid on the plain edge and then moved would
+sit below the form, a groove along every edge (about 1 mm deep for 3 mm of
+Rounding under a 14 mm form radius on a cube; calculated, not built). So
+Rounding adds to the form's radius. The rim roundovers are laid out plain,
+then each point is placed along its ray between the two formed skins, by its
+depth below the face as a share of the plain wall there. That keeps a
+roundover tangent to both skins.
+
+**Walls.** Scaled: the inner skin is the outer form scaled. Even: the outer
+form moved in by the wall is the same inset body with a ball of $R -$ wall,
+so the wall is exact; while $R \le$ wall the inner skin keeps its plain,
+sharp faces.
+
+### 6.3 Measured (Ø100, Detail Normal, Even walls, openings on)
+
+Deepest dent: the largest fold toward the inside between neighbouring
+outer-skin triangles, counting only dents deeper than 0.02 mm.
+
+| Shape, Smooth | Fillet pass (PR #4) | Form-first |
+|---|---|---|
+| cuboctahedron, 100% | 35.9°, 43,392 triangles, 9 ms | 3.8°, 14,592 triangles, 4 ms |
+| icosidodecahedron, 100% | 26.3°, 108,480 triangles, 31 ms | 5.3°, 25,200 triangles, 7 ms |
+| cube, 100% | 9.6°, 20,448 triangles, 6 ms | 0°, 6,720 triangles, 2 ms |
+| icosidodecahedron, 30% | 28.6°, 40,800 triangles, 10 ms | 2.6°, 46,080 triangles, 14 ms |
+| random hull (24 points), 40% | 90°, 3.1 mm deep | 0.17 mm deep |
+
+Reach at 100%: the open cube's corner comes in from 50 mm to 29.1 mm (the
+fillet pass stopped at 43.6 mm). Its opening goes from 36.9 mm to 31.2 mm
+across.
+
+Every state outside this path builds the same bytes as PR #4 (74 states
+compared, including all bases at Smooth 0).
+
+A sweep of 400 random states (all bases, Distort, Truncate, Dual, both wall
+modes, Rounding, Detail) left 379 that build cleanly at Smooth 0. With
+Smooth on, the fillet pass threw or crossed itself on 43 of them. Form-first
+failed on one, since fixed: a rim roundover placed by the nominal wall came
+out under the inner skin where an Even wall runs deep beside a distorted
+corner. Roundovers now sit between the two formed skins by their share of
+the plain wall under their own ray.
+
+QuickHull does not always return a closed hull for the dual of a globe (large
+coplanar groups at the poles). `insetBody` retries on turned and scaled
+copies of the points, and the shaper steps the radius down by up to 0.5%.
+If no form is found the build keeps the fillet pass.
+
+### 6.4 Decisions and their costs
+
+- **Openings follow the surface.** They keep their place as seen from the
+  centre and get smaller in millimetres. PR #4 kept them unchanged in
+  millimetres; that promise holds only on the fillet path now. Keeping the
+  millimetre size on a form would mean laying the opening out larger to
+  compensate.
+- **Smooth 100% is a ball** inscribed in the nearest faces, so a cube shrinks
+  from 100 mm across corners to 58 mm. Size still names the plain solid.
+- **Rounding and Smooth add** on outer edges. With Smooth at its cap,
+  Rounding only rounds the rims.
+- **Even-wall openings** keep the plain layout's inner rim and move it onto
+  the inner form, so results are continuous from Smooth 0.
+
+### 6.5 Not done
+
+- **Spiked shapes** keep the fillet pass. A form for them needs a definition
+  of the valleys between spikes that does not depend on the mesh.
+- **Straight and Through openings** keep the fillet pass.
+- **Subdivide Once / Twice** still projects the skeleton
+  (`subdivideSkeleton`). The same form could replace that projection.
+- **Thin sliver triangles** remain beside sharp face corners on irregular
+  hulls (rays crowd there). They are under 0.2 mm deep.
+- **Limits** (`roundingMmMax`) are still sized for the fillet pass.

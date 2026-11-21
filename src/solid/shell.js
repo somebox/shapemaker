@@ -24,6 +24,7 @@ import { faceFrames } from "../faceframe.js";
 import { assertMeshInvariants, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
 import { buildEdgeRounding } from "./edgeround.js";
+import { smoothShaper } from "./form.js";
 import { subtractAll } from "./csg.js";
 import { polysNear, surfacePolys, throughCutter, throughDepth } from "./through.js";
 
@@ -270,12 +271,41 @@ export function buildShell(skeleton, opts) {
   const roundingActive = roundingMm > rEps;
   const smoothFrac = Math.min(1, Math.max(0, (soften ?? 0) / 100));
   const smoothActive = smoothFrac > 1e-6 && !skeleton.macroFaceId;
-  const stage2Active = roundingActive || smoothActive;
+  // Smooth on a convex shape is a form: the shell is laid out below on the
+  // plain faces and every vertex then moves onto the form (solid/form.js).
+  // Spiked shapes and Straight / Through openings keep the fillet path.
+  const shaper = smoothActive && (!openings || openingAxis === "center")
+    ? smoothShaper(skeleton, frames, {
+        smoothFrac,
+        roundingMm: roundingActive ? roundingMm : 0,
+        edgeDiv,
+        hollow: depth === "hollow",
+        even,
+        wallMm,
+        scale: s,
+      })
+    : null;
+  const stage2Active = !shaper && (roundingActive || smoothActive);
 
   const verts = [];
+  /** Per vertex, for the shaper: 0 outer skin, 1 inner skin, 2 inside the wall. */
+  const kinds = [];
+  /** Per vertex inside the wall: its face, and the plain wall's depth under it. */
+  const kindFace = [];
+  const kindWall = [];
+  /** Classify the vertex about to be pushed. */
+  const tag = (kind, fi = 0, wall = 0) => {
+    if (!shaper) return;
+    kinds[verts.length] = kind;
+    kindFace[verts.length] = fi;
+    kindWall[verts.length] = wall;
+  };
+  /** Form-first quads (a, b, c, d, face): split once their corners have moved. */
+  const formQuads = [];
   /** Skeleton-corner weights per outer vertex (Even walls only). */
   const hosts = [];
   for (let i = 0; i < nCorners; i++) {
+    tag(0);
     verts.push([corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]]);
     if (even) hosts.push([[i, 1]]);
   }
@@ -283,16 +313,19 @@ export function buildShell(skeleton, opts) {
   // One shared subdivision per polyhedron edge: both faces index the same
   // points, so neighbours meet exactly — no cracks, no T-junctions.
   // (With Stage-2 rounding the strips own the per-edge sampling instead.
-  // Through faces are plain polygons: the cutter carries its own sampling.)
+  // Through faces are plain polygons: the cutter carries its own sampling.
+  // A form adds samples where it bends, so each edge has its own count.)
   const edgeExtra = new Map();
   const ts = edgeInteriorFractions(edgeDiv);
   if (!stage2Active && !through) {
     for (const [a, b] of edgeList(faces)) {
       const A = verts[a], B = verts[b];
       const idx = [];
-      for (let t = 0; t < ts.length; t++) {
-        const u = ts[t];
+      const us = shaper ? shaper.edgeFractions(A, B) : ts;
+      for (let t = 0; t < us.length; t++) {
+        const u = us[t];
         idx.push(verts.length);
+        tag(0);
         verts.push([
           A[0] + (B[0] - A[0]) * u,
           A[1] + (B[1] - A[1]) * u,
@@ -406,6 +439,7 @@ export function buildShell(skeleton, opts) {
   if (depth === "hollow") {
     baseI = verts.length;
     for (let i = 0; i < nOuter; i++) {
+      tag(1);
       if (even) {
         const d = offsetOf(hosts[i]);
         verts.push([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]]);
@@ -460,12 +494,15 @@ export function buildShell(skeleton, opts) {
     // edge's shared interior points, corner, …
     /** @type {number[]} */
     let BOr;
+    /** Where each face corner sits in BOr (edges may differ in samples). */
+    const cornerAt = [];
     if (stage2) {
       BOr = stage2.faceRings.get(fi);
     } else {
       BOr = [];
       for (let k = 0; k < ring.length; k++) {
         const i = ring[k], j = ring[(k + 1) % ring.length];
+        cornerAt.push(BOr.length);
         BOr.push(baseO + i);
         const extra = edgeExtra.get(edgeKey(i, j)) ?? [];
         if (i < j) BOr.push(...extra.map((x) => baseO + x));
@@ -487,27 +524,78 @@ export function buildShell(skeleton, opts) {
       }
     }
 
+    /**
+     * Form-first: the rings a band needs between ring `from` and the
+     * points `to` (one per ray), laid out on the plain face. In order from
+     * `from` toward `to`, without either end.
+     */
+    const midRings = (from, to, innerSkin) => {
+      const p0 = from.map((v) => verts[v]);
+      const { n, frac } = shaper.rings(p0, to, innerSkin);
+      const out = [];
+      for (let j = 1; j < n; j++) {
+        const r = [];
+        for (let k = 0; k < m; k++) {
+          const u = frac[k * (n - 1) + j - 1];
+          const a = p0[k], b = to[k];
+          r.push(verts.length);
+          tag(innerSkin ? 1 : 0);
+          verts.push([
+            a[0] + (b[0] - a[0]) * u,
+            a[1] + (b[1] - a[1]) * u,
+            a[2] + (b[2] - a[2]) * u,
+          ]);
+        }
+        out.push(r);
+      }
+      return out;
+    };
+    /** Quads between each pair of consecutive rings (same count, same rays). */
+    const stitch = (chain) => {
+      for (let b = 0; b < chain.length - 1; b++) {
+        const R0 = chain[b], R1 = chain[b + 1];
+        for (let k = 0; k < m; k++) {
+          const k2 = (k + 1) % m;
+          if (shaper) formQuads.push(R0[k], R0[k2], R1[k2], R1[k], fi);
+          else pushQuad(triIdx, faceIds, R0[k], R0[k2], R1[k2], R1[k], fi);
+        }
+      }
+    };
+
     const closeFace = () => {
       // Fan from a dedicated face-centre vertex, never from a corner: two
       // faces sharing a corner would emit the same directed diagonal from it,
       // which is a manifold violation (caught by assertMeshInvariants).
       const cOuter = verts.length;
+      tag(0);
       verts.push([cx, cy, cz]);
+      let last = BOr;
+      if (shaper) {
+        const chain = [BOr, ...midRings(BOr, BOr.map(() => verts[cOuter]), false)];
+        stitch(chain);
+        last = chain[chain.length - 1];
+      }
       for (let k = 0; k < m; k++) {
-        triIdx.push(cOuter, BOr[k], BOr[(k + 1) % m]);
+        triIdx.push(cOuter, last[k], last[(k + 1) % m]);
         faceIds.push(fi);
       }
       if (depth === "hollow") {
         const cInner = verts.length;
+        tag(1);
         if (even) {
           const d = offsetOf(faceHost(ring, skel2d, 0, 0));
           verts.push([cx + d[0], cy + d[1], cz + d[2]]);
         } else {
           verts.push([cx * s, cy * s, cz * s]);
         }
-        const inner = sharpInner ? ring : BOr;
+        let inner = (sharpInner ? ring : BOr).map((v) => v + baseI);
+        if (shaper) {
+          const chain = [...midRings(inner, inner.map(() => verts[cInner]), true).reverse(), inner];
+          stitch(chain);
+          inner = chain[0];
+        }
         for (let k = 0; k < inner.length; k++) {
-          triIdx.push(cInner, inner[(k + 1) % inner.length] + baseI, inner[k] + baseI);
+          triIdx.push(cInner, inner[(k + 1) % inner.length], inner[k]);
           faceIds.push(fi);
         }
       }
@@ -539,7 +627,7 @@ export function buildShell(skeleton, opts) {
         corner2d[k * 2] = dx * ux + dy * uy + dz * uz;
         corner2d[k * 2 + 1] = dx * wx + dy * wy + dz * wz;
       } else {
-        const idx = k * (m / ring.length);
+        const idx = cornerAt[k];
         corner2d[k * 2] = B2x[idx];
         corner2d[k * 2 + 1] = B2y[idx];
       }
@@ -580,6 +668,23 @@ export function buildShell(skeleton, opts) {
         cy + ox * uy + oy * wy,
         cz + ox * uz + oy * wz,
       ]);
+    }
+
+    // On a form the rim has moved with the surface: measure it there, from
+    // the line through the centre and the face centroid.
+    let openingMinMm = 2 * minR;
+    if (shaper) {
+      const cl = Math.hypot(cx, cy, cz);
+      const ax = cx / cl, ay = cy / cl, az = cz / cl;
+      openingMinMm = Infinity;
+      for (let k = 0; k < m; k++) {
+        const p = shaper.outerPoint(ooPts[k]);
+        const along = p[0] * ax + p[1] * ay + p[2] * az;
+        openingMinMm = Math.min(
+          openingMinMm,
+          2 * Math.hypot(p[0] - along * ax, p[1] - along * ay, p[2] - along * az),
+        );
+      }
     }
 
     if (through) {
@@ -1002,49 +1107,69 @@ export function buildShell(skeleton, opts) {
         // Inner lip at OI: from the wall (along −d) round to the inner
         // face (along +t), so j = 0 is W_bot and j = J is F_in.
         const inner = lipArc(oiPts[k], [-d[0], -d[1], -d[2]], t, rFace, J);
+        // Depth of the plain inner face under this ray (Even walls sit a
+        // little deeper beside a corner of four or more faces).
+        const oi = oiPts[k];
+        const wallK = frame.normal[0] * (oo[0] - oi[0]) + frame.normal[1] * (oo[1] - oi[1]) +
+          frame.normal[2] * (oo[2] - oi[2]);
         for (let j = 0; j <= J; j++) {
+          // The arcs' ends lie on the skins; the rest is inside the wall.
           outerRings[j].push(verts.length);
+          tag(j === 0 ? 0 : 2, fi, wallK);
           verts.push(outer[j]);
           innerRings[j].push(verts.length);
+          tag(j === J ? 1 : 2, fi, wallK);
           verts.push(inner[j]);
         }
       }
 
       // Chain: BO → F_out → arcs → W_top → W_bot → arcs → F_in → BI.
       // Outer j=0 is F_out, j=J is W_top; inner j=0 is W_bot, j=J is F_in
-      // (same θ formula — do not reverse inner rings).
+      // (same θ formula — do not reverse inner rings). A form adds the
+      // rings its bend needs across both flats.
       /** @type {number[][]} */
       const chain = straight
         ? [BO, ...outerRings, ...innerRings]
-        : [BO, ...outerRings, ...innerRings, BI];
+        : shaper
+          ? [
+              BO,
+              ...midRings(BO, outerRings[0].map((v) => verts[v]), false),
+              ...outerRings,
+              ...innerRings,
+              ...midRings(BI, innerRings[J].map((v) => verts[v]), true).reverse(),
+              BI,
+            ]
+          : [BO, ...outerRings, ...innerRings, BI];
 
-      for (let b = 0; b < chain.length - 1; b++) {
-        const R0 = chain[b];
-        const R1 = chain[b + 1];
-        for (let k = 0; k < m; k++) {
-          const k2 = (k + 1) % m;
-          pushQuad(triIdx, faceIds, R0[k], R0[k2], R1[k2], R1[k], fi);
-        }
-      }
+      stitch(chain);
       if (straight) zipInner(BI, innerRings[J]);
     } else {
       // Byte-identity path: push OO/OI and the original three bands verbatim.
       for (let k = 0; k < m; k++) {
         OO.push(verts.length);
+        tag(0);
         verts.push(ooPts[k]);
       }
       if (depth === "hollow") {
         for (let k = 0; k < m; k++) {
           OI.push(verts.length);
+          tag(1);
           verts.push(oiPts[k]);
         }
       }
-      for (let k = 0; k < m; k++) {
-        const k2 = (k + 1) % m;
-        pushQuad(triIdx, faceIds, BO[k], BO[k2], OO[k2], OO[k], fi);
-        if (depth === "hollow") {
-          if (!straight) pushQuad(triIdx, faceIds, BI[k2], BI[k], OI[k], OI[k2], fi);
-          pushQuad(triIdx, faceIds, OO[k], OO[k2], OI[k2], OI[k], fi);
+      if (shaper) {
+        // The same three bands, with the rings the form's bend needs.
+        const chain = [BO, ...midRings(BO, ooPts, false), OO];
+        if (depth === "hollow") chain.push(OI, ...midRings(BI, oiPts, true).reverse(), BI);
+        stitch(chain);
+      } else {
+        for (let k = 0; k < m; k++) {
+          const k2 = (k + 1) % m;
+          pushQuad(triIdx, faceIds, BO[k], BO[k2], OO[k2], OO[k], fi);
+          if (depth === "hollow") {
+            if (!straight) pushQuad(triIdx, faceIds, BI[k2], BI[k], OI[k], OI[k2], fi);
+            pushQuad(triIdx, faceIds, OO[k], OO[k2], OI[k2], OI[k], fi);
+          }
         }
       }
       if (straight) zipInner(BI, OI);
@@ -1057,7 +1182,7 @@ export function buildShell(skeleton, opts) {
       borderMaxMm,
       filletUsedMm: radiusUsed,
       roundingUsedMm: rFace,
-      openingMinDiameterMm: 2 * minR,
+      openingMinDiameterMm: openingMinMm,
       axisTiltDeg,
       axisCentre,
     });
@@ -1077,6 +1202,35 @@ export function buildShell(skeleton, opts) {
         triIdx.push(c + baseI, b + baseI, a + baseI);
         faceIds.push(fid);
       }
+    }
+  }
+
+  if (shaper) {
+    for (let i = 0; i < verts.length; i++) {
+      if (kinds[i] === undefined) throw new Error(`form: vertex ${i} was never classified`);
+    }
+    shaper.apply(verts, kinds, kindFace, kindWall);
+    // A quad on a curved skin is not flat. Of its two diagonals, one folds
+    // toward the centre (a dent in a convex form) and one away: take the
+    // one that folds away. Flat quads and the rim keep the usual diagonal.
+    const flatTol = 1e-9 * inradius.max;
+    for (let q = 0; q < formQuads.length; q += 5) {
+      const a = formQuads[q], b = formQuads[q + 1], c = formQuads[q + 2], d = formQuads[q + 3];
+      const fid = formQuads[q + 4];
+      let swap = false;
+      if (kinds[a] !== 2 && kinds[a] === kinds[b] && kinds[a] === kinds[c] && kinds[a] === kinds[d]) {
+        const A = verts[a], B = verts[b], C = verts[c], D = verts[d];
+        const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2];
+        const vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const nl = Math.hypot(nx, ny, nz);
+        const sideD = (nx * (D[0] - A[0]) + ny * (D[1] - A[1]) + nz * (D[2] - A[2])) / (nl || 1);
+        const sideO = -(nx * A[0] + ny * A[1] + nz * A[2]);
+        swap = Math.abs(sideD) > flatTol && sideD * sideO < 0;
+      }
+      if (swap) triIdx.push(a, b, d, b, c, d);
+      else triIdx.push(a, b, c, a, c, d);
+      faceIds.push(fid, fid);
     }
   }
 
@@ -1138,6 +1292,18 @@ export function buildShell(skeleton, opts) {
               ...faceMetrics.map((f) => f.roundingUsedMm || 0),
             ),
           }
+        : roundingActive && shaper
+          // On a form the outer edges carry Rounding as part of its radius.
+          ? {
+              min: Math.min(
+                shaper.roundingMm,
+                ...faceMetrics.map((f) => f.roundingUsedMm || Infinity),
+              ),
+              max: Math.max(
+                shaper.roundingMm,
+                ...faceMetrics.map((f) => f.roundingUsedMm || 0),
+              ),
+            }
         : range(faceMetrics, (f) => [
             f.roundingUsedMm ?? 0,
             f.roundingUsedMm ?? 0,
@@ -1169,8 +1335,15 @@ export function buildShell(skeleton, opts) {
       wall: !(depth === "hollow")
         ? { min: null, max: null }
         : even
-          ? scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm)
+          // Inside a form deeper than the wall, the inner skin is the form
+          // moved in by exactly the wall.
+          ? shaper?.inner
+            ? { min: wallMm, max: wallMm }
+            : scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm)
           : { min: inradius.min * (1 - s), max: inradius.max * (1 - s) },
+      // Radius of the form Smooth moved the shell onto (null on the
+      // fillet path and when Smooth is off).
+      formRadiusMm: shaper ? shaper.radiusMm : null,
       volume: inv.volume,
       triangleCount: inv.triangleCount,
       watertight: inv.ok,

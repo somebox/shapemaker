@@ -51,6 +51,7 @@ export function computeMetrics({ skeleton, info, orientation, watertight, limits
     filletMm: info.filletMm,
     roundingMm: info.roundingMm ?? { min: null, max: null },
     openingMinDiameterMm: info.openingMinDiameterMm,
+    formRadiusMm: info.formRadiusMm ?? null,
     faceMetrics: info.faceMetrics,
     edgeMm: edgeStats,
     watertight,
