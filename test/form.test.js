@@ -11,7 +11,7 @@ import { clearPipelineCache, hullSkeletonForBase, runPipeline } from "../src/pip
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
 import {
-  ballForm, insetBody, isConvexSkeleton, smoothShaper, spikedForms, spikeParts,
+  ballForm, blendedForm, insetBody, isConvexSkeleton, smoothShaper, spikedForms, spikeParts,
 } from "../src/solid/form.js";
 import { selfIntersections } from "./self-intersect.js";
 
@@ -121,6 +121,34 @@ describe("rolling-ball form", () => {
           const nd = form.nx * d[0] + form.ny * d[1] + form.nz * d[2];
           assert.ok(Math.abs(Math.hypot(form.nx, form.ny, form.nz) - 1) < 1e-9 && nd > 0);
         }
+      }
+    }
+  });
+
+  it("a walk that starts far from the ray still finds the exit, rarely by the search", () => {
+    for (const base of ["cube", "icosahedron", "icosidodeca", "random"]) {
+      const sk = hullToSkeleton(
+        BASES[base].points({ points: 24, seed: 1337, separation: 0.5 }),
+        BASES[base].merge === false ? { merge: false } : {},
+      );
+      const planes = planesOf(sk);
+      const rEnd = Math.min(...planes.map((p) => p.d));
+      for (const s of [0.05, 0.5, 0.95]) {
+        const K = insetBody(planes, s * rEnd);
+        const form = ballForm(K, s * rEnd);
+        const ref = ballForm(K, s * rEnd);
+        const pieces = K.U + K.E + K.V;
+        let asked = 0;
+        for (const d of directions(sk, 300)) {
+          const want = ref.search(d[0], d[1], d[2]);
+          // Every piece as the hint, the far side of the form included.
+          for (let hint = 0; hint < pieces; hint += 3) {
+            asked++;
+            const t = form.exit(d[0], d[1], d[2], hint);
+            assert.ok(Math.abs(t - want) < 1e-9, `${base} s=${s} from piece ${hint}: ${t} for ${want}`);
+          }
+        }
+        assert.ok(form.searches <= asked / 100, `${base} s=${s}: ${form.searches} searches in ${asked} rays`);
       }
     }
   });
@@ -533,6 +561,46 @@ describe("Smooth as a form (spiked shapes)", () => {
             assert.ok(brim <= level + 1e-9, `${patch.base} at ${share}: cone ${ci} holds weight on its window's edge (${brim - level})`);
           }
         });
+      }
+    }
+  });
+
+  it("leaves out the cones that hold no weight, and the blend is the same", () => {
+    for (const patch of [STELLA, { base: "icosahedron", spike: 2 }, { base: "dodecahedron", spike: 1.3 },
+      { base: "icosidodeca", spike: 1.6 }, { base: "random", spike: 1.5 }]) {
+      const { skeleton, frames, parts } = spiked(patch);
+      let rEnd = Infinity;
+      for (const fr of frames) rEnd = Math.min(rEnd, fr.inradius);
+      for (const share of [0.1, 0.4, 0.8]) {
+        const R = share * rEnd;
+        const form = spikedForms(parts, frames, R).form(R);
+        // The same parts with every cone in every window asked: a form that
+        // reports no flat pieces is never ruled out by one of its planes.
+        const again = spikedForms(parts, frames, R).form(R);
+        const all = blendedForm(
+          again.body,
+          again.cones.map((c) => ({ ...c, form: Object.assign(Object.create(c.form), { flats: 0 }) })),
+          R,
+        );
+        let inWindow = 0;
+        for (const d of directions(skeleton, 3000)) {
+          for (const c of form.cones) {
+            if (d[0] * c.axis[0] + d[1] * c.axis[1] + d[2] * c.axis[2] >= c.cosWindow) inWindow++;
+          }
+          const t = form.exit(d[0], d[1], d[2]);
+          const n = [form.nx, form.ny, form.nz];
+          const want = all.exit(d[0], d[1], d[2]);
+          assert.ok(Math.abs(t - want) < 1e-9, `${patch.base} at ${share}: ${t} for ${want}`);
+          const turn = Math.hypot(n[0] - all.nx, n[1] - all.ny, n[2] - all.nz);
+          assert.ok(turn < 1e-6, `${patch.base} at ${share}: normal off by ${turn}`);
+        }
+        // Every cone whose window holds a ray was either asked or ruled out...
+        assert.equal(form.asked + form.ruled, inWindow, `${patch.base} at ${share}`);
+        assert.equal(all.asked, inWindow);
+        assert.equal(all.ruled, 0);
+        // ... and on a star with many spikes some were ruled out, even
+        // along rays in no order.
+        if (patch.base !== "octahedron") assert.ok(form.ruled > 0, `${patch.base} at ${share}: none of ${inWindow}`);
       }
     }
   });

@@ -304,6 +304,17 @@ export function ballForm(K, r) {
     exit: sharp ? exitSharp : exit,
     /** The same answer by the largest exit over every piece (slow; tests). */
     search: sharp ? exitSharp : search,
+    /** Pieces below this index are flat patches (planes). */
+    flats: U,
+    /**
+     * The exit through plane i moved out by r alone. The form lies under
+     * every one of its planes, so its own exit is never further than this
+     * (Infinity where the ray runs away from the plane).
+     */
+    under(i, dx, dy, dz) {
+      const nd = nX[i] * dx + nY[i] * dy + nZ[i] * dz;
+      return nd > 1e-12 ? top[i] / nd : Infinity;
+    },
   };
 
   function exitSharp(dx, dy, dz) {
@@ -364,7 +375,29 @@ export function ballForm(K, r) {
   }
 
   function exit(dx, dy, dz, hint = 0) {
-    let feat = hint >= 0 && hint < U + E + V ? hint : U + E;
+    const t = walk(dx, dy, dz, hint >= 0 && hint < U + E + V ? hint : U + E);
+    if (t >= 0) return t;
+    // The hint led nowhere: this ray is far from the last one. The form
+    // lies under each of its planes, so start again from the plane the ray
+    // would leave first. Its patch, or a piece next to it, is the answer.
+    let first = Infinity, at = -1;
+    for (let i = 0; i < U; i++) {
+      if (!planeEdges[i].length) continue;
+      const nd = nX[i] * dx + nY[i] * dy + nZ[i] * dz;
+      if (nd > 1e-12 && top[i] < first * nd) {
+        first = top[i] / nd;
+        at = i;
+      }
+    }
+    if (at >= 0) {
+      const t2 = walk(dx, dy, dz, at);
+      if (t2 >= 0) return t2;
+    }
+    return search(dx, dy, dz);
+  }
+
+  /** From piece to neighbouring piece until one holds the ray's exit; −1 if the walk leads nowhere. */
+  function walk(dx, dy, dz, feat) {
     for (let step = 0; step < 24; step++) {
       if (feat < U) {
         const i = feat;
@@ -433,7 +466,7 @@ export function ballForm(K, r) {
         feat = U + next;
       }
     }
-    return search(dx, dy, dz);
+    return -1;
   }
 
   /** Largest exit over every piece. */
@@ -701,6 +734,11 @@ export function spikeParts(skeleton, frames) {
  * whatever weight the others leave and adds no fillet of its own. Every
  * form here is smooth, and so is the result.
  *
+ * Most cones whose window holds a ray hold no weight along it. Such a cone
+ * is not asked where one of its own planes already shows it lies too low,
+ * which leaves the result as it is and saves most of the work on a solid
+ * with many spikes.
+ *
  * @param {ReturnType<typeof ballForm> | null} body
  * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number }[]} cones
  * @param {number} radius  ball radius of the parts (0: sharp)
@@ -710,13 +748,52 @@ export function blendedForm(body, cones, radius) {
   const val = new Float64Array(N), kap = new Float64Array(N), lam = new Float64Array(N);
   const nX = new Float64Array(N), nY = new Float64Array(N), nZ = new Float64Array(N);
   const order = new Int32Array(N);
+  /** Per cone: a plane of its own form that last showed it holds no weight (−1: none yet). */
+  const rule = new Int32Array(cones.length).fill(-1);
+  /** The cone on top along the last ray (−1: the body, or none). */
+  let lead = -1;
+  /** Which cone each asked form is (−1: the body). */
+  const which = new Int32Array(N);
+  // Windows, flat: every ray is tested against them.
+  const M = cones.length;
+  const aX = new Float64Array(M), aY = new Float64Array(M), aZ = new Float64Array(M);
+  const cosW = new Float64Array(M), half = new Float64Array(M);
+  const parts = cones.map((c) => c.form);
+  for (let c = 0; c < M; c++) {
+    [aX[c], aY[c], aZ[c]] = cones[c].axis;
+    cosW[c] = cones[c].cosWindow;
+    half[c] = 0.5 * cones[c].kappa;
+  }
+  /**
+   * Per cone a, the cones whose window can hold a ray that a's window
+   * holds, nearest first (a itself leads). A ray at angle θ from a's axis
+   * can lie in b's window only if that window comes within θ of a's axis;
+   * `near` is the cosine of how close it comes (2 where it covers the axis),
+   * so a ray with cos θ above a cone's `near` is past it and all that follow.
+   */
+  const everyCone = Int32Array.from({ length: M }, (_, c) => c);
+  const angle = (c) => Math.acos(Math.max(-1, Math.min(1, c)));
+  const beside = cones.map((_, a) => {
+    const wa = angle(cosW[a]);
+    const list = [];
+    for (let b = 0; b < M; b++) {
+      const gap = b === a ? -Infinity : angle(aX[a] * aX[b] + aY[a] * aY[b] + aZ[a] * aZ[b]) - angle(cosW[b]);
+      if (gap > wa + 1e-9) continue;
+      list.push({ b, gap, near: gap <= 1e-9 ? 2 : Math.cos(gap - 1e-9) });
+    }
+    list.sort((p, q) => p.gap - q.gap);
+    return { ids: Int32Array.from(list, (o) => o.b), near: Float64Array.from(list, (o) => o.near) };
+  });
+  /** A cone whose window held the last ray (−1: none yet). */
+  let anchor = -1;
   const form = {
     radius,
     nx: 0, ny: 0, nz: 1,
     last: 0,
-    /** Rays asked, and cones asked about them (diagnostics). */
+    /** Rays asked, cones asked about them, and cones ruled out unasked (diagnostics). */
     rays: 0,
     asked: 0,
+    ruled: 0,
     /** The parts, for tests. */
     body,
     cones,
@@ -727,20 +804,64 @@ export function blendedForm(body, cones, radius) {
   function exit(dx, dy, dz) {
     form.rays++;
     let n = 0;
+    // The highest exit less half its blend width among the forms asked so
+    // far. The blend's water level is never under it, so a form whose exit
+    // plus half its own width is lower holds no weight and changes nothing.
+    // (Lower, not level: forms without a blend meet in creases, and which
+    // of two that tie is taken there must not depend on who was asked.)
+    let level = -Infinity;
     if (body) {
       val[0] = body.exit(dx, dy, dz, body.last);
       nX[0] = body.nx; nY[0] = body.ny; nZ[0] = body.nz;
       kap[0] = 0;
+      which[0] = -1;
+      level = val[0];
       n = 1;
     }
-    for (let c = 0; c < cones.length; c++) {
-      const cone = cones[c];
-      if (dx * cone.axis[0] + dy * cone.axis[1] + dz * cone.axis[2] < cone.cosWindow) continue;
-      const f = cone.form;
+    // Only the cones beside one whose window holds this ray can hold it
+    // too. The cone on top along the last ray is the one to go by, and
+    // goes first: next to it most of the others can be ruled out without
+    // being asked.
+    let ids = everyCone, near = null, toAxis = 0;
+    const by = lead >= 0 ? lead : anchor;
+    anchor = -1;
+    if (by >= 0) {
+      toAxis = dx * aX[by] + dy * aY[by] + dz * aZ[by];
+      if (toAxis >= cosW[by]) {
+        ({ ids, near } = beside[by]);
+        anchor = by;
+      }
+    }
+    for (let q = 0; q < ids.length; q++) {
+      if (near && near[q] < toAxis) break;
+      const c = ids[q];
+      if (dx * aX[c] + dy * aY[c] + dz * aZ[c] < cosW[c]) continue;
+      if (anchor < 0) anchor = c;
+      const f = parts[c];
+      // A form lies under each of its own planes. Where the plane it left
+      // through last time is already low enough, so is the form.
+      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + half[c] < level) {
+        form.ruled++;
+        continue;
+      }
       form.asked++;
-      val[n] = f.exit(dx, dy, dz, f.last);
-      nX[n] = f.nx; nY[n] = f.ny; nZ[n] = f.nz;
-      kap[n] = cone.kappa;
+      const a = f.exit(dx, dy, dz, f.last);
+      // Kept in the cones' own order whatever order they were asked in,
+      // so ties below fall the same way every time.
+      let at = n;
+      while (at > 0 && which[at - 1] > c) {
+        val[at] = val[at - 1];
+        nX[at] = nX[at - 1]; nY[at] = nY[at - 1]; nZ[at] = nZ[at - 1];
+        kap[at] = kap[at - 1];
+        which[at] = which[at - 1];
+        at--;
+      }
+      val[at] = a;
+      nX[at] = f.nx; nY[at] = f.ny; nZ[at] = f.nz;
+      kap[at] = 2 * half[c];
+      which[at] = c;
+      if (f.last < f.flats) rule[c] = f.last;
+      if (a - half[c] > level) level = a - half[c];
       n++;
     }
     if (n === 0) throw new Error("form: a ray from the centre meets no part of the form");
@@ -752,6 +873,7 @@ export function blendedForm(body, cones, radius) {
     for (let i = 0; i < n && alone; i++) {
       if (i !== top && val[i] + 0.5 * kap[i] > clear) alone = false;
     }
+    lead = which[top];
     if (alone) {
       form.nx = nX[top]; form.ny = nY[top]; form.nz = nZ[top];
       form.last = top;

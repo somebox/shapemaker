@@ -706,7 +706,7 @@ of them new spiked cases.
   the centre, and a tall spike's faces cover little of the sky.
 - **Even walls are thicker in the valleys.**
 - **Build time** is about twice the fillet pass's on the sweep (median), more
-  on shapes with many spikes.
+  on shapes with many spikes. Section 8.2 brings the median to 1.7 times.
 
 ### 7.6 Not done
 
@@ -719,3 +719,125 @@ of them new spiked cases.
   stella octangula at 60%, about 1% of the outer skin's area faces more than
   8° off the form.
 - **Slider limits** are still sized for the fillet pass.
+
+---
+
+## 8. After stage 2: the Rounding crossings fix merged in, and build time
+
+Date: 2026-11-22. Branch: `claude/smooth-form-first`, merge `f274c8b` and
+the commit after it.
+
+### 8.1 The merge
+
+The Rounding crossings fix (`claude/agitated-euler-6d5d35`: `2f2d25a`,
+`eae0a16`, `33be1ad`) and the form both changed the face loop of
+`src/solid/shell.js`. The merge keeps each on its own ground:
+
+- **The opening layout** moved into `layoutFace()` in the fix. The form path
+  lays edges out with differing sample counts, so `layoutFace()` takes the
+  face's corner positions in its ring instead of assuming equal spacing.
+- **`closeFace()`** takes the fix's fan point and keeps the form path's
+  rings between the outline and the fan. A form has no Stage-2 strips, so
+  its fan point is always the centroid.
+- **What the fix does with the corner offsets** (the fitted inner copy of the
+  rounding, the carried inner opening, the inner-ring fallback for a folded
+  band) applies where the inner skin is laid out by those offsets. Under an
+  inner form the skin lies on the outer skin's rays and those steps do not
+  apply.
+- **Faces with no room for an opening stay closed** on the form path too
+  (the 0.2 mm rule).
+
+Measured on four sets of random states, each built on the fix's tip
+(`33be1ad`), the form's tip before the merge (`95e186e`) and the merge:
+
+| Set | Off the form path | On the form path |
+|---|---|---|
+| 800 Rounding states (Smooth 0) | all 800 as on the fix: 722 clean, 9 cross in float32 only, 8 cross, 2 fail, 59 rejected | none |
+| 400 Smooth states | all 103 as on the fix: 51 clean, 1 float32 only, 21 cross, 6 fail, 24 rejected | 297, all clean. 288 the same bytes as before the merge; the other 9 now keep 2 to 47 faces closed |
+| 320 spiked states | all 57 as on the fix: 3 clean, 8 cross, 2 fail, 44 rejected | 263: 257 clean, 6 cross in float32 only. 251 the same bytes; the other 12 now keep faces closed |
+
+"As on the fix" is byte for byte, or the same refusal. Of the 12 spiked
+states that changed, one that failed to build now builds clean, one that
+crossed in float32 is clean, and one that was clean now crosses in float32
+(14 pairs; eight of its needle faces now stay closed). Before the merge the
+form built 256 of the 263 clean.
+
+`npm test` passes (929) and acceptance passes on all 135 STLs.
+
+Not taken from the fix's review (four models, all "merge after fixes"):
+none of its proposed changes is applied yet. They are listed in that
+session's notes.
+
+### 8.2 Build time on spiked forms
+
+Stage 2 left build time at 2.2 times the fillet pass's at the median. A
+profile of the worst case in section 7.4 (icosidodecahedron, Spike 1.6,
+open, Smooth 30%: 229,680 triangles) showed where it went:
+
+- Half the build is the form's ray evaluation. The build asks 310,000 rays
+  for 115,000 vertices: 122,000 to place the vertices, 180,000 to decide
+  where rings go (about 15 along each of 11,760 rays across the bands).
+- Every ray was tested against every spike's window, and 3.3 cones were
+  asked per ray, though one or two hold weight.
+- 1.4% of the ray-to-part walks failed from their hint and fell back to the
+  search over every piece. That search took 13% of the build.
+
+Three changes, none of which changes what the form is:
+
+1. **A second start for the walk.** When the walk from the hint leads
+   nowhere, it starts again from the plane the ray would leave first (the
+   form lies under every one of its planes moved out by the ball). The
+   search over every piece remains behind that and is now rare.
+2. **Cones ruled out unasked.** The blend's water level is never below any
+   asked form's exit less half its blend width. A cone lies under each of
+   its own planes, so if the plane it last left through is already lower
+   than that level, less half the cone's own width, the cone holds no weight
+   and is not asked. The cone that was on top along the last ray is asked
+   first, so the level is high from the start.
+3. **Neighbour lists.** Each cone keeps the cones whose windows can overlap
+   its own, nearest first. A ray inside one cone's window is tested against
+   that list only, and the list is cut off where the remaining windows
+   cannot reach the ray.
+
+Forms without a blend (spikes on a base edge that is no valley, and flat
+spikes at Spike 1) meet in creases, and a ray along a crease finds two or
+three parts at exactly the same distance with different normals. Which one
+is taken must not depend on which cones were asked, so a cone is ruled out
+only when it is strictly lower, and the asked forms are kept in the cones'
+own order. What remains is rounding: the second start can return a
+distance that differs from the search's in the last bits, and on a crease
+that decides the tie.
+
+Measured against the merge, on the 560 form-path states of the two sweeps
+above:
+
+- **Outcomes:** every state keeps its outcome (clean, or the same float32
+  crossings).
+- **Meshes:** 556 keep their triangles, with vertices within 0.0006 mm
+  (386 are bit for bit the same). In the other 4, 2 to 22 triangles take
+  the other diagonal. In two of those (a globe with flat spikes, Spike 1,
+  where no cone has a blend) a few vertices on a crease move by up to 3 mm
+  along the surface; in the other two, vertices stay within 0.03 mm.
+- **Time on the 263 spiked states,** as a multiple of the fillet pass's:
+
+| | Median | 90th percentile | Worst | Mean |
+|---|---|---|---|---|
+| Fillet pass | 1 | 1 | 1 | 78 ms |
+| Form, stage 2 | 2.1× | 5.1× | 15.9× | 175 ms |
+| Form, now | 1.7× | 3.4× | 8.3× | 96 ms |
+
+- **Single shapes** (Ø100, open, Even walls; fillet pass, stage 2, now):
+  icosahedron Spike 2 at 40%: 15, 73, 64 ms. Dodecahedron Spike 2.2 at 35%:
+  14, 68, 55 ms. Icosidodecahedron Spike 1.6 at 30%: 27, 140, 113 ms. Random
+  hull Spike 1.5 at 30%: 34, 128, 89 ms. Rhombicosidodecahedron Spike 1.5 at
+  40%: 68, 297, 219 ms. Convex shapes and the stella octangula are unchanged
+  (4 to 14 ms).
+
+What is left is the number of rays and of triangles, not the cost of a
+ray. At low and middle Smooth a star on the form has about twice the fillet
+pass's triangles at the same Detail (the five shapes above), because every
+facet turns by the same angle; at high Smooth it has fewer, and over the
+sweep the two average the same. And the rings are placed from about 15
+samples a ray so that facets stay even where a flat face meets a curved
+one. Both could be traded for speed (fewer samples, or fewer rings on
+spiked forms), at the cost of facet quality. That was not done.
