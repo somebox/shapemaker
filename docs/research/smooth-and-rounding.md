@@ -841,3 +841,285 @@ sweep the two average the same. And the rings are placed from about 15
 samples a ray so that facets stay even where a flat face meets a curved
 one. Both could be traded for speed (fewer samples, or fewer rings on
 spiked forms), at the cost of facet quality. That was not done.
+
+---
+
+## 9. Form-first Smooth on dimpled shapes (stage 3)
+
+Status: implemented on top of section 8, 2026-11-22. Dimpled shapes (Spike
+below every face's own distance) with Subdivide None and Centre openings, or
+none, now take the form path. Shapes spiked on some faces and dimpled on
+others, Straight and Through openings and Subdivide keep the fillet pass.
+
+### 9.1 Why
+
+The fillet pass rounds a shape by what its faces' flats allow, and a
+dimple's faces are thin triangles. At Smooth 25% a dimpled icosahedron's
+ridges carried fillets under a millimetre wide; at 100% its peaks still
+stood at 42.2 mm of 50. A dimpled solid is not convex, and it is not a body
+with spikes either, so neither earlier form fits it.
+
+### 9.2 The form
+
+A dimpled solid is a convex base with a pit sunk into every face. It is the
+mirror case of a spiked one:
+
+| | Spiked | Dimpled |
+|---|---|---|
+| Ridges | from each apex down to the base corners | along the base edges |
+| Valleys | along the base edges | from each base corner down to each pit's apex |
+| Peaks | the apexes, convex | the base corners, where ridges and valleys take turns |
+| The solid | a body and a pyramid on every face | the base less a pyramid in every face |
+
+Along a ray from the centre a spiked solid ends at the furthest of its
+parts. A dimpled one ends at the nearest of its pits, and each pit at the
+furthest of its faces. So it has no body and no cone per pit to roll. It
+does have one convex piece per ridge:
+
+- **A piece per ridge:** the ridge's two faces carried on through the solid,
+  cut back by every other face whose plane leaves both of them whole. Each
+  piece lies inside the solid, and where a ray leaves the solid it leaves the
+  piece of the face it leaves through. With no ball the pieces reproduce the
+  solid to rounding error on every ray tried (five bases, a test).
+
+Each piece is rolled with the ball of radius $R$, as in stage 1. Its ridge
+rounds exactly as a convex solid's edge does and its two faces stay flat.
+Along a ray the form is the blend of section 7.2 over the pieces. What is
+new is that a piece's blend width $\kappa$ depends on where the ray goes:
+
+- **In a pit**, the pit's own ridges blend across its valleys with
+  $\kappa = 2R\tan^2(\psi/2)$ for the pit's shallowest valley, as in 7.2.
+  The width fades to nothing toward the pit's corners and edges.
+- **Round a peak**, every piece there blends with a width set by how far
+  apart the pieces' balls come to rest (below): none on a regular solid.
+- **Everywhere else** a piece has no width. It lies under the pit's own
+  pieces and counts only where it stands above them.
+
+**Why the pit's blend stops short of the peaks.** The blend lifts a
+crossing of two forms by $\tfrac14\kappa$, whatever their angle. In a valley
+that is the fillet. At a peak the pieces do not cross: they lie on one
+another (one ball), and blending $n$ forms that agree lifts all of it by
+$\tfrac12\kappa(1 - 1/n)$. A dimpled icosahedron's valleys give
+$\kappa = 1.1R$, which would lift each of its peaks by over a third of the
+ball's radius. So the pit's width is zero out to a little past the furthest
+point of the peak's sphere patches, and fades in from there.
+
+**The taper.** The fill fades in over at least the stretch where the ridges'
+rounded strips still cover the valley, and over at least one blend width
+along the valley (never more than 0.7 of it). The second rule is for sharp
+valleys. A fill is a quarter of its width deep, and under a sharp valley
+that is more than the peak's ball has come down. Fading in over the first
+stretch alone, a 2.5 mm fill arrived within 2 mm on an icosidodecahedron's
+triangle pits (Smooth 30%) and stood in each valley as a bead under the
+peak. So a
+valley's fillet is whole at the bottom of the pit and tapers toward each
+peak, and for a stretch below the peak's ball the valley is sharp (the true
+rolling-ball surface, which never fills a valley).
+
+**Peaks that no one ball fits.** On a solid whose peaks are regular, all the
+faces at a peak touch one ball, every piece there ends in that ball, and the
+pieces agree to the last bit: Platonic and rhombic bases. Elsewhere they do
+not. An icosidodecahedron's peaks join triangles' pits and pentagons', the
+ball in each ridge comes to rest at a different place, and the pieces meet
+in steps (a rhombicosidodecahedron's four ridges at a peak come in as two
+elbows, one above the other). Round such a peak the pieces blend with
+$\kappa = 4R\,(1 - \sqrt{1 - q})$, $q = (\delta/2R)^2$, for balls $\delta$
+apart: a quarter of that is the depth of the groove between two balls,
+measured to the cylinder that wraps them both, so the blend fills the groove
+level. The valley formula ($2R\tan^2$ of half the crossing angle) lifted
+such a peak by twice the groove's depth and was dropped.
+
+**The other pits round a peak.** A piece must stay out of the hollows of the
+pits it does not border. Those pits' own two faces at the corner do that,
+but together they stand over that pit's valley like a roof, and where the
+ridges beside the valley have rounded away the roof's ridge showed through
+as a rib along the valley. One plane per pit does it too: through the
+corner, square to the pit's valley and touching the ball that rests in the
+peak. Every piece keeps that ball and lies under the valley from the corner
+down. Where such a plane would pass nearer the centre than the nearest face
+(irregular hulls), the pit's own two faces are used.
+
+**Radius.** $R = s \cdot r_{\text{in}}$ with $r_{\text{in}}$ the nearest face
+plane, capped at 99%, as before. A dimple's faces pass closer to the centre
+the deeper it is, so a deeper dimple ends in a smaller ball: 18.3 mm of 50
+on an icosahedron at Spike 0.5, 6.5 mm at Spike 0.25. On an irregular shape
+one face can pass much closer to the centre than the rest, and it sets the
+range for the whole shape: a distorted cuboctahedron at Spike 0.25 has
+$R = 3.4$ mm at 100% and still spans 12.5 to 34.2 mm.
+
+**The blends narrow as $R$ nears its cap.** A blend lifts the surface by up
+to half its width whatever is left of the form under it, and the form
+shrinks as $R$ grows. So both widths are held to 0.85 of
+$r_{\text{in}} - R$. On the icosahedron above that starts to bind at Smooth
+43%.
+
+**Windows and reach.** A piece is asked only about rays inside its window, a
+cap about the middle of its ridge that holds its own two faces and the peaks
+at its ends, widened until the piece holds no weight on its edge (7.2). The
+pieces are bounded by the faces of one ring of pits round their ridge (12 to
+21 planes on the bases tried). Over the pits that ring has not reached,
+nothing bounds a piece and it stands proud of the solid, so its window may
+reach only as far as the nearest of those. Where a window has to reach
+further, the pieces take another ring of pits, and another; past the last
+ring a piece is bounded by every face that leaves it whole and may be asked
+about any ray.
+
+**What the form may cost.** At a large radius on a solid with irregular
+peaks the pieces have shrunk toward one lumpy ball about the centre, and
+each still counts halfway round the solid: every ray has to be put to every
+other piece. The first sweep had a dimpled globe at Smooth 70% take 40 s
+(552 pieces, each bounded by a thousand planes, all asked about every ray),
+and twelve states take over a second. So a dimpled form is refused when its
+pieces need more than 30,000 planes in all, or when a ray would be put to
+more than 8 pieces on average (more on a solid with few faces, which has
+few rays: 2,000 divided by its faces). Smooth then goes as far as it can:
+the radius is stepped down (to 85, 70, 55, 40, 25% of the one asked for)
+until the form is affordable, and the surface stops changing there instead
+of falling back to the fillet pass's sharper one. A status line says at
+what setting Smooth is held. Only if none of those radii is affordable does
+the shape keep the fillet pass. At Spike 0.5 a rhombicosidodecahedron (120
+pieces) is held from Smooth 70% at about 50%, and so is the Sphere base
+(points spread evenly on a sphere: 66 pieces, every peak irregular). An icosidodecahedron, a cuboctahedron and the
+regular solids go all the way to 100%.
+
+**When the form does not hold.** As in 7.2: every outer vertex is checked as
+it is moved, and a shape whose form stands proud, or whose inset pieces
+cannot be built, is rebuilt on the fillet pass.
+
+### 9.3 What changed in the layout
+
+- **Rings per ray.** A band's rings had one count, set by the ray that turns
+  most. On a dimpled face a ray from a peak crosses the peak's ball and a
+  valley (17 facets' worth of turning on an icosidodecahedron), one from the
+  middle of a ridge half a rounded edge (9), one from the middle of a valley
+  2. Each ray now gets the rings its own turning asks for, and where a ray
+  needs fewer, several of the band's rings share one vertex on it (the quads
+  between become triangles). That halved the triangle count.
+- **Reading the normal beside a crease.** Where a valley is still sharp the
+  form's normal on the valley line is that of either side. Rings were being
+  spent on that jump (three within 0.06 mm of the line on some rays). A
+  dimpled form's edges are now read a hair to one side, and its rays from
+  just inside their start.
+- **A closer look at the start of each ray.** A dimpled face starts at
+  ridges, valleys and peaks, and all their rounding lies in the first few
+  hundredths of a ray. Rays are first looked at there (at 1/128, 1/64 … of
+  their length) before the usual quarters.
+- **A coarser second look.** The stretch between two looks is looked at
+  again when the normal turns by more than three quarters of a facet between
+  them (half a facet on the other forms). A dimpled form has several times a
+  convex one's rays, and this saves about a quarter of its build time.
+- **A crossed crease counts once.** Round an irregular peak some creases
+  follow no mesh line (where one piece stands over another with no blend
+  between them). A ray that crossed one put a ring on it for every facet's
+  worth of its angle, all within a few thousandths of a millimetre, and in
+  float32 those slivers crossed each other (202 pairs on one truncated
+  dodecahedron). A turn that six halvings have not spread out now counts as
+  one facet.
+
+Convex and spiked forms, and everything off the form path, are laid out as
+before.
+
+### 9.4 Measured (Ø100, Detail Normal)
+
+Peaks are the furthest point of the mesh from the centre (50 mm on the plain
+shape). "Fillet pass" is the commit before this one, where dimpled shapes
+still used it. Open shapes have Even walls of 1.4 mm.
+
+| Shape, Smooth | Fillet pass | Form |
+|---|---|---|
+| cube, Spike 0.3, solid, 30% | peaks 44.8 mm, 29,232 triangles, 11 ms | peaks 39.1 mm, 16,944 triangles, 16 ms |
+| cube, Spike 0.3, open, 30% | 48.3 mm, 27,504, 10 ms | 39.1 mm, 26,784, 24 ms |
+| icosahedron, Spike 0.5, solid, 25% | 46.6 mm, 45,540, 11 ms | 42.0 mm, 45,840, 35 ms |
+| icosahedron, Spike 0.5, open, 40% | 48.3 mm, 68,760, 16 ms | 37.2 mm, 67,560, 64 ms |
+| icosahedron, Spike 0.5, solid, 100% | 42.2 mm, 77,208, 22 ms | a ball of 18.3 mm, 14,880, 23 ms |
+| dodecahedron, Spike 0.4, open, 60% | 48.2 mm, 153,360, 36 ms | 29.4 mm, 57,000, 53 ms |
+| great dodecahedron, solid, 30% | 46.2 mm, 63,180, 19 ms | 41.7 mm, 40,260, 31 ms |
+| octahedron, Spike 0.3, open, 50% | 46.4 mm, 61,344, 12 ms | 31.2 mm, 31,056, 23 ms |
+| cuboctahedron, Spike 0.4, open, 30% | 48.9 mm, 46,272, 11 ms | 41.0 mm, 69,504, 58 ms |
+| icosidodecahedron, Spike 0.5, open, 30% | 49.6 mm, 115,680, 30 ms | 43.2 mm, 221,400, 189 ms |
+| rhombicosidodecahedron, Spike 0.5, open, 30% | 49.8 mm, 234,720, 64 ms | 44.7 mm, 450,294, 434 ms |
+| random hull, Spike 0.3, open, 30%, wall 0.6 | 50.0 mm, 97,060, 65 ms, crosses itself | 48.1 mm, 102,520, 165 ms, clean |
+| globe, Spike 0.5, open, 30%, wall 0.4 | 50.0 mm, 930,040, 409 ms, crosses itself | 48.2 mm, 642,144, 1,435 ms, clean |
+
+How closely the outer skin's triangles follow the form (solid shapes; sag at
+a triangle's middle, and the angle between its normal and the form's there):
+
+| Shape, Smooth | Sag, 99% / worst | Angle, 99% / worst | Area more than 8° off |
+|---|---|---|---|
+| icosahedron, Spike 0.5, 25% | 0.04 / 0.07 mm | 8° / 11° | 0.1% |
+| cube, Spike 0.3, 30% | 0.04 / 0.09 mm | 18° / 30° | 0.02% |
+| dodecahedron, Spike 0.4, 60% | 0.04 / 0.05 mm | 27° / 47° | 1.3% |
+| icosidodecahedron, Spike 0.5, 30% | 0.09 / 0.13 mm | 19° / 44° | 0.6% |
+| rhombicosidodecahedron, Spike 0.5, 40% | 0.07 / 0.13 mm | 41° / 79° | 2.9% |
+| stella octangula, 30% (spiked, for comparison) | 0.02 / 0.03 mm | 4° / 9° | 0.1% |
+
+The triangles that face far off the form are slivers beside the stretch of a
+valley that is still sharp, and on irregular peaks.
+
+Sweeps, every state built on the commit before and on this one:
+
+- **The four earlier sets** (800 Rounding states, 400 Smooth, 320 spiked):
+  all 1,520 build byte for byte as before, or are refused the same way.
+- **320 dimpled states** (13 bases, Spike 0.15 to 0.7, Smooth 1 to 100%,
+  Distort, Truncate, Dual, both wall modes, Rounding, Detail). 36 are
+  rejected by validation on both. 27 are spiked or convex at their Spike and
+  build as before. Of the other 257:
+  - **213 take the dimpled form.** Under the fillet pass 183 of those built
+    clean, 27 passed through themselves, 2 did so only in float32 and 1
+    failed to build. Under the form 209 build clean and 4 cross only in
+    float32. Two of those four were clean under the fillet pass: a
+    distorted cuboctahedron at Spike 0.25 and Smooth 100% (51 pairs of
+    slivers about 0.02 mm across) and a distorted rhombic triacontahedron
+    (3 pairs).
+  - **35 are dimpled and keep the fillet pass** because the form is refused:
+    pieces that stand proud of the solid on distorted and truncated shapes,
+    or a form that costs too much at every radius tried. They build as
+    before (19 clean, 2 float32 only, 14 crossing).
+  - **7 are spiked on some faces and dimpled on others** and build as before
+    (6 clean, 1 crossing), and 2 fail to build on both.
+  - **Triangles** on the 213: the same at the median, 2.0 times the fillet
+    pass's at the 90th percentile, 137,000 against 146,000 on average.
+  - **Build time** on the 213, both commits timed side by side: 2.9 times
+    the fillet pass's at the median, 5.8 times at the 90th percentile, 50 ms
+    against 176 ms on average. Three states take over a second, all globes
+    (2.0 to 2.2 s, where the fillet pass took 0.2 to 0.6 s).
+
+`npm test` passes (945), and acceptance passes on 139 STLs, four of them new
+dimpled cases.
+
+### 9.5 Decisions and their costs
+
+- **A valley is sharp for a stretch below each peak.** The fill tapers in,
+  and between the peak's ball and the start of the fill the valley is the
+  crease the rolling ball leaves. It lies on a mesh edge.
+- **An irregular peak is a blended knob,** not one ball, and the blend lifts
+  it a little above the pieces' own balls.
+- **Smooth can stop short of what was asked** on solids with irregular
+  peaks and many faces (section 9.2), with a status line saying so. The
+  steps down are coarse, so a little further along the slider the surface
+  can change slightly the other way.
+- **Deep dimples and irregular shapes have a short range** (section 9.2,
+  Radius).
+- **Build time** is about three times the fillet pass's, at about the same
+  number of triangles. Dimpled forms have more rays to place than spiked
+  ones: every face has a ridge on one side and valleys on the other two.
+- **The mesh follows a dimpled form less closely than a spiked one** (table
+  above), mostly beside the sharp stretch of each valley.
+- **Openings on a dimpled face shrink a lot,** as on a spike: they keep
+  their place as seen from the centre, and a pit's faces are seen nearly
+  edge on.
+
+### 9.6 Not done
+
+- **Shapes spiked on some faces and dimpled on others** (Spike between the
+  faces' own distances) keep the fillet pass.
+- **Straight and Through openings, Subdivide:** as in section 6.5.
+- **Going on to a ball where Smooth is now held.** At a large radius the
+  inset pieces are a small lumpy body about the centre. One convex body in
+  their place (their hull) would be cheap to roll, but switching to it
+  fills every valley at once.
+- **Distorted and truncated dimpled shapes whose pieces stand proud** fall
+  back to the fillet pass (35 of 248 in the sweep). A pit none of whose
+  faces can bound a neighbouring piece is the usual cause.
+- **Slivers that cross in float32** on 4 of 213 states.
+- **Slider limits and the size readout** are still those of the plain shape.

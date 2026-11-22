@@ -11,7 +11,8 @@ import { clearPipelineCache, hullSkeletonForBase, runPipeline } from "../src/pip
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
 import {
-  ballForm, blendedForm, insetBody, isConvexSkeleton, smoothShaper, spikedForms, spikeParts,
+  ballForm, blendedForm, dimpledForms, dimpleParts, insetBody, isConvexSkeleton, smoothShaper, spikedForms,
+  spikeParts,
 } from "../src/solid/form.js";
 import { selfIntersections } from "./self-intersect.js";
 
@@ -423,11 +424,12 @@ describe("Smooth as a form (convex shapes)", () => {
     }
   });
 
-  it("dimples, Straight or Through openings and Subdivide keep the fillet path", async () => {
+  it("part-spiked shapes, Straight or Through openings and Subdivide keep the fillet path", async () => {
     const { loadCsg } = await import("../src/solid/csg.js");
     await loadCsg();
     for (const patch of [
-      { base: "icosahedron", spike: 0.5, depth: "solid", openings: false },
+      // Spike between the squares' distance and the triangles': spikes on one, dimples on the other.
+      { base: "cuboctahedron", spike: 0.76, depth: "solid", openings: false },
       { base: "octahedron", spike: Math.sqrt(3), openingAxis: "normal" },
       { base: "octahedron", spike: Math.sqrt(3), subdiv: 1, depth: "solid", openings: false },
       { base: "cube", openingAxis: "normal" },
@@ -665,6 +667,406 @@ describe("Smooth as a form (spiked shapes)", () => {
     for (const patch of [
       { base: "random", spike: 1.5, soften: 30 },
       { base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3, soften: 40 },
+    ]) {
+      clearPipelineCache();
+      const r = compile(patch);
+      const label = JSON.stringify(patch);
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+    }
+  });
+});
+
+describe("Smooth as a form (dimpled shapes)", () => {
+  const ICOSA = { base: "icosahedron", spike: 0.5 };
+  const CUBE = { base: "cube", spike: 0.3 };
+  /** Skeleton in mm, its frames and its ridges, as the shell sees them. */
+  const dimpled = (patch) => {
+    clearPipelineCache();
+    const { skeleton } = runPipeline({ ...DEFAULT_STATE, wallMm: 0.6, ...patch });
+    const frames = faceFrames(skeleton);
+    let rEnd = Infinity;
+    for (const fr of frames) rEnd = Math.min(rEnd, fr.inradius);
+    return { skeleton, frames, rEnd, parts: dimpleParts(skeleton, frames) };
+  };
+  const at = (sk, v) => [sk.positions[v * 3], sk.positions[v * 3 + 1], sk.positions[v * 3 + 2]];
+  const unitOf = (p) => {
+    const l = Math.hypot(p[0], p[1], p[2]);
+    return [p[0] / l, p[1] / l, p[2] / l];
+  };
+  const dotOf = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const radii = (mesh) => {
+    const P = mesh.positions64;
+    let min = Infinity, max = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      const l = Math.hypot(P[i], P[i + 1], P[i + 2]);
+      min = Math.min(min, l);
+      max = Math.max(max, l);
+    }
+    return { min, max };
+  };
+  /** Where the ray along d leaves the plain solid: the lowest pit, each pit the highest of its faces. */
+  const plainExit = (parts, frames, d) => {
+    let best = Infinity;
+    for (const pit of parts.pits) {
+      let top = -Infinity;
+      for (const f of pit.faces) {
+        const nd = dotOf(frames[f].normal, d);
+        top = Math.max(top, nd > 1e-12 ? frames[f].inradius / nd : Infinity);
+      }
+      best = Math.min(best, top);
+    }
+    return best;
+  };
+
+  it("reads a dimpled solid as its pits, ridges and peaks", () => {
+    const { parts } = dimpled(ICOSA);
+    assert.equal(parts.pits.length, 20);
+    assert.equal(parts.ridges.length, 30);
+    assert.equal(parts.corners.length, 12);
+    for (const pit of parts.pits) {
+      assert.equal(pit.faces.length, 3);
+      assert.equal(pit.ridges.length, 3);
+      assert.equal(pit.sides.length, 3);
+      // The direction to the apex lies inside every side of the pit.
+      for (const m of pit.sides) assert.ok(dotOf(m, pit.dir) > 0.1);
+      assert.ok(pit.sharp > 0.5 && pit.sharp < 0.6, `tan² ${pit.sharp}`);
+    }
+    for (const c of parts.corners) {
+      assert.equal(c.ridges.length, 5);
+      assert.equal(c.valleys.length, 5);
+      // One ball rests on all ten faces of a peak: its centre lies straight down from the corner.
+      assert.ok(c.ball && dotOf(c.ball.dir, c.dir) > 1 - 1e-9);
+    }
+    for (const g of parts.ridges) {
+      assert.equal(g.faces.length, 2);
+      assert.notEqual(g.pits[0], g.pits[1]);
+      // At each end the three pits that are not its own bound the piece with one plane each.
+      assert.equal(g.tangents.length, 6);
+      assert.ok(g.planes.length > 0);
+      assert.ok(g.far > g.own);
+    }
+    // Spiked, convex and part-spiked shapes, and ones with no record of their apexes, are not read.
+    assert.equal(dimpled({ base: "octahedron", spike: Math.sqrt(3) }).parts, null);
+    assert.equal(dimpled({ base: "cube" }).parts, null);
+    assert.equal(dimpled({ base: "cuboctahedron", spike: 0.76 }).parts, null);
+    const { skeleton, frames } = dimpled(ICOSA);
+    assert.equal(dimpleParts({ positions: skeleton.positions, faces: skeleton.faces }, frames), null);
+  });
+
+  it("with no ball its pieces make up the solid exactly", () => {
+    for (const patch of [CUBE, ICOSA, { base: "dodecahedron", spike: 0.4, jitter: 15, jitterMode: "both", seed: 4 },
+      { base: "cuboctahedron", spike: 0.4 }, { base: "rhombicosidodeca", spike: 0.5 }]) {
+      const { skeleton, frames, parts } = dimpled(patch);
+      assert.notEqual(parts, null, JSON.stringify(patch));
+      const form = dimpledForms(parts, frames, 0).form(0);
+      for (const d of directions(skeleton, 1500)) {
+        const want = plainExit(parts, frames, d);
+        const got = form.exit(d[0], d[1], d[2]);
+        assert.ok(Math.abs(got - want) < 1e-9 * want, `${patch.base}: ${got} against ${want}`);
+      }
+    }
+  });
+
+  it("rounds a ridge with the rolling ball, leaves the faces flat and stays inside the solid", () => {
+    const { skeleton, frames, parts, rEnd } = dimpled(ICOSA);
+    const R = 0.15 * rEnd;
+    const made = dimpledForms(parts, frames, R);
+    const form = made.form(R);
+    for (const g of parts.ridges.slice(0, 6)) {
+      const a = at(skeleton, g.a), b = at(skeleton, g.b);
+      const mid = [0, 1, 2].map((k) => 0.5 * (a[k] + b[k]));
+      // The crest: the ball's centre sits R·√(1 + bend²) under the edge, and the crest R above that.
+      const crest = form.exit(...g.axis);
+      assert.ok(Math.abs(crest - (g.reach - R * (Math.sqrt(1 + g.bend * g.bend) - 1))) < 1e-9, `crest ${crest}`);
+      assert.ok(dotOf([form.nx, form.ny, form.nz], g.axis) > 1 - 1e-12);
+      // A face past the strip the ball rounds off it, and well short of its valleys: untouched.
+      for (const [k, f] of g.faces.entries()) {
+        const apex = parts.pits[g.pits[k]].point;
+        const down = unitOf([0, 1, 2].map((q) => apex[q] - mid[q]));
+        const p = [0, 1, 2].map((q) => mid[q] + 1.6 * R * g.bend * down[q]);
+        const t = form.exit(...unitOf(p));
+        assert.ok(Math.abs(t - Math.hypot(...p)) < 1e-9, `face ${t} against ${Math.hypot(...p)}`);
+        assert.ok(dotOf([form.nx, form.ny, form.nz], frames[f].normal) > 1 - 1e-12);
+      }
+    }
+    // Nowhere above the solid by more than the blend can add, and under it at every ridge and peak.
+    for (const d of directions(skeleton, 3000)) {
+      const over = form.exit(d[0], d[1], d[2]) - plainExit(parts, frames, d);
+      assert.ok(over < 0.5 * made.widest + 1e-9, `stands ${over} over the solid`);
+    }
+    for (const c of parts.corners) assert.ok(form.exit(...c.dir) < Math.hypot(...c.point) - R);
+  });
+
+  it("rests one ball in each peak of a regular solid, shared by every piece there", () => {
+    for (const patch of [CUBE, ICOSA, { base: "dodecahedron", spike: 0.4 }, { base: "octahedron", spike: 0.3 }]) {
+      const { frames, parts, rEnd } = dimpled(patch);
+      const R = 0.2 * rEnd;
+      const made = dimpledForms(parts, frames, R);
+      const form = made.form(R);
+      for (const [ci, c] of parts.corners.entries()) {
+        // No blend between the pieces: they agree.
+        assert.equal(made.caps[ci].kappa, 0, patch.base);
+        // The ball touches the faces from R / sine down the corner's ray; its top is R above that.
+        const want = Math.hypot(...c.point) - R / c.ball.sine + R;
+        const got = form.exit(...c.dir);
+        assert.ok(Math.abs(got - want) < 1e-9, `${patch.base}: peak ${got} against ${want}`);
+        assert.ok(dotOf([form.nx, form.ny, form.nz], c.dir) > 1 - 1e-12);
+        for (const ri of c.ridges) {
+          const piece = form.cones[ri].form;
+          assert.ok(Math.abs(piece.exit(c.dir[0], c.dir[1], c.dir[2], piece.last) - want) < 1e-9);
+        }
+      }
+    }
+  });
+
+  it("fills a pit's valleys, tapering the fill out toward the peaks", () => {
+    const { frames, parts, rEnd } = dimpled(ICOSA);
+    const R = 0.25 * rEnd;
+    const made = dimpledForms(parts, frames, R);
+    const form = made.form(R);
+    const c = parts.corners[0], ci = 0;
+    const val = c.valleys[0], pit = parts.pits[val.pit];
+    const kappa = 2 * R * pit.sharp;
+    let before = -1;
+    const fills = [];
+    for (const share of [0.05, 0.2, 0.4, 0.6, 0.8, 1]) {
+      const p = [0, 1, 2].map((k) => c.point[k] + share * val.length * val.dir[k]);
+      const d = unitOf(p);
+      const t = form.exit(...d);
+      // The fill: how far the form stands over the highest of its pieces there.
+      let top = 0;
+      for (const cone of form.cones) top = Math.max(top, cone.form.exit(d[0], d[1], d[2], cone.form.last));
+      const fill = t - top;
+      fills.push(fill);
+      const angle = Math.acos(Math.min(1, dotOf(d, c.dir)));
+      // None inside the peak's cap, and the blended normal points up the valley's middle.
+      if (angle <= made.caps[ci].rho0) assert.ok(Math.abs(fill) < 1e-9, `fill ${fill} inside the cap`);
+      assert.ok(fill >= before - 1e-9, `fill shrinks down the valley: ${fills}`);
+      before = fill;
+    }
+    // Whole at the pit's bottom, where three valleys meet: more than a single valley's quarter width.
+    assert.ok(fills[fills.length - 1] > 0.25 * kappa && fills[fills.length - 1] < 0.5 * kappa, `fills ${fills}, κ ${kappa}`);
+    assert.ok(fills[0] < 1e-9 && fills[2] > 0, `fills ${fills}`);
+  });
+
+  it("reports the normal of the surface it is, where blend widths change too", () => {
+    // The normal against the surface itself, from exits a hair apart.
+    const check = (form, d, label, tol = 0.2) => {
+      const t0 = form.exit(d[0], d[1], d[2]);
+      const n = [form.nx, form.ny, form.nz];
+      const u = unitOf(Math.abs(d[0]) < 0.7 ? [0, d[2], -d[1]] : [-d[2], 0, d[0]]);
+      const w = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+      const h = 2e-5;
+      const pt = (e) => {
+        const dd = unitOf(e);
+        const t = form.exit(dd[0], dd[1], dd[2]);
+        return [t * dd[0], t * dd[1], t * dd[2]];
+      };
+      const pu = pt([0, 1, 2].map((k) => d[k] + h * u[k])), mu = pt([0, 1, 2].map((k) => d[k] - h * u[k]));
+      const pw = pt([0, 1, 2].map((k) => d[k] + h * w[k])), mw = pt([0, 1, 2].map((k) => d[k] - h * w[k]));
+      const a = [pu[0] - mu[0], pu[1] - mu[1], pu[2] - mu[2]], b = [pw[0] - mw[0], pw[1] - mw[1], pw[2] - mw[2]];
+      const m = unitOf([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
+      const off = (Math.acos(Math.min(1, Math.abs(dotOf(m, n)))) * 180) / Math.PI;
+      assert.ok(off < tol, `${label}: normal ${off}° off the surface at radius ${t0}`);
+    };
+    for (const patch of [ICOSA, { base: "icosidodeca", spike: 0.5 }, { base: "cube", spike: 0.3, jitter: 15, jitterMode: "both", seed: 5 }]) {
+      const { frames, parts, rEnd } = dimpled(patch);
+      const R = 0.3 * rEnd;
+      const made = dimpledForms(parts, frames, R);
+      const form = made.form(R);
+      let checked = 0;
+      for (const [ci, c] of parts.corners.entries()) {
+        const cap = made.caps[ci];
+        for (const val of c.valleys.slice(0, 2)) {
+          // Down a valley, a little to one side of its line: through the
+          // peak's own blend (an irregular peak's) and through the stretch
+          // where the pit's blend fades in.
+          const side = unitOf([c.dir[1] * val.dir[2] - c.dir[2] * val.dir[1], c.dir[2] * val.dir[0] - c.dir[0] * val.dir[2], c.dir[0] * val.dir[1] - c.dir[1] * val.dir[0]]);
+          for (const share of [0.5, 0.9, 1.3, 1.8, 2.5]) {
+            const ang = share * cap.rho0;
+            const down = unitOf([0, 1, 2].map((k) => val.dir[k] - dotOf(val.dir, c.dir) * c.dir[k]));
+            const d = unitOf([0, 1, 2].map((k) => Math.cos(ang) * c.dir[k] + Math.sin(ang) * (down[k] + 0.3 * side[k])));
+            check(form, d, `${patch.base}, ${share} caps out`);
+            checked++;
+          }
+        }
+        if (ci >= 3) break;
+      }
+      assert.ok(checked > 20);
+    }
+  });
+
+  it("blends the pieces round an irregular peak as far as their balls stand apart", () => {
+    // An icosidodecahedron's peaks join triangles' pits and pentagons': no one ball touches all eight faces.
+    const { frames, parts, rEnd } = dimpled({ base: "icosidodeca", spike: 0.5 });
+    const R = 0.3 * rEnd;
+    const made = dimpledForms(parts, frames, R);
+    const form = made.form(R);
+    const c = parts.corners[0], cap = made.caps[0];
+    assert.ok(cap.kappa > 0.2 * R && cap.kappa <= 2 * R, `κ ${cap.kappa} at R ${R}`);
+    // Round the peak the surface has no step and no crease.
+    const u = unitOf(Math.abs(c.dir[0]) < 0.7 ? [0, c.dir[2], -c.dir[1]] : [-c.dir[2], 0, c.dir[0]]);
+    const w = [c.dir[1] * u[2] - c.dir[2] * u[1], c.dir[2] * u[0] - c.dir[0] * u[2], c.dir[0] * u[1] - c.dir[1] * u[0]];
+    for (const share of [0.3, 0.7, 1, 1.4]) {
+      const ang = share * cap.rho0, N = 6000;
+      let prev = null, step = 0, turn = 0;
+      for (let i = 0; i <= N; i++) {
+        const az = (2 * Math.PI * i) / N;
+        const d = [0, 1, 2].map((k) => Math.cos(ang) * c.dir[k] + Math.sin(ang) * (Math.cos(az) * u[k] + Math.sin(az) * w[k]));
+        const t = form.exit(d[0], d[1], d[2]);
+        const n = [form.nx, form.ny, form.nz];
+        if (prev) {
+          step = Math.max(step, Math.abs(t - prev.t));
+          turn = Math.max(turn, Math.acos(Math.min(1, dotOf(n, prev.n))));
+        }
+        prev = { t, n };
+      }
+      // (The knob's sides are steep as seen from the centre: up to a few times the spacing.)
+      const spacing = (2 * Math.PI * Math.sin(ang) * Math.hypot(...c.point)) / N;
+      assert.ok(step < 8 * spacing, `radius steps ${step} mm between samples ${spacing} mm apart at ${share} caps`);
+      assert.ok(turn < (3 * Math.PI) / 180, `normal turns ${(turn * 180) / Math.PI}° between neighbouring samples at ${share} caps`);
+    }
+  });
+
+  it("a piece holds no weight beyond its window", () => {
+    for (const patch of [CUBE, ICOSA, { base: "icosidodeca", spike: 0.5 }, { base: "dodecahedron", spike: 0.4, jitter: 15, jitterMode: "both", seed: 4 }]) {
+      const { skeleton, frames, parts, rEnd } = dimpled(patch);
+      for (const share of [0.1, 0.4, 0.8]) {
+        const R = share * rEnd;
+        const made = dimpledForms(parts, frames, R);
+        // The same pieces asked over wider windows give the same surface.
+        let form, wide;
+        try {
+          form = made.form(R);
+          wide = made.form(R, 1.3);
+        } catch (err) {
+          // At a large radius an irregular solid's pieces reach too far
+          // round it and the form is refused: never at the smaller two.
+          assert.ok(err.formRefused && share === 0.8, `${patch.base} at ${share}: ${err.message}`);
+          continue;
+        }
+        for (const d of directions(skeleton, 1200)) {
+          const a = form.exit(d[0], d[1], d[2]), b = wide.exit(d[0], d[1], d[2]);
+          assert.ok(Math.abs(a - b) < 1e-9, `${patch.base} at ${share}: ${a} against ${b}`);
+        }
+      }
+    }
+  });
+
+  it("brings a dimpled shape's peaks all the way in", () => {
+    // The fillet pass left these peaks at 46.6 mm at Smooth 25 and 42.2 mm at 100.
+    const peaks = [0, 10, 25, 60, 100].map((soften) => {
+      clearPipelineCache();
+      const r = compile({ ...ICOSA, depth: "solid", openings: false, soften });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      if (soften > 0) assert.notEqual(r.metrics.formRadiusMm, null);
+      return radii(r.mesh);
+    });
+    assert.ok(Math.abs(peaks[0].max - 50) < 1e-9);
+    for (let i = 1; i < peaks.length; i++) assert.ok(peaks[i].max < peaks[i - 1].max - 0.1, `peaks ${peaks.map((t) => t.max.toFixed(1))}`);
+    assert.ok(peaks[2].max < 43, `peak at Smooth 25: ${peaks[2].max}`);
+    // At 100 it is a ball.
+    assert.ok(peaks[4].max < 1.02 * peaks[4].min, `Smooth 100: ${peaks[4].min} to ${peaks[4].max}`);
+  });
+
+  it("builds dimpled shapes closed with no crossings: open and closed, both wall modes, with Rounding", () => {
+    const shapes = [
+      CUBE, ICOSA, { base: "dodecahedron", spike: 0.4 }, { base: "octahedron", spike: 0.3 },
+      { base: "cuboctahedron", spike: 0.4 }, { base: "icosidodeca", spike: 0.5, edgeDiv: 5 },
+      // (The great dodecahedron: an icosahedron dimpled until its faces line up in twelve planes.)
+      { base: "icosahedron", spike: 0.5627778 },
+    ];
+    const builds = [
+      { depth: "solid", openings: false },
+      {},
+      { wallMode: "scaled", roundingMm: 1.5 },
+      { openings: false, roundingMm: 1 },
+    ];
+    for (const shape of shapes) {
+      for (const [bi, build] of builds.entries()) {
+        const soften = [5, 40, 90, 60][bi];
+        clearPipelineCache();
+        const state = { ...shape, ...build, soften };
+        const r = compile(state);
+        const label = JSON.stringify(state);
+        assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+        assert.notEqual(r.metrics.formRadiusMm, null, label);
+        assert.equal(r.metrics.watertight, true, label);
+        assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      }
+    }
+  });
+
+  it("holds Smooth back, and says so, where an irregular solid's form would cost too much", () => {
+    // A rhombicosidodecahedron's 120 pieces count halfway round it at eight tenths of the full radius.
+    const shape = { base: "rhombicosidodeca", spike: 0.5, depth: "solid", openings: false, edgeDiv: 4 };
+    clearPipelineCache();
+    const held = compile({ ...shape, soften: 80 });
+    assert.equal(held.validation.ok, true, held.validation.errors[0]?.message);
+    const note = held.validation.warnings.find((w) => w.key === "soften");
+    assert.match(note?.message ?? "", /^Smooth is held at about \d+% on this shape/);
+    clearPipelineCache();
+    const lower = compile({ ...shape, soften: 40 });
+    assert.equal(lower.validation.warnings.some((w) => w.key === "soften"), false);
+    // Held, the form is still a form, and further on than at a lower setting that needed no holding.
+    assert.notEqual(held.metrics.formRadiusMm, null);
+    assert.ok(held.metrics.formRadiusMm > lower.metrics.formRadiusMm, `${held.metrics.formRadiusMm} against ${lower.metrics.formRadiusMm}`);
+    // A regular solid is never held: its pieces agree where they overlap.
+    clearPipelineCache();
+    const ball = compile({ ...ICOSA, soften: 100, depth: "solid", openings: false });
+    assert.equal(ball.validation.warnings.some((w) => w.key === "soften"), false);
+  });
+
+  it("an Even wall inside a dimpled form is never thinner than set", () => {
+    for (const [patch, wallMm] of [[{ ...CUBE, soften: 5 }, 1.4], [{ ...ICOSA, soften: 40 }, 1.4],
+      [{ base: "dodecahedron", spike: 0.4, soften: 60 }, 2.4]]) {
+      clearPipelineCache();
+      const r = compile({ ...patch, wallMm });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      assert.notEqual(r.metrics.formRadiusMm, null);
+      assert.equal(r.metrics.wallMm.min, wallMm);
+      assert.ok(r.metrics.wallMm.max >= wallMm && r.metrics.wallMm.max < 2.5 * wallMm, `wall up to ${r.metrics.wallMm.max}`);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    }
+  });
+
+  it("gives each ray of a face the rings its own turning asks for", () => {
+    const { skeleton, frames } = dimpled(ICOSA);
+    const shaper = smoothShaper(skeleton, frames, {
+      smoothFrac: 0.25, roundingMm: 0, edgeDiv: 10, hollow: false, even: false, wallMm: 1.4, scale: null,
+    });
+    assert.equal(shaper.dimpled, true);
+    const first = skeleton.apexStart;
+    const ring = skeleton.faces[0], centre = frames[0].origin;
+    const apex = at(skeleton, ring.find((v) => v >= first));
+    const [a, b] = ring.filter((v) => v < first).map((v) => at(skeleton, v));
+    // From a corner, from the middle of the ridge and from the middle of a valley.
+    const starts = [a, [0, 1, 2].map((k) => 0.5 * (a[k] + b[k])), [0, 1, 2].map((k) => 0.5 * (a[k] + apex[k]))];
+    const { n, frac } = shaper.rings(starts, starts.map(() => centre));
+    const distinct = starts.map((_, k) => new Set(frac.slice(k * (n - 1), (k + 1) * (n - 1))).size);
+    assert.equal(distinct[0], n - 1, "the ray from the peak sets the band's count");
+    assert.ok(distinct[1] < distinct[0] && distinct[2] < distinct[0], `rings ${distinct} of ${n - 1}`);
+    for (let k = 0; k < starts.length; k++) {
+      for (let j = 1; j < n - 1; j++) assert.ok(frac[k * (n - 1) + j] >= frac[k * (n - 1) + j - 1]);
+    }
+    // In the mesh, rings that share a place share a vertex: no triangle is flat.
+    clearPipelineCache();
+    const r = compile({ ...ICOSA, depth: "solid", openings: false, soften: 25 });
+    const P = r.mesh.positions64, I = r.mesh.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      assert.ok(I[t] !== I[t + 1] && I[t + 1] !== I[t + 2] && I[t] !== I[t + 2]);
+    }
+    assert.ok(I.length / 3 < 60000, `triangles ${I.length / 3}`);
+    assert.ok(P.length > 0);
+  });
+
+  it("builds irregular dimpled hulls the fillet pass could not", () => {
+    // Both crossed themselves under the fillet pass.
+    for (const patch of [
+      { base: "random", seed: 3, spike: 0.6, soften: 30, wallMm: 0.6, edgeDiv: 5 },
+      { base: "sphere", spike: 0.5, soften: 30, wallMm: 0.8, edgeDiv: 5 },
     ]) {
       clearPipelineCache();
       const r = compile(patch);

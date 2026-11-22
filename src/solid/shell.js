@@ -305,10 +305,10 @@ export function buildShell(skeleton, opts) {
   const roundingActive = roundingMm > rEps;
   const smoothFrac = Math.min(1, Math.max(0, (soften ?? 0) / 100));
   const smoothActive = smoothFrac > 1e-6 && !skeleton.macroFaceId;
-  // Smooth on a convex or spiked shape is a form: the shell is laid out
-  // below on the plain faces and every vertex then moves onto the form
-  // (solid/form.js). Dimples and Straight / Through openings keep the
-  // fillet path.
+  // Smooth on a convex, spiked or dimpled shape is a form: the shell is
+  // laid out below on the plain faces and every vertex then moves onto the
+  // form (solid/form.js). Straight / Through openings keep the fillet
+  // path, and so does a shape the form does not hold on.
   const shaper = opts.form !== false && smoothActive && (!openings || openingAxis === "center")
     ? smoothShaper(skeleton, frames, {
         smoothFrac,
@@ -853,6 +853,11 @@ export function buildShell(skeleton, opts) {
         const r = [];
         for (let k = 0; k < m; k++) {
           const u = frac[k * (n - 1) + j - 1];
+          // Two rings at one place on a ray share the vertex there.
+          if (j > 1 && u === frac[k * (n - 1) + j - 2]) {
+            r.push(out[j - 2][k]);
+            continue;
+          }
           const a = p0[k], b = to[k];
           r.push(verts.length);
           tag(innerSkin ? 1 : 0);
@@ -1492,7 +1497,7 @@ export function buildShell(skeleton, opts) {
     try {
       shaper.apply(verts, kinds, kindFace, kindWall);
     } catch (err) {
-      // A spiked shape whose form does not hold: the fillet path instead.
+      // A spiked or dimpled shape whose form does not hold: the fillet path instead.
       if (err?.formRefused) return buildShell(skeleton, { ...opts, form: false });
       throw err;
     }
@@ -1503,6 +1508,17 @@ export function buildShell(skeleton, opts) {
     for (let q = 0; q < formQuads.length; q += 5) {
       const a = formQuads[q], b = formQuads[q + 1], c = formQuads[q + 2], d = formQuads[q + 3];
       const fid = formQuads[q + 4];
+      // Rings that share a vertex on one ray leave a triangle; on both, nothing.
+      if (a === d || b === c) {
+        if (a !== d) {
+          triIdx.push(a, b, d);
+          faceIds.push(fid);
+        } else if (b !== c) {
+          triIdx.push(a, b, c);
+          faceIds.push(fid);
+        }
+        continue;
+      }
       let swap = false;
       if (kinds[a] !== 2 && kinds[a] === kinds[b] && kinds[a] === kinds[c] && kinds[a] === kinds[d]) {
         const A = verts[a], B = verts[b], C = verts[c], D = verts[d];
@@ -1513,8 +1529,8 @@ export function buildShell(skeleton, opts) {
         const sideD = (nx * (D[0] - A[0]) + ny * (D[1] - A[1]) + nz * (D[2] - A[2])) / (nl || 1);
         const sideO = -(nx * A[0] + ny * A[1] + nz * A[2]);
         if (shaper.spiked) {
-          // A spiked form also bends inward, in its valleys: take the
-          // diagonal that stays closer to the form.
+          // A spiked or dimpled form also bends inward, in its valleys:
+          // take the diagonal that stays closer to the form.
           swap = Math.abs(sideD) > flatTol && shaper.chordGap(verts, b, d) < shaper.chordGap(verts, a, c);
         } else {
           swap = Math.abs(sideD) > flatTol && sideD * sideO < 0;
@@ -1639,6 +1655,9 @@ export function buildShell(skeleton, opts) {
       // Radius of the form Smooth moved the shell onto (null on the
       // fillet path and when Smooth is off).
       formRadiusMm: shaper ? shaper.radiusMm : null,
+      // The share of the radius Smooth asked for that the form has: under
+      // 0.99 where a dimpled form was held back (null off the form path).
+      formShare: shaper ? shaper.share : null,
       volume: inv.volume,
       triangleCount: inv.triangleCount,
       watertight: inv.ok,

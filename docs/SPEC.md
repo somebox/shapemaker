@@ -210,8 +210,8 @@ Triangles split 4:1 in both. **Smooth** (0–100%) is a localized form fillet
 that modifies the geometry of corners, edges, spike tips, and concave inner
 joints without inflating flat face interiors or multiplying openings when
 Subdivide is None:
-- When **Subdivide is None (`subdiv = 0`)** on a **convex or spiked shape
-  with Centre openings or none**, Smooth is a form the shell moves onto
+- When **Subdivide is None (`subdiv = 0`)** on a **convex, spiked or dimpled
+  shape with Centre openings or none**, Smooth is a form the shell moves onto
   (`src/solid/form.js`). The shell is laid out on the plain faces (borders,
   openings, rim roundovers, both skins), then every vertex moves along its ray
   from the centre onto the rolling-ball form $K_R \oplus B_R$: the solid inset
@@ -239,9 +239,31 @@ Subdivide is None:
   inset by the wall, sharp, while $R \le \text{wall}$); the wall is never
   thinner than set and is thicker in the valleys, and the readout gives the
   range.
-- When **Subdivide is None** on a **dimpled shape** (Spike below a face's
-  own distance), or with **Straight or Through** openings, Smooth runs
-  directly in the
+  A **dimpled** shape (Spike below every face's own distance) is the mirror
+  case: its ridges run along the base edges, a valley runs from each base
+  corner down into each pit, and every base corner is a peak. Its form is one
+  convex piece per ridge: the ridge's two faces carried on through the solid
+  and cut back by the other faces that leave them whole. Each piece is rolled
+  with the ball of radius $R$, so a ridge rounds exactly as a convex solid's
+  edge does and the faces stay flat. On a solid whose peaks are regular
+  (Platonic and rhombic bases) one ball rests in each peak and every piece
+  there shares it; elsewhere the pieces' balls differ and are blended as far
+  as they stand apart. Within a pit the pieces are blended across its valleys
+  into the same fillet as a spiked shape's, and the fill tapers to nothing
+  toward each peak, where the valley runs into the peak's ball. $R$ is
+  measured against the nearest face plane, which passes closer to the centre
+  the deeper the dimples, so a deeper dimple ends in a smaller ball at 100%
+  (and an irregular shape, where one face passes much closer than the rest,
+  stops short of a ball). Where peaks are
+  irregular the pieces come to count far round the solid as $R$ grows and the
+  form would take seconds to build; Smooth then stops at the largest radius
+  it can afford, and the status says at what setting. The inner skin
+  of an Even wall is a form at every setting, as on a spiked shape.
+  A shape spiked on some faces and dimpled on others (Spike between its
+  faces' distances), and a shape whose form does not hold, keep the fillet
+  below.
+- When **Subdivide is None** on such a shape, or with **Straight or
+  Through** openings, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with
   cylindrical fillet strips, and concave spike valleys with concave circular

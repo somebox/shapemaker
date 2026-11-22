@@ -37,6 +37,12 @@ const RING_BASE = 1;
 const SAG = 0.01;
 const STEP_MAX = Math.PI / 6;
 
+/**
+ * How far off a segment a dimpled form's normal is read, as a share of the
+ * segment's length (see `profile` in {@link smoothShaper}).
+ */
+const OFF_CREASE = 1e-6;
+
 /** Most rings across one band, and most samples along one edge. */
 const RINGS_MAX = 32;
 const EDGE_SAMPLES_MAX = 96;
@@ -739,11 +745,23 @@ export function spikeParts(skeleton, frames) {
  * which leaves the result as it is and saves most of the work on a solid
  * with many spikes.
  *
+ * With a `field` the blend widths are not fixed: before the parts are asked
+ * about a ray it is told the ray (`at`), then gives each part's width there
+ * (`kappa`), and afterwards how those widths change across rays (`slope`,
+ * which adds a weight times the width's gradient on the unit sphere), so
+ * the normal of the result stays true where a width fades in or out.
+ *
  * @param {ReturnType<typeof ballForm> | null} body
  * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number }[]} cones
  * @param {number} radius  ball radius of the parts (0: sharp)
+ * @param {null | {
+ *   at: (dx: number, dy: number, dz: number) => void,
+ *   kappa: (cone: number) => number,
+ *   slope: (cone: number, weight: number, sum: Float64Array) => void,
+ *   near?: () => Int32Array,
+ * }} [field]  `near`, if given, names the cones whose window can hold the ray
  */
-export function blendedForm(body, cones, radius) {
+export function blendedForm(body, cones, radius, field = null) {
   const N = cones.length + 1;
   const val = new Float64Array(N), kap = new Float64Array(N), lam = new Float64Array(N);
   const nX = new Float64Array(N), nY = new Float64Array(N), nZ = new Float64Array(N);
@@ -786,6 +804,8 @@ export function blendedForm(body, cones, radius) {
   });
   /** A cone whose window held the last ray (−1: none yet). */
   let anchor = -1;
+  /** Σ weight · ∇κ over the blended parts (a field's widths only). */
+  const drift = new Float64Array(3);
   const form = {
     radius,
     nx: 0, ny: 0, nz: 1,
@@ -803,6 +823,7 @@ export function blendedForm(body, cones, radius) {
 
   function exit(dx, dy, dz) {
     form.rays++;
+    if (field) field.at(dx, dy, dz);
     let n = 0;
     // The highest exit less half its blend width among the forms asked so
     // far. The blend's water level is never under it, so a form whose exit
@@ -823,8 +844,9 @@ export function blendedForm(body, cones, radius) {
     // goes first: next to it most of the others can be ruled out without
     // being asked.
     let ids = everyCone, near = null, toAxis = 0;
-    const by = lead >= 0 ? lead : anchor;
+    const by = field && field.near ? -1 : lead >= 0 ? lead : anchor;
     anchor = -1;
+    if (field && field.near) ids = field.near();
     if (by >= 0) {
       toAxis = dx * aX[by] + dy * aY[by] + dz * aZ[by];
       if (toAxis >= cosW[by]) {
@@ -838,9 +860,10 @@ export function blendedForm(body, cones, radius) {
       if (dx * aX[c] + dy * aY[c] + dz * aZ[c] < cosW[c]) continue;
       if (anchor < 0) anchor = c;
       const f = parts[c];
+      const hc = field ? 0.5 * field.kappa(c) : half[c];
       // A form lies under each of its own planes. Where the plane it left
       // through last time is already low enough, so is the form.
-      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + half[c] < level) {
+      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + hc < level) {
         form.ruled++;
         continue;
       }
@@ -858,10 +881,10 @@ export function blendedForm(body, cones, radius) {
       }
       val[at] = a;
       nX[at] = f.nx; nY[at] = f.ny; nZ[at] = f.nz;
-      kap[at] = 2 * half[c];
+      kap[at] = 2 * hc;
       which[at] = c;
       if (f.last < f.flats) rule[c] = f.last;
-      if (a - half[c] > level) level = a - half[c];
+      if (a - hc > level) level = a - hc;
       n++;
     }
     if (n === 0) throw new Error("form: a ray from the centre meets no part of the form");
@@ -938,6 +961,16 @@ export function blendedForm(body, cones, radius) {
       gx += k * (nX[i] - nd * dx);
       gy += k * (nY[i] - nd * dy);
       gz += k * (nZ[i] - nd * dz);
+    }
+    if (field) {
+      // Widths that change across rays tilt the surface too: ρ also grows
+      // by ½λᵢ(1 − λᵢ) for each unit of κᵢ.
+      drift[0] = 0; drift[1] = 0; drift[2] = 0;
+      for (let i = 0; i < n; i++) {
+        const l = lam[i];
+        if (l > 0 && l < 1 && which[i] >= 0) field.slope(which[i], 0.5 * l * (1 - l), drift);
+      }
+      gx -= drift[0] / out; gy -= drift[1] / out; gz -= drift[2] / out;
     }
     const mx = dx + gx, my = dy + gy, mz = dz + gz;
     const ml = Math.hypot(mx, my, mz);
@@ -1139,6 +1172,851 @@ export function spikedForms(parts, frames, R, blendR = R) {
 }
 
 /**
+ * Round a dimpled solid's peak, the blend across the pits' valleys is off
+ * out to a little past the furthest point of the sphere patches there
+ * (this factor), where the parts lie on one another.
+ */
+const CAP_MARGIN = 1.05;
+
+/**
+ * A pit's blend is off on the pit's edges and reaches full width this far
+ * in, as a share of the strip a ridge's rounding takes from its faces.
+ */
+const SIDE_RAMP = 0.25;
+
+/**
+ * What a dimpled form may cost. Most planes its pieces may be bounded by in
+ * all, beyond their own; and most pieces a ray may have to be put to on
+ * average: this many on any solid, or more on one with few faces, up to
+ * this many per ray times faces (a solid with few faces has few rays).
+ * Past either the form is not worth its build time (at a large radius on a
+ * solid with irregular peaks every piece counts halfway round it), and the
+ * shape keeps the fillet path.
+ */
+const PLANES_MOST = 30000;
+const PIECES_MOST = 8;
+const ASKS_MOST = 2000;
+
+/**
+ * A dimpled form's blends are no wider than this share of what is left of
+ * the nearest face's distance beyond the form's radius.
+ */
+const BLEND_ROOM = 0.85;
+
+/**
+ * Round a peak, pieces whose balls stand further apart than this blend as
+ * if they stood this far apart: (distance / diameter)².
+ */
+const APART_MAX = 0.75;
+
+/**
+ * A pit's blend fades in along a valley over this many blend widths from
+ * the peak's cap (the fill is a quarter of a width deep), but over no more
+ * than this share of the valley.
+ */
+const TAPER = 1;
+const TAPER_MOST = 0.7;
+
+/** Smooth step from 0 at u = 0 to 1 at u = 1, flat at both ends. */
+const ease = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+const easeSlope = (u) => (u <= 0 || u >= 1 ? 0 : 6 * u * (1 - u));
+
+/**
+ * A dimpled solid read as its ridges: a convex base with a pit sunk into
+ * every face (`spikeSkeleton` with every apex below its face).
+ *
+ * Every base edge is a ridge between two pits, every edge from a base
+ * corner down to a pit's apex is a valley, and every base corner is a peak
+ * where ridges and valleys take turns. The solid is the base less a pyramid
+ * per face, so it is not a union of a few convex pieces the way a spiked
+ * one is. It is the union of one convex piece per ridge: the ridge's two
+ * faces carried on through the solid, cut back by every other face whose
+ * plane leaves both of them whole (`planes`). Each piece lies inside the
+ * solid, and where a ray leaves the solid it leaves the piece of the face
+ * it leaves through.
+ *
+ * @param {{ positions: Float64Array, faces: number[][], apexStart?: number }} skeleton
+ * @param {{ normal: number[], origin: number[], inradius: number }[]} frames
+ * @returns {null | {
+ *   size: number,
+ *   pits: { apex: number, point: number[], dir: number[], faces: number[], ridges: number[], corners: number[],
+ *     sharp: number, sides: number[][] }[],
+ *   ridges: { a: number, b: number, ends: number[], faces: number[], pits: number[], axis: number[],
+ *     bend: number, reach: number, planes: number[], rings: { faces: number[], far: number }[],
+ *     tangents: { n: number[], d: number }[], own: number, far: number, near: number[] }[],
+ *   corners: { v: number, point: number[], dir: number[], ridges: number[], pits: number[],
+ *     valleys: { pit: number, dir: number[], length: number, strip: number, faces: number[] }[],
+ *     ball: null | { dir: number[], sine: number } }[],
+ * }} null when the skeleton has no record of its apexes or is not dimpled
+ *   on every face.
+ *
+ *   Per pit: the direction to its apex, its ridges and corners, tan² of
+ *   half the angle between the faces' normals across its shallowest valley
+ *   (`sharp`), and per ridge the unit normal of the plane through the
+ *   centre and the ridge, pointing into the pit (`sides`).
+ *
+ *   Per ridge: its two faces and pits, the direction to its middle, the
+ *   tangent of half the angle between its faces' normals (`bend`: a ball
+ *   of radius r rounds a strip r·bend wide off each face), the middle's
+ *   distance from the centre (`reach`), the other faces that bound its
+ *   piece, ring by ring of pits outward from the ridge, with how far from
+ *   its axis the piece so bounded is sure to lie inside the solid (`rings`;
+ *   `planes` and `far` are the first ring's), the planes that bound it round the
+ *   peaks at its ends in place of the other pits' own faces there
+ *   (`tangents`), the angle from its axis to its own furthest point
+ *   (`own`), and the ridges that share a pit or a corner with it.
+ *
+ *   Per corner: its ridges and pits, per valley the direction down it,
+ *   its length, its two faces and how far down it the ridges' rounded
+ *   strips reach per unit of ball radius (`strip`), and the ball that
+ *   rests in the peak: the direction from its centre to the corner and
+ *   the sine of the angle its faces make with that (`ball`).
+ */
+export function dimpleParts(skeleton, frames) {
+  const first = skeleton.apexStart;
+  if (!(first > 0)) return null;
+  const { faces, positions } = skeleton;
+  let size = 0, nearest = Infinity;
+  for (const fr of frames) {
+    size = Math.max(size, Math.hypot(...fr.origin));
+    nearest = Math.min(nearest, fr.inradius);
+  }
+  const tol = 1e-9 * (size || 1);
+  const at = (v) => [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
+  const unit = (p) => {
+    const l = Math.hypot(p[0], p[1], p[2]);
+    return l > tol ? [p[0] / l, p[1] / l, p[2] / l] : null;
+  };
+  const angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+  /** How far face q's middle stands over face p's plane (above tol: they meet in a valley). */
+  const rise = (p, q) => {
+    const n = frames[p].normal, o = frames[p].origin, c = frames[q].origin;
+    return n[0] * (c[0] - o[0]) + n[1] * (c[1] - o[1]) + n[2] * (c[2] - o[2]);
+  };
+  /** tan² of half the angle between two faces' normals. */
+  const halfTan2 = (p, q) => {
+    const c = dot(frames[p].normal, frames[q].normal);
+    return Math.max(0, (1 - c) / Math.max(1e-9, 1 + c));
+  };
+  const edgeKey = (a, b) => (a < b ? a * 0x100000 + b : b * 0x100000 + a);
+  const pitAt = new Map(), ridgeAt = new Map(), spokeAt = new Map(), cornerAt = new Map();
+  const pits = [], ridges = [], corners = [];
+  for (let fi = 0; fi < faces.length; fi++) {
+    const ring = faces[fi];
+    if (ring.length !== 3 || !(frames[fi].inradius > tol)) return null;
+    const tops = ring.filter((v) => v >= first);
+    if (tops.length !== 1) return null;
+    const apex = tops[0];
+    const [a, b] = ring.filter((v) => v < first);
+    let pi = pitAt.get(apex);
+    if (pi === undefined) {
+      const point = at(apex), dir = unit(point);
+      if (!dir) return null;
+      pi = pits.length;
+      pitAt.set(apex, pi);
+      pits.push({ apex, point, dir, faces: [], ridges: [], corners: [], sharp: Infinity, sides: [] });
+    }
+    pits[pi].faces.push(fi);
+    const key = edgeKey(a, b);
+    let ri = ridgeAt.get(key);
+    if (ri === undefined) {
+      ri = ridges.length;
+      ridgeAt.set(key, ri);
+      ridges.push({
+        a, b, ends: [], faces: [], pits: [], axis: [0, 0, 1], bend: 0, reach: 0,
+        planes: [], rings: [], tangents: [], own: 0, far: 0, near: [],
+      });
+    }
+    ridges[ri].faces.push(fi);
+    ridges[ri].pits.push(pi);
+    pits[pi].ridges.push(ri);
+    for (const v of [a, b]) {
+      let ci = cornerAt.get(v);
+      if (ci === undefined) {
+        const point = at(v), dir = unit(point);
+        if (!dir) return null;
+        ci = corners.length;
+        cornerAt.set(v, ci);
+        corners.push({ v, point, dir, ridges: [], pits: [], valleys: [], ball: null });
+      }
+      if (!pits[pi].corners.includes(ci)) {
+        pits[pi].corners.push(ci);
+        corners[ci].pits.push(pi);
+      }
+      // A pit has valleys, not ridges, from its corners down to its apex.
+      const sk = apex * 0x100000 + v;
+      const other = spokeAt.get(sk);
+      if (other === undefined) {
+        spokeAt.set(sk, fi);
+        continue;
+      }
+      if (!(rise(other, fi) > tol)) return null;
+      const down = [pits[pi].point[0] - positions[v * 3], pits[pi].point[1] - positions[v * 3 + 1], pits[pi].point[2] - positions[v * 3 + 2]];
+      const length = Math.hypot(down[0], down[1], down[2]);
+      if (!(length > tol)) return null;
+      corners[ci].valleys.push({
+        pit: pi, dir: [down[0] / length, down[1] / length, down[2] / length], length, strip: 0, faces: [other, fi],
+      });
+      pits[pi].sharp = Math.min(pits[pi].sharp, Math.min(SHARP_MAX, halfTan2(other, fi)));
+    }
+  }
+  for (let ri = 0; ri < ridges.length; ri++) {
+    const g = ridges[ri];
+    // A base edge joins two pits, and never in a valley.
+    if (g.faces.length !== 2 || g.pits[0] === g.pits[1] || rise(g.faces[0], g.faces[1]) > tol) return null;
+    const A = at(g.a), B = at(g.b);
+    const mid = [0.5 * (A[0] + B[0]), 0.5 * (A[1] + B[1]), 0.5 * (A[2] + B[2])];
+    const axis = unit(mid);
+    if (!axis) return null;
+    g.axis = axis;
+    g.reach = Math.hypot(mid[0], mid[1], mid[2]);
+    g.bend = Math.sqrt(halfTan2(g.faces[0], g.faces[1]));
+    g.ends = [cornerAt.get(g.a), cornerAt.get(g.b)];
+    for (const ci of g.ends) corners[ci].ridges.push(ri);
+  }
+  for (const pit of pits) {
+    if (pit.ridges.length !== pit.corners.length || !Number.isFinite(pit.sharp)) return null;
+    // One side per ridge, in the order of `ridges`.
+    for (const ri of pit.ridges) {
+      const m = unit(cross(at(ridges[ri].a), at(ridges[ri].b)));
+      if (!m) return null;
+      pit.sides.push(dot(m, pit.dir) > 0 ? m : [-m[0], -m[1], -m[2]]);
+    }
+  }
+  for (const c of corners) {
+    if (c.valleys.length !== c.pits.length) return null;
+    for (const val of c.valleys) {
+      // How far down this valley the two ridges beside it round its faces.
+      for (const fi of val.faces) {
+        const u = faces[fi].find((w) => w < first && w !== c.v);
+        const g = ridges[ridgeAt.get(edgeKey(c.v, u))];
+        const along = unit([positions[u * 3] - c.point[0], positions[u * 3 + 1] - c.point[1], positions[u * 3 + 2] - c.point[2]]);
+        if (!along) return null;
+        const sx = cross(val.dir, along);
+        val.strip = Math.max(val.strip, g.bend / Math.max(1e-6, Math.hypot(sx[0], sx[1], sx[2])));
+      }
+    }
+  }
+  // The ball that rests in each peak: the largest that touches the faces
+  // there from inside all of them. Its centre lies a fixed way down from
+  // the corner per unit of radius, whatever the radius.
+  for (const c of corners) {
+    const here = [];
+    for (const pi of c.pits) for (const fi of pits[pi].faces) if (faces[fi].includes(c.v)) here.push(fi);
+    const planes = here.map((fi) => ({ n: frames[fi].normal, d: frames[fi].inradius }));
+    let least = Infinity;
+    for (const pl of planes) least = Math.min(least, pl.d);
+    const u = cross(c.dir, Math.abs(c.dir[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]);
+    const ul = Math.hypot(u[0], u[1], u[2]);
+    const w = cross(c.dir, u);
+    for (let k = 0; k < 3; k++) {
+      const a = (2 * Math.PI * k) / 3, co = Math.cos(a) / ul, sn = Math.sin(a) / ul;
+      planes.push({
+        n: [0, 1, 2].map((q) => -0.5 * c.dir[q] + 0.8660254037844386 * (co * u[q] + sn * w[q])),
+        d: 4 * size,
+      });
+    }
+    const r0 = Math.min(1e-3 * size, 0.25 * least);
+    try {
+      const K = insetBody(planes, r0);
+      let top = -1, best = -Infinity;
+      for (let v = 0; v < K.V; v++) {
+        let through = true;
+        for (const e of K.vertEdges[v]) {
+          for (const i of [K.ePi[e], K.ePj[e]]) {
+            if (Math.abs(dot(K.planes[i].n, c.point) - K.planes[i].d) > 1e-7 * size) through = false;
+          }
+        }
+        const h = K.cX[v] * c.dir[0] + K.cY[v] * c.dir[1] + K.cZ[v] * c.dir[2];
+        if (through && h > best) {
+          best = h;
+          top = v;
+        }
+      }
+      if (top >= 0) {
+        const down = [c.point[0] - K.cX[top], c.point[1] - K.cY[top], c.point[2] - K.cZ[top]];
+        const dl = Math.hypot(down[0], down[1], down[2]);
+        if (dl > r0) c.ball = { dir: [down[0] / dl, down[1] / dl, down[2] / dl], sine: r0 / dl };
+      }
+    } catch {
+      // no ball: the pieces here keep the pits' own faces
+    }
+  }
+  /** Per pit, the angle from its apex's direction to its furthest corner. */
+  const span = pits.map((p) => {
+    let most = 0;
+    for (const ci of p.corners) most = Math.max(most, angle(p.dir, corners[ci].dir));
+    return most;
+  });
+  for (let ri = 0; ri < ridges.length; ri++) {
+    const g = ridges[ri];
+    const own = [at(g.a), at(g.b), pits[g.pits[0]].point, pits[g.pits[1]].point];
+    // Round each end of the ridge the other pits there bound the piece. A
+    // pit's own two faces would do it, but their valley then shows through
+    // the piece as a rib where the ridges beside it have rounded away. One
+    // plane through the corner does it too: square to the pit's valley and
+    // touching the ball that rests in the peak, so every piece there keeps
+    // that ball and lies under the valley from the corner down.
+    const swapped = new Set();
+    /** The pits the rings have reached so far, with the piece's own two. */
+    const covered = new Set(g.pits);
+    for (const ci of g.ends) {
+      const c = corners[ci];
+      if (!c.ball) continue;
+      for (const val of c.valleys) {
+        if (g.pits.includes(val.pit)) continue;
+        const n1 = frames[val.faces[0]].normal, n2 = frames[val.faces[1]].normal;
+        const along = dot([n1[0] + n2[0], n1[1] + n2[1], n1[2] + n2[2]], c.ball.dir);
+        const t = unit([
+          n1[0] + n2[0] - along * c.ball.dir[0], n1[1] + n2[1] - along * c.ball.dir[1], n1[2] + n2[2] - along * c.ball.dir[2],
+        ]);
+        if (!t) continue;
+        const k = Math.sqrt(Math.max(0, 1 - c.ball.sine * c.ball.sine));
+        const n = [0, 1, 2].map((q) => c.ball.sine * c.ball.dir[q] + k * t[q]);
+        const d = dot(n, c.point);
+        // It must leave the ridge's own faces whole and the pit's hollow
+        // outside, and stand no nearer the centre than the nearest face.
+        if (!(d >= nearest - tol) || !own.every((p) => dot(n, p) - d <= tol)) continue;
+        const pit = pits[val.pit];
+        if (dot(n, pit.point) - d < -tol) continue;
+        if (!pit.corners.every((cj) => dot(n, corners[cj].point) - d >= -tol)) continue;
+        g.tangents.push({ n, d });
+        covered.add(val.pit);
+        swapped.add(val.faces[0]);
+        swapped.add(val.faces[1]);
+      }
+    }
+    const near = new Set();
+    for (const pi of g.pits) for (const rj of pits[pi].ridges) near.add(rj);
+    for (const ci of g.ends) for (const rj of corners[ci].ridges) near.add(rj);
+    near.delete(ri);
+    g.near = [...near];
+    for (const p of own) g.own = Math.max(g.own, angle(g.axis, unit(p)));
+    // The pits round the ridge's own two, ring by ring: each ring shares a
+    // corner with the one before. Every face of theirs that leaves the
+    // ridge's own two whole bounds the piece. One such face keeps the
+    // piece out of its pit's hollow. Over the pits no ring has reached yet
+    // nothing bounds the piece and it stands proud of the solid, so it may
+    // be asked only as far from its axis as the nearest of those (`far`).
+    const seen = new Set(g.pits);
+    let rim = [...g.pits];
+    while (rim.length) {
+      const next = [];
+      for (const pi of rim) {
+        for (const ci of pits[pi].corners) {
+          for (const qi of corners[ci].pits) {
+            if (seen.has(qi)) continue;
+            seen.add(qi);
+            next.push(qi);
+          }
+        }
+      }
+      const ring = g.rings.length === 0 ? [...g.pits, ...next] : next;
+      if (!ring.length) break;
+      const faces2 = [];
+      for (const qi of ring) {
+        // (A pit none of whose faces can bound the piece counts as reached
+        // all the same: a piece that does stand proud over it is caught
+        // when the vertices are moved, and most do not.)
+        covered.add(qi);
+        for (const fi of pits[qi].faces) {
+          if (g.faces.includes(fi) || swapped.has(fi)) continue;
+          const fr = frames[fi];
+          if (own.every((p) => dot(fr.normal, p) - fr.inradius <= tol)) faces2.push(fi);
+        }
+      }
+      let far = Math.PI;
+      for (let qi = 0; qi < pits.length; qi++) {
+        if (!covered.has(qi)) far = Math.min(far, angle(g.axis, pits[qi].dir) - span[qi]);
+      }
+      g.rings.push({ faces: faces2, far: Math.max(0, far) });
+      rim = next;
+    }
+    g.planes = g.rings[0].faces;
+    g.far = g.rings[0].far;
+  }
+  return { size, pits, ridges, corners };
+}
+
+/**
+ * Water level of a blend (see {@link blendedForm}) among n forms with exits
+ * `val` and blend widths `kap`: a form holds weight only where its exit
+ * plus half its width stands above it.
+ */
+function waterLevel(val, kap, n) {
+  let floor = -Infinity, inv = 0, sum = 0;
+  for (let i = 0; i < n; i++) if (!(kap[i] > 0) && val[i] > floor) floor = val[i];
+  // Lower the level from the highest brim until the weights above it add up to one.
+  const brims = [];
+  for (let i = 0; i < n; i++) if (kap[i] > 0) brims.push(i);
+  brims.sort((p, q) => val[q] + 0.5 * kap[q] - (val[p] + 0.5 * kap[p]));
+  for (let a = 0; a < brims.length; a++) {
+    const i = brims[a];
+    sum += (val[i] + 0.5 * kap[i]) / kap[i];
+    inv += 1 / kap[i];
+    const t = (sum - 1) / inv;
+    const next = a + 1 < brims.length ? val[brims[a + 1]] + 0.5 * kap[brims[a + 1]] : -Infinity;
+    if (t >= next) return Math.max(floor, t);
+  }
+  return floor;
+}
+
+/**
+ * The parts of a dimpled solid's form at radius R: one convex piece per
+ * ridge ({@link dimpleParts}), each inset by R.
+ *
+ * Rolled with a ball of radius R a piece has its ridge rounded exactly as
+ * a convex solid's edge is, its two faces flat down to the valleys and on
+ * under the neighbouring faces, and a sphere patch at each end. On a
+ * regular solid all the pieces at one peak share that sphere, so the peak
+ * is one ball resting on every face there; on an irregular one their
+ * spheres differ, and they are blended as far as they do.
+ *
+ * Along a ray the form is the blend of {@link blendedForm} over the pieces,
+ * with widths that depend on where the ray goes:
+ *
+ * - **In a pit** the pit's own ridges blend across its valleys, as wide as
+ *   the shallowest valley of the pit allows. That width fades out toward
+ *   the pit's corners and edges: at a peak the pieces lie on one another
+ *   (one sphere), and blending forms that agree would lift the peak, not
+ *   fill a valley. So a valley's fill tapers to nothing where it runs up
+ *   into a peak's sphere.
+ * - **Round a peak** every piece there blends with a width set by how far
+ *   apart the pieces' spheres are: none at all on a regular solid.
+ * - Everywhere else a piece has no width. It lies under the pieces of the
+ *   pit, and counts only where it stands above them.
+ *
+ * A piece is asked only about rays inside its window, a cap about the
+ * middle of its ridge that holds its own two faces and the peaks at its
+ * ends, widened until the piece holds no weight on the window's edge. It
+ * is bounded by the faces of one ring of pits round its ridge, and by
+ * further rings when its window has to reach past that one.
+ *
+ * `form` throws an error marked `formRefused` when the pieces would need
+ * too many planes or too many of them would have to be asked about each
+ * ray (a large radius on a solid with irregular peaks): the caller tries a
+ * smaller radius.
+ *
+ * @param {NonNullable<ReturnType<typeof dimpleParts>>} parts
+ * @param {{ normal: number[], inradius: number }[]} frames
+ * @param {number} R  how far the pieces are inset
+ * @param {number} [blendR]  the radius the blend widths are sized for
+ *   (an inner skin's pieces are inset by the wall but blend like the outer)
+ * @param {{ caps: object[] } | null} [like]  the outer skin's forms, whose
+ *   peaks an inner skin's blend follows
+ * @returns {{ size: number, widest: number, caps: { rho0: number, rho1: number, kappa: number }[],
+ *   form: (r: number, widen?: number) => ReturnType<typeof blendedForm> }}
+ *   `widen` scales every window (tests)
+ */
+export function dimpledForms(parts, frames, R, blendR = R, like = null) {
+  const { pits, ridges, corners, size } = parts;
+  const tiny = 1e-9 * size;
+  // A blend lifts the surface by up to half its width, whatever is left of
+  // the form under it. As the radius nears the nearest face's distance the
+  // form shrinks toward a ball about the centre, and the blend has to
+  // narrow with it or the fill outgrows the form.
+  let nearest = Infinity;
+  for (const fr of frames) nearest = Math.min(nearest, fr.inradius);
+  const room = BLEND_ROOM * Math.max(0, nearest - blendR);
+  const flank = (fi) => ({ n: frames[fi].normal, d: frames[fi].inradius });
+  const angleTo = (a, p) => {
+    const c = dot(a, p) / Math.hypot(p[0], p[1], p[2]);
+    return Math.acos(Math.max(-1, Math.min(1, c)));
+  };
+  const frame = (axis) => {
+    const u = cross(axis, Math.abs(axis[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]);
+    const ul = Math.hypot(u[0], u[1], u[2]);
+    return { u: [u[0] / ul, u[1] / ul, u[2] / ul], w: cross(axis, [u[0] / ul, u[1] / ul, u[2] / ul]) };
+  };
+  /**
+   * The pieces inset, and everything sized from them. A piece is bounded
+   * by the faces of `level` rings of pits round its ridge, and may be asked
+   * about rays as far out as those pits reach. Past the last ring it is
+   * bounded by every face that leaves its own two whole, lies inside the
+   * solid all the way round, and may be asked about any ray.
+   */
+  const build = (level) => {
+    const whole = ridges.every((g) => level >= g.rings.length);
+    if (level > 1 && ridges.every((g) => level > g.rings.length)) throw tooFar();
+    let work = 0;
+    const ringsOf = (g) => g.rings.slice(0, level);
+    for (const g of ridges) for (const ring of ringsOf(g)) work += ring.faces.length;
+    if (work > PLANES_MOST) throw tooFar();
+    const bodies = ridges.map((g) => {
+      const planes = [...g.faces, ...ringsOf(g).flatMap((ring) => ring.faces)].map(flank).concat(g.tangents);
+      // Close the piece far below the centre: no ray inside its window
+      // reaches these three planes.
+      const { u, w } = frame(g.axis);
+      for (let k = 0; k < 3; k++) {
+        const a = (2 * Math.PI * k) / 3, c = Math.cos(a), sn = Math.sin(a);
+        planes.push({
+          n: [0, 1, 2].map((q) => -0.5 * g.axis[q] + 0.8660254037844386 * (c * u[q] + sn * w[q])),
+          d: 4 * size,
+        });
+      }
+      return insetBody(planes, R);
+    });
+
+    // Round each corner: how far the sphere patches of the pieces there
+    // reach (rho0), how far past them the ridges' rounded strips still hold
+    // the valleys (rho1), and how far apart the pieces' spheres are (kappa).
+    const caps = like ? like.caps : corners.map((c) => {
+      let rho = 0;
+      const centres = [];
+      for (const ri of c.ridges) {
+        const K = bodies[ri];
+        /** The planes that meet at corner v of K. */
+        const planesAt = (v) => {
+          const out = [];
+          for (const e of K.vertEdges[v]) for (const i of [K.ePi[e], K.ePj[e]]) if (!out.includes(i)) out.push(i);
+          return out;
+        };
+        const here = (v) => planesAt(v).every((i) => Math.abs(dot(K.planes[i].n, c.point) - K.planes[i].d) <= 1e-7 * size);
+        const along = (v) => K.cX[v] * c.dir[0] + K.cY[v] * c.dir[1] + K.cZ[v] * c.dir[2];
+        let top = -1, any = false;
+        for (let v = 0; v < K.V; v++) if (here(v)) {
+          any = true;
+          if (top < 0 || along(v) > along(top)) top = v;
+        }
+        // (At a large radius no corner of the inset piece lies on this
+        // corner's own planes alone: take the one furthest toward it.)
+        if (!any) for (let v = 0; v < K.V; v++) if (top < 0 || along(v) > along(top)) top = v;
+        for (let v = 0; v < K.V; v++) {
+          if (any ? !here(v) : v !== top) continue;
+          const centre = [K.cX[v], K.cY[v], K.cZ[v]];
+          if (Math.hypot(centre[0], centre[1], centre[2]) <= blendR) rho = Math.PI;
+          else rho = Math.max(rho, angleTo(c.dir, centre));
+          for (const i of planesAt(v)) {
+            const n = K.planes[i].n;
+            rho = Math.max(rho, angleTo(c.dir, [centre[0] + blendR * n[0], centre[1] + blendR * n[1], centre[2] + blendR * n[2]]));
+          }
+        }
+        centres.push([K.cX[top], K.cY[top], K.cZ[top]]);
+      }
+      let apart = 0;
+      for (let i = 0; i < centres.length; i++) {
+        for (let j = 0; j < i; j++) {
+          apart = Math.max(apart, Math.hypot(centres[i][0] - centres[j][0], centres[i][1] - centres[j][1], centres[i][2] - centres[j][2]));
+        }
+      }
+      // Two balls of radius r with centres δ apart cross in a groove
+      // r·(1 − √(1 − q)) deep, q = (δ / 2r)²: the depth to the cylinder that
+      // wraps them both. The blend lifts a crossing by a quarter of its
+      // width, so four times that fills the groove level.
+      const q = blendR > tiny ? (apart / (2 * blendR)) ** 2 : 0;
+      const kappa = q > 1e-9 ? Math.min(room, 4 * blendR * (1 - Math.sqrt(1 - Math.min(q, APART_MAX)))) : 0;
+      const rho0 = Math.min(Math.PI, CAP_MARGIN * rho);
+      let end = rho0;
+      for (const val of c.valleys) {
+        const s = Math.min(val.length, blendR * val.strip);
+        end = Math.max(end, angleTo(c.dir, [c.point[0] + s * val.dir[0], c.point[1] + s * val.dir[1], c.point[2] + s * val.dir[2]]));
+      }
+      return { rho0, rho1: Math.max(0.5 * rho0, end - rho0, 1e-6), kappa };
+    });
+
+    // Blend width across each pit's valleys, and how far in from each of
+    // its edges that width is whole (as the sine of the angle from the plane
+    // through the centre and the edge).
+    const kappa0 = pits.map((p) => Math.min(room, BLEND * blendR * p.sharp));
+    const sideWidth = pits.map((p) => p.ridges.map((ri, k) => {
+      const g = ridges[ri];
+      return Math.min(SIDE_RAMP * blendR * g.bend / g.reach, 0.5 * dot(p.sides[k], p.dir));
+    }));
+    const across = pits.map((p, pi) => p.ridges.map((ri) => ridges[ri].pits[0] === pi ? ridges[ri].pits[1] : ridges[ri].pits[0]));
+    let widest = 0, capWidest = 0;
+    for (const k of kappa0) widest = Math.max(widest, k);
+    for (const c of caps) capWidest = Math.max(capWidest, c.kappa);
+
+    // The same, flat: every ray reads them.
+    const P = pits.length, C = corners.length, M = ridges.length;
+    const pitFrom = new Int32Array(P + 1);
+    for (let p = 0; p < P; p++) pitFrom[p + 1] = pitFrom[p] + pits[p].ridges.length;
+    const sideN = new Float64Array(3 * pitFrom[P]), sideW = new Float64Array(pitFrom[P]);
+    const sideTo = new Int32Array(pitFrom[P]), sideAt = new Int32Array(pitFrom[P]);
+    // Round each of a pit's corners its blend fades in from the edge of the
+    // peak's cap: at least as far as the ridges' rounded strips hold the
+    // valley there, and far enough that the fill, a quarter of the width
+    // deep, rises gently along the valley (a deep fill that came in at once
+    // would stand in the valley like a bead under the peak).
+    const pitRamp = new Float64Array(pitFrom[P]), pitCosOut = new Float64Array(pitFrom[P]);
+    for (let p = 0; p < P; p++) {
+      for (let k = 0; k < pits[p].ridges.length; k++) {
+        const q = pitFrom[p] + k, c = pits[p].corners[k];
+        sideN.set(pits[p].sides[k], 3 * q);
+        sideW[q] = sideWidth[p][k];
+        sideTo[q] = across[p][k];
+        sideAt[q] = c;
+        const whole = angleTo(corners[c].dir, pits[p].point);
+        const gentle = Math.min(TAPER * kappa0[p] / Math.hypot(...corners[c].point), TAPER_MOST * Math.max(0, whole - caps[c].rho0));
+        pitRamp[q] = Math.max(caps[c].rho1, gentle, 1e-6);
+        pitCosOut[q] = Math.cos(Math.min(Math.PI, caps[c].rho0 + pitRamp[q]));
+      }
+    }
+    const cornerDir = new Float64Array(3 * C), capCosIn = new Float64Array(C), capCosOut = new Float64Array(C);
+    const capIn = new Float64Array(C), capRamp = new Float64Array(C), capK = new Float64Array(C);
+    for (let c = 0; c < C; c++) {
+      cornerDir.set(corners[c].dir, 3 * c);
+      capIn[c] = caps[c].rho0;
+      capRamp[c] = caps[c].rho1;
+      capCosIn[c] = Math.cos(caps[c].rho0);
+      capCosOut[c] = Math.cos(Math.min(Math.PI, caps[c].rho0 + caps[c].rho1));
+      capK[c] = caps[c].kappa;
+    }
+    const ridgePits = new Int32Array(2 * M), ridgeEnds = new Int32Array(2 * M);
+    for (let i = 0; i < M; i++) {
+      ridgePits.set(ridges[i].pits, 2 * i);
+      ridgeEnds.set(ridges[i].ends, 2 * i);
+    }
+
+    /**
+     * The blend widths along a ray: see {@link blendedForm}'s `field`.
+     * @param {Int32Array[] | null} lists  per pit, the pieces whose window
+     *   reaches into it (null: every piece is looked at)
+     */
+    const fieldOf = (lists = null) => {
+      let dX = 0, dY = 0, dZ = 1, pit = 0, G = 0, stamp = 0, sloped = 0;
+      const gG = [0, 0, 0];
+      const capStamp = new Int32Array(C), capStep = new Float64Array(C), capU = new Float64Array(C), capCos = new Float64Array(C);
+      /** Per corner of the ray's pit: how far its blend has faded in (0 to 1), and the smooth step of that. */
+      const inU = new Float64Array(pitFrom[P]), inStep = new Float64Array(pitFrom[P]);
+      /** 0 inside corner c's cap, 1 clear of it. */
+      const clearOf = (c) => {
+        if (capStamp[c] !== stamp) {
+          capStamp[c] = stamp;
+          const cs = cornerDir[3 * c] * dX + cornerDir[3 * c + 1] * dY + cornerDir[3 * c + 2] * dZ;
+          capCos[c] = cs;
+          if (cs >= capCosIn[c]) {
+            capU[c] = 0; capStep[c] = 0;
+          } else if (cs <= capCosOut[c]) {
+            capU[c] = 1; capStep[c] = 1;
+          } else {
+            const u = (Math.acos(cs) - capIn[c]) / capRamp[c];
+            capU[c] = u; capStep[c] = ease(u);
+          }
+        }
+        return capStep[c];
+      };
+      /** Adds k · ∇(angle from corner c) to out. */
+      const addTurn = (c, k, out) => {
+        const cs = capCos[c], sn = Math.sqrt(Math.max(0, 1 - cs * cs));
+        if (!(sn > 1e-12)) return;
+        const f = -k / sn;
+        out[0] += f * (cornerDir[3 * c] - cs * dX); out[1] += f * (cornerDir[3 * c + 1] - cs * dY); out[2] += f * (cornerDir[3 * c + 2] - cs * dZ);
+      };
+      const field = {
+        at(dx, dy, dz) {
+          dX = dx; dY = dy; dZ = dz;
+          stamp++;
+          // The pit this ray runs through: from the last one, across the
+          // edge the ray lies furthest outside.
+          let p = pit;
+          for (let step = 0; step < 4 * P; step++) {
+            let worst = -1e-12, go = -1;
+            for (let q = pitFrom[p]; q < pitFrom[p + 1]; q++) {
+              const v = sideN[3 * q] * dx + sideN[3 * q + 1] * dy + sideN[3 * q + 2] * dz;
+              if (v < worst) {
+                worst = v;
+                go = q;
+              }
+            }
+            if (go < 0) break;
+            p = sideTo[go];
+          }
+          pit = p;
+          let g = kappa0[p] > tiny ? 1 : 0;
+          for (let q = pitFrom[p]; q < pitFrom[p + 1] && g > 0; q++) {
+            const c = sideAt[q];
+            const cs = cornerDir[3 * c] * dx + cornerDir[3 * c + 1] * dy + cornerDir[3 * c + 2] * dz;
+            if (cs >= capCosIn[c]) {
+              g = 0;
+              break;
+            }
+            if (cs > pitCosOut[q]) {
+              const u = (Math.acos(cs) - capIn[c]) / pitRamp[q];
+              inU[q] = u; inStep[q] = ease(u);
+              g *= inStep[q];
+            } else {
+              inU[q] = 1; inStep[q] = 1;
+            }
+            if (!(sideW[q] > 1e-12) || !(g > 0)) continue;
+            const v = sideN[3 * q] * dx + sideN[3 * q + 1] * dy + sideN[3 * q + 2] * dz;
+            if (v < sideW[q]) g *= ease(v / sideW[q]);
+          }
+          G = g;
+        },
+        kappa(i) {
+          let k = G > 0 && (ridgePits[2 * i] === pit || ridgePits[2 * i + 1] === pit) ? kappa0[pit] * G : 0;
+          if (capWidest > 0) {
+            const c0 = ridgeEnds[2 * i], c1 = ridgeEnds[2 * i + 1];
+            if (capK[c0] > 0) k += capK[c0] * (1 - clearOf(c0));
+            if (capK[c1] > 0) k += capK[c1] * (1 - clearOf(c1));
+          }
+          return k > tiny ? k : 0;
+        },
+        slope(i, weight, sum) {
+          if (G > 0 && (ridgePits[2 * i] === pit || ridgePits[2 * i + 1] === pit)) {
+            if (sloped !== stamp) {
+              // ∇G by the product rule: every factor is above zero here.
+              sloped = stamp;
+              gG[0] = 0; gG[1] = 0; gG[2] = 0;
+              for (let q = pitFrom[pit]; q < pitFrom[pit + 1]; q++) {
+                const c = sideAt[q];
+                if (inU[q] < 1) {
+                  capCos[c] = cornerDir[3 * c] * dX + cornerDir[3 * c + 1] * dY + cornerDir[3 * c + 2] * dZ;
+                  addTurn(c, (G / inStep[q]) * easeSlope(inU[q]) / pitRamp[q], gG);
+                }
+                if (!(sideW[q] > 1e-12)) continue;
+                const mx = sideN[3 * q], my = sideN[3 * q + 1], mz = sideN[3 * q + 2];
+                const v = mx * dX + my * dY + mz * dZ, u = v / sideW[q];
+                const f = u < 1 ? (G / ease(u)) * easeSlope(u) / sideW[q] : 0;
+                if (f !== 0) {
+                  gG[0] += f * (mx - v * dX); gG[1] += f * (my - v * dY); gG[2] += f * (mz - v * dZ);
+                }
+              }
+            }
+            const k = weight * kappa0[pit];
+            sum[0] += k * gG[0]; sum[1] += k * gG[1]; sum[2] += k * gG[2];
+          }
+          if (capWidest > 0) {
+            for (let e = 0; e < 2; e++) {
+              const c = ridgeEnds[2 * i + e];
+              if (!(capK[c] > 0)) continue;
+              clearOf(c);
+              addTurn(c, (-weight * capK[c] * easeSlope(capU[c])) / capRamp[c], sum);
+            }
+          }
+        },
+      };
+      if (lists) field.near = () => lists[pit];
+      return field;
+    };
+
+    /**
+     * A piece's window among one set of forms: from its own corners and the
+     * peaks at its ends, widened until the piece holds no weight anywhere
+     * on the window's edge.
+     */
+    const windowOf = (forms, field, ri, vals, kaps) => {
+      const g = ridges[ri], own = forms[ri];
+      const { u, w } = frame(g.axis);
+      const spokes = [];
+      const spoke = (p) => {
+        const ad = dot(g.axis, p);
+        const t = [p[0] - ad * g.axis[0], p[1] - ad * g.axis[1], p[2] - ad * g.axis[2]];
+        const tl = Math.hypot(t[0], t[1], t[2]);
+        if (tl > 1e-9) spokes.push([t[0] / tl, t[1] / tl, t[2] / tl]);
+      };
+      for (const pi of g.pits) {
+        spoke(pits[pi].dir);
+        for (const ci of pits[pi].corners) spoke(corners[ci].dir);
+      }
+      for (let k = 0; k < WINDOW_SPOKES; k++) {
+        const a = (2 * Math.PI * k) / WINDOW_SPOKES, c = Math.cos(a), sn = Math.sin(a);
+        spokes.push([0, 1, 2].map((q) => c * u[q] + sn * w[q]));
+      }
+      // No further than the piece is sure to lie inside the solid.
+      const most = g.rings[Math.min(level, g.rings.length) - 1].far;
+      if (most < g.own) throw reach();
+      let angle = g.own + WINDOW_PAD;
+      for (const ci of g.ends) angle = Math.max(angle, angleTo(g.axis, corners[ci].dir) + caps[ci].rho0 + caps[ci].rho1);
+      angle = Math.min(most, angle);
+      let over = 0;
+      for (let tries = 0; tries < 48; tries++) {
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        over = 0;
+        for (let k = 0; k < spokes.length && (over <= tiny || angle >= most); k++) {
+          const t = spokes[k];
+          const dx = ca * g.axis[0] + sa * t[0], dy = ca * g.axis[1] + sa * t[1], dz = ca * g.axis[2] + sa * t[2];
+          field.at(dx, dy, dz);
+          const brim = own.exit(dx, dy, dz, own.last) + 0.5 * field.kappa(ri);
+          let n = 0;
+          for (const rj of g.near) {
+            vals[n] = forms[rj].exit(dx, dy, dz, forms[rj].last);
+            kaps[n++] = field.kappa(rj);
+          }
+          over = Math.max(over, brim - waterLevel(vals, kaps, n));
+        }
+        if (over <= tiny) return angle;
+        if (angle >= most) break;
+        angle = Math.min(most, WINDOW_MARGIN * angle + WINDOW_PAD);
+      }
+      // At π the window is the whole sphere: the piece is asked everywhere.
+      if (most >= Math.PI) return Math.PI;
+      throw reach();
+    };
+    return {
+      /** The widest blend a piece can have. */
+      widest: widest + capWidest,
+      caps,
+      form: (r, widen = 1) => {
+        const forms = bodies.map((K) => ballForm(K, r));
+        const probe = fieldOf();
+        const vals = [], kaps = [];
+        const windows = ridges.map((_, ri) => Math.min(Math.PI, widen * windowOf(forms, probe, ri, vals, kaps)));
+      // How many windows hold a ray, on average: the pieces asked about it.
+      let asked = 0;
+      for (const w of windows) asked += 0.5 * (1 - Math.cos(w));
+      if (asked > Math.max(PIECES_MOST, ASKS_MOST / frames.length) * widen * widen) throw tooFar();
+        // Per pit, the pieces whose window reaches into it: its own ridges
+        // first (they stand highest there, and rule most of the rest out).
+        const lists = pits.map((p, pi) => {
+          let span = 0;
+          for (const ci of p.corners) span = Math.max(span, angleTo(p.dir, corners[ci].dir));
+          const own = [], rest = [];
+          for (let ri = 0; ri < M; ri++) {
+            if (ridges[ri].pits.includes(pi)) own.push(ri);
+            else if (angleTo(p.dir, ridges[ri].axis) <= windows[ri] + span + 1e-9) rest.push(ri);
+          }
+          return Int32Array.from(own.concat(rest));
+        });
+        return blendedForm(
+          null,
+          ridges.map((g, ri) => ({ form: forms[ri], kappa: 0, axis: g.axis, cosWindow: Math.cos(windows[ri]) })),
+          r > 1e-9 * size ? r : 0,
+          fieldOf(lists),
+        );
+      },
+    };
+  };
+  /** A piece's window has to reach past the pits that bound it: more rings of them are needed. */
+  function reach() {
+    const err = new Error("form: a ridge's piece does not drop out of the blend among the pits round it");
+    err.reach = true;
+    return err;
+  }
+  /** The form asks too much: the caller keeps the fillet path. */
+  function tooFar() {
+    const err = new Error("form: a dimpled solid's pieces reach too far round it to be worth building");
+    err.formRefused = true;
+    return err;
+  }
+  // Pieces bounded by one ring of pits serve while each drops out of the
+  // blend within that ring. At a large radius they do not: the pieces have
+  // shrunk toward one ball about the centre and each counts far round the
+  // solid. Then they take another ring, and another.
+  let level = 1, set = build(level);
+  return {
+    size,
+    get widest() {
+      return set.widest;
+    },
+    get caps() {
+      return set.caps;
+    },
+    form(r, widen = 1) {
+      for (;;) {
+        try {
+          return set.form(r, widen);
+        } catch (err) {
+          if (!err.reach) throw err;
+          set = build(++level);
+        }
+      }
+    },
+  };
+}
+
+/**
  * Smooth as a form: the shell is laid out on the plain faces (borders,
  * openings, rim roundovers, both skins), then every vertex moves along its
  * ray from the centre onto the rolling-ball form.
@@ -1166,31 +2044,43 @@ export function spikedForms(parts, frames, R, blendR = R) {
  *   smoothFrac: number, roundingMm: number, edgeDiv: number,
  *   hollow: boolean, even: boolean, wallMm: number, scale: number|null,
  * }} opts  scale: the inner skin's scale under Scaled walls
- * @returns {null | object} null when the shape is not convex or its inset
- *   body cannot be built (the caller keeps the fillet path)
+ * @returns {null | object} null when the shape is neither convex, spiked
+ *   on every face nor dimpled on every face, or its inset bodies cannot
+ *   be built (the caller keeps the fillet path)
  */
 export function smoothShaper(skeleton, frames, opts) {
   const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale } = opts;
   // A convex solid is one inset body. A spiked one is a body and a cone
-  // per spike, blended. Anything else keeps the fillet path.
-  const parts = isConvexSkeleton(skeleton, frames) ? null : spikeParts(skeleton, frames);
-  if (parts === null && !isConvexSkeleton(skeleton, frames)) return null;
+  // per spike, blended; a dimpled one a piece per ridge, blended. Anything
+  // else keeps the fillet path.
+  const convex = isConvexSkeleton(skeleton, frames);
+  const spikes = convex ? null : spikeParts(skeleton, frames);
+  const dimples = convex || spikes ? null : dimpleParts(skeleton, frames);
+  const parts = spikes ?? dimples;
+  if (parts === null && !convex) return null;
   const planes = frames.map((f) => ({ n: f.normal, d: f.inradius }));
   let rEnd = Infinity;
   for (const p of planes) rEnd = Math.min(rEnd, p.d);
-  if (parts) for (const e of parts.edges) if (e.valley) rEnd = Math.min(rEnd, e.d);
+  if (spikes) for (const e of spikes.edges) if (e.valley) rEnd = Math.min(rEnd, e.d);
   const asked = Math.min(smoothFrac * rEnd + Math.max(0, roundingMm), FORM_MAX * rEnd);
   // The hull behind an inset body can fail on one radius and not on its
   // neighbours (see dualHullTriangles): step down by up to half a percent.
   /** @type {null | { size: number, outer: any, innerEven: any, widest: number }} */
   let made = null;
   let R = asked;
-  for (const k of [1, 0.999, 0.998, 0.995]) {
+  // A dimpled form can cost too much at a large radius (`dimpledForms`).
+  // Then Smooth goes as far as the largest of these shares of the radius
+  // asked for at which it does not: the surface stops changing there
+  // instead of falling back to the fillet path's sharper one.
+  const lower = [0.85, 0.7, 0.55, 0.4, 0.25];
+  const shares = [1, 0.999, 0.998, 0.995];
+  for (let at = 0; at < shares.length; at++) {
+    const k = shares[at];
     try {
       const r = asked * k;
       let size, form, made0 = null;
       if (parts) {
-        made0 = spikedForms(parts, frames, r);
+        made0 = spikes ? spikedForms(spikes, frames, r) : dimpledForms(dimples, frames, r);
         ({ size, form } = made0);
       } else {
         const K = insetBody(planes, r);
@@ -1204,16 +2094,24 @@ export function smoothShaper(skeleton, frames, opts) {
       // not laid out from the centre, and a thin spike's rounded tip
       // comes down through it. Its parts are inset by the wall instead,
       // sharp.
+      // (The outer skin first: a dimpled form's inner skin follows its peaks.)
+      const outerForm = dimples ? form(r) : null;
       let innerEven = null;
       if (hollow && even) {
         if (r > wallMm) innerEven = form(r - wallMm);
-        else if (parts) innerEven = spikedForms(parts, frames, wallMm, r).form(0);
+        else if (spikes) innerEven = spikedForms(spikes, frames, wallMm, r).form(0);
+        else if (dimples) innerEven = dimpledForms(dimples, frames, wallMm, r, made0).form(0);
       }
-      made = { size, outer: form(r), innerEven, widest: parts ? made0.widest : 0 };
+      made = { size, outer: outerForm ?? form(r), innerEven, widest: parts ? made0.widest : 0 };
       R = r;
       break;
-    } catch {
-      // try the next radius
+    } catch (err) {
+      if (err?.formRefused) {
+        if (!lower.length) return null;
+        shares.length = at + 1;
+        shares.push(lower.shift());
+      }
+      // Otherwise try the next radius.
     }
   }
   if (!made) return null;
@@ -1231,11 +2129,23 @@ export function smoothShaper(skeleton, frames, opts) {
    * Turning of the form's normal along the plain segment a→b, as
    * cumulative angle at nodes that are close enough to follow it.
    */
-  const profile = (form, a, b, base) => {
+  // How far the normal may turn between two looks along a segment, in
+  // steps, before the stretch between them is looked at again. A dimpled
+  // form has several times a convex one's rays, and a coarser look moves
+  // its rings by less than its facets vary anyway.
+  const fine = dimples ? 0.75 : 0.5;
+  const profile = (form, a, b, base, beside = null) => {
     const us = [base[0]], ts = [0];
     let cum = 0;
-    const at = (u) => {
-      const x = a[0] + (b[0] - a[0]) * u, y = a[1] + (b[1] - a[1]) * u, z = a[2] + (b[2] - a[2]) * u;
+    // A dimpled form keeps some of its valleys sharp, and on a crease the
+    // normal is that of either side. So its segments are read a hair off:
+    // an edge to one side of itself (`beside`), a ray into a face from
+    // just inside its start.
+    const sx = beside ? beside[0] : 0, sy = beside ? beside[1] : 0, sz = beside ? beside[2] : 0;
+    const from = dimples && !beside ? OFF_CREASE : 0;
+    const at = (v) => {
+      const u = v < from ? from : v;
+      const x = a[0] + (b[0] - a[0]) * u + sx, y = a[1] + (b[1] - a[1]) * u + sy, z = a[2] + (b[2] - a[2]) * u + sz;
       const l = Math.hypot(x, y, z);
       form.exit(x / l, y / l, z / l, form.last);
       return [form.nx, form.ny, form.nz];
@@ -1243,12 +2153,16 @@ export function smoothShaper(skeleton, frames, opts) {
     const walk = (u0, n0, u1, n1, depth) => {
       const c = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
       const ang = Math.acos(Math.max(-1, Math.min(1, c)));
-      if (ang > 0.5 * step && depth < 6) {
+      if (ang > fine * step && depth < 6) {
         const um = 0.5 * (u0 + u1), nm = at(um);
         walk(u0, n0, um, nm, depth + 1);
         walk(um, nm, u1, n1, depth + 1);
       } else {
-        cum += ang;
+        // A turn that six halvings have not spread out is a crease the
+        // segment crosses (a dimpled form has some that follow no mesh
+        // line). It is worth one facet's step, not a ring for every step
+        // of its angle, all within a hair of one another.
+        cum += dimples && depth >= 6 && ang > step ? step : ang;
         us.push(u1);
         ts.push(cum);
       }
@@ -1276,7 +2190,12 @@ export function smoothShaper(skeleton, frames, opts) {
   };
 
   const edgeBase = [0, ...edgeInteriorFractions(edgeDiv), 1];
-  const quarters = [0, 0.25, 0.5, 0.75, 1];
+  // Where a band's rays are first looked at. A dimpled form's faces start
+  // at ridges, valleys and peaks, whose rounding all lies in the first few
+  // hundredths of a ray: its rays are looked at closely there.
+  const quarters = dimples
+    ? [0, 1 / 128, 1 / 64, 1 / 32, 1 / 16, 1 / 8, 0.25, 0.5, 0.75, 1]
+    : [0, 0.25, 0.5, 0.75, 1];
 
   /** Move p along its ray onto `form` (times k); unmoved points stay bit-exact. */
   /** Per-vertex normals of the formed skins (spiked forms only). */
@@ -1291,8 +2210,12 @@ export function smoothShaper(skeleton, frames, opts) {
 
   return {
     radiusMm: R,
-    /** True when the form is a spiked solid's (a body and cones, blended). */
+    /** The share of the radius asked for that the form has (under 0.99: it was held back, see above). */
+    share: asked > 0 ? R / asked : 1,
+    /** True when the form is blended from parts: a spiked or a dimpled solid's. */
     spiked: parts !== null,
+    /** True when it is a dimpled solid's (a piece per ridge). */
+    dimpled: dimples !== null,
     /**
      * The thickest an Even wall gets inside a spiked form, measured after
      * `apply` on a sample of the inner skin (null before, and where the
@@ -1313,7 +2236,15 @@ export function smoothShaper(skeleton, frames, opts) {
      * @returns {Float64Array}
      */
     edgeFractions(a, b) {
-      const { us, ts } = profile(outer, a, b, edgeBase);
+      let beside = null;
+      if (dimples) {
+        const ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2];
+        const mx = a[0] + b[0], my = a[1] + b[1], mz = a[2] + b[2];
+        const cx = ey * mz - ez * my, cy = ez * mx - ex * mz, cz = ex * my - ey * mx;
+        const k = (OFF_CREASE * Math.hypot(ex, ey, ez)) / (Math.hypot(cx, cy, cz) || 1);
+        beside = [cx * k, cy * k, cz * k];
+      }
+      const { us, ts } = profile(outer, a, b, edgeBase, beside);
       const spread = (u) => (edgeDiv * Math.acos(Math.max(-1, Math.min(1, 1 - 2 * u)))) / Math.PI;
       let ms;
       if (parts) {
@@ -1341,7 +2272,8 @@ export function smoothShaper(skeleton, frames, opts) {
      * @param {number[][]} p1
      * @param {boolean} [innerSkin]
      * @returns {{ n: number, frac: Float64Array|null }} frac[k·(n−1) + j−1]
-     *   is ring j's position along ray k, for j = 1 … n−1
+     *   is ring j's position along ray k, for j = 1 … n−1. On a dimpled
+     *   form consecutive rings can share a position on a ray.
      */
     rings(p0, p1, innerSkin = false) {
       const form = innerSkin ? (even ? innerEven : outer) : outer;
@@ -1357,7 +2289,24 @@ export function smoothShaper(skeleton, frames, opts) {
       }
       n = Math.min(RINGS_MAX, n);
       const frac = new Float64Array(m * (n - 1));
-      for (let k = 0; k < m; k++) equalShares(profs[k].us, profs[k].ms, n, frac, k * (n - 1));
+      if (!dimples || n < 3) {
+        for (let k = 0; k < m; k++) equalShares(profs[k].us, profs[k].ms, n, frac, k * (n - 1));
+        return { n, frac };
+      }
+      // A dimpled form's rays differ a lot in how much they turn: one from
+      // the middle of a ridge crosses half a rounded edge, one from a peak
+      // the peak's ball and a valley besides. Each ray gets the rings its
+      // own turning asks for, and several of the band's rings share one of
+      // them (the same position twice: the caller makes one vertex of it).
+      const own = new Float64Array(n);
+      for (let k = 0; k < m; k++) {
+        const { us, ms } = profs[k];
+        const nk = Math.max(2, Math.min(n, Math.ceil(ms[ms.length - 1] - 1e-9)));
+        equalShares(us, ms, nk, own, 0);
+        for (let j = 1; j < n; j++) {
+          frac[k * (n - 1) + j - 1] = own[Math.floor(((j - 1) * (nk - 1)) / (n - 1))];
+        }
+      }
       return { n, frac };
     },
 
@@ -1398,7 +2347,7 @@ export function smoothShaper(skeleton, frames, opts) {
       // proud of the solid there. Such a shape cannot use this form.
       const proud = parts ? 0.75 * made.widest + 1e-6 * size : Infinity;
       const refuse = () => {
-        const err = new Error("form: a spike's cone stands proud of the solid");
+        const err = new Error("form: a part stands proud of the solid");
         err.formRefused = true;
         throw err;
       };

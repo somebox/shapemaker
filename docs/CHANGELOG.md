@@ -29,17 +29,24 @@ onward every release gets a full entry here, and breaking changes to the
   rows and tabs stack, with the tabs under the thumb, and sideways the tabs are
   a rail. Touch targets are at least 44 px.
 
-- **Smooth on a convex or spiked shape is a form the shell moves onto**, not
-  a fillet laid over its faces (Subdivide None, Centre openings or none).
+- **Smooth on a convex, spiked or dimpled shape is a form the shell moves
+  onto**, not a fillet laid over its faces (Subdivide None, Centre openings
+  or none).
   Corners where four or five faces meet come out smooth (they folded up to
   36°), Smooth reaches all the way to a ball, and Rounding adds to the form's
   radius instead of competing with it. On spiked shapes the tips and ridges
   round with the same ball and long spikes come all the way in (a tall
   icosahedron star's tips stopped at 37.2 mm of 50 at Smooth 100; they now
-  reach the ball at 22.9 mm), and the valleys fill with a fillet. Openings
+  reach the ball at 22.9 mm), and the valleys fill with a fillet. On dimpled
+  shapes the ridges and peaks round with the ball and the pits' valleys fill,
+  tapering toward the peaks (a dimpled icosahedron's peaks stopped at 42.2 mm
+  of 50 at Smooth 100; the shape is now a ball of 18.3 mm). Where a dimpled
+  shape's form would take too long to build (irregular peaks, many faces,
+  high Smooth), Smooth is held at the highest setting that does not, and the
+  status says so. Openings
   keep their place as seen from the centre and get smaller in millimetres as
-  the surface moves in. Dimples and Straight or Through openings keep the
-  fillet.
+  the surface moves in. Straight or Through openings, and shapes spiked on
+  some faces and dimpled on others, keep the fillet.
 
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on
   every shape**: dragging Smooth when Subdivide is None auto-refines the mesh,

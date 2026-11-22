@@ -242,9 +242,10 @@ export const CONTROL_DEFS = [
   {
     // Pyramid on every face (after truncate, before subdivide). t is the
     // apex radius in parent circumradius units; 0 skips. t above the face
-    // inradius spikes; t below dimples. Smooth moves spikes onto a form of
-    // their own (solid/form.js); dimples keep the fillet. Without Smooth,
-    // Rounding is ridge-only: reflex valleys skip the rolling-ball strip.
+    // inradius spikes; t below dimples. Smooth moves either onto a form of
+    // its own (solid/form.js); a shape spiked on some faces and dimpled on
+    // others keeps the fillet. Without Smooth, Rounding is ridge-only:
+    // reflex valleys skip the rolling-ball strip.
     key: "spike",
     group: "shape",
     label: "Spike",
@@ -285,12 +286,12 @@ export const CONTROL_DEFS = [
     inertWhen: (s) => !(s.subdiv > 0),
   },
   {
-    // Rounds the overall form. Convex and spiked shapes with Subdivide
-    // None move onto a rolling-ball form (solid/form.js): flat faces stay,
-    // edges, corners and spike tips round and valleys fill, up to a ball
-    // at 100. Dimples and Straight / Through openings fillet in the
-    // solidifier; subdivided shapes project onto the rounded parent
-    // (subdivide.js).
+    // Rounds the overall form. Convex, spiked and dimpled shapes with
+    // Subdivide None move onto a rolling-ball form (solid/form.js): flat
+    // faces stay, edges, corners, spike tips and a dimpled shape's ridges
+    // and peaks round and valleys fill, up to a ball at 100. Straight /
+    // Through openings fillet in the solidifier; subdivided shapes project
+    // onto the rounded parent (subdivide.js).
     key: "soften",
     group: "shape",
     label: "Smooth",

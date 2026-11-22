@@ -231,6 +231,15 @@ export function compile(partial = {}) {
           `thin for an opening and stay closed`,
       });
     }
+    if (solid.info.formShare != null && solid.info.formShare < 0.99) {
+      validation.warnings.push({
+        stage: "solid",
+        key: "soften",
+        message:
+          `Smooth is held at about ${Math.round(state.soften * solid.info.formShare)}% on this shape — ` +
+          `past that its form takes too long to build`,
+      });
+    }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;
       const cm3 = v < 0.01 ? "< 0.01" : v.toFixed(2);
