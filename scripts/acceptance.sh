@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=131
+EXPECTED=135
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -261,6 +261,22 @@ emitHollowOpen("icosidodeca_soften60_scaled_rounding1__hollow_open.stl", {
 });
 emitHollowOpen("random_soften40__hollow_open.stl", {
   base: "random", soften: 40,
+});
+
+// Smooth as a form (spiked shapes): long thin spikes on Even walls, low
+// Smooth under the wall's own radius, Scaled walls with Rounding, and
+// spikes on an irregular hull.
+emitHollowOpen("icosahedron_spike2_soften40__hollow_open.stl", {
+  base: "icosahedron", spike: 2, soften: 40,
+});
+emitHollowOpen("octahedron_spike_stella_soften5__hollow_open.stl", {
+  base: "octahedron", spike: Math.sqrt(3), soften: 5, filletMm: 1,
+});
+emitHollowOpen("dodecahedron_spike22_soften35_scaled_rounding1__hollow_open.stl", {
+  base: "dodecahedron", spike: 2.2, soften: 35, wallMode: "scaled", roundingMm: 1,
+});
+emitHollowOpen("random_spike15_soften30__hollow_open.stl", {
+  base: "random", spike: 1.5, soften: 30,
 });
 
 // Dual + ellipse openings — the ring-ball family.

@@ -7,10 +7,12 @@ import { BASES } from "../src/bases.js";
 import { hullToSkeleton } from "../src/hull.js";
 import { faceFrames } from "../src/faceframe.js";
 import { compile } from "../src/compile.js";
-import { clearPipelineCache, hullSkeletonForBase } from "../src/pipeline.js";
+import { clearPipelineCache, hullSkeletonForBase, runPipeline } from "../src/pipeline.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
-import { ballForm, insetBody, isConvexSkeleton, smoothShaper } from "../src/solid/form.js";
+import {
+  ballForm, insetBody, isConvexSkeleton, smoothShaper, spikedForms, spikeParts,
+} from "../src/solid/form.js";
 import { selfIntersections } from "./self-intersect.js";
 
 const unit = (base) => hullToSkeleton(BASES[base].points({}));
@@ -150,12 +152,12 @@ describe("rolling-ball form", () => {
     assert.equal(isConvexSkeleton(cube, faceFrames(cube)), true);
     const star = spikeSkeleton(unit("octahedron"), Math.sqrt(3));
     assert.equal(isConvexSkeleton(star, faceFrames(star)), false);
-    assert.equal(
-      smoothShaper(star, faceFrames(star), {
-        smoothFrac: 0.5, roundingMm: 0, edgeDiv: 10, hollow: false, even: false, wallMm: 1, scale: null,
-      }),
-      null,
-    );
+    const opts = { smoothFrac: 0.5, roundingMm: 0, edgeDiv: 10, hollow: false, even: false, wallMm: 1, scale: null };
+    assert.equal(smoothShaper(cube, faceFrames(cube), opts).spiked, false);
+    assert.equal(smoothShaper(star, faceFrames(star), opts).spiked, true);
+    // A shape that is neither (no record of where its spikes are) gets no form.
+    const bare = { positions: star.positions, faces: star.faces, edges: star.edges };
+    assert.equal(smoothShaper(bare, faceFrames(bare), opts), null);
   });
 });
 
@@ -393,11 +395,13 @@ describe("Smooth as a form (convex shapes)", () => {
     }
   });
 
-  it("spiked shapes and Straight or Through openings keep the fillet path", async () => {
+  it("dimples, Straight or Through openings and Subdivide keep the fillet path", async () => {
     const { loadCsg } = await import("../src/solid/csg.js");
     await loadCsg();
     for (const patch of [
-      { base: "octahedron", spike: Math.sqrt(3), depth: "solid", openings: false },
+      { base: "icosahedron", spike: 0.5, depth: "solid", openings: false },
+      { base: "octahedron", spike: Math.sqrt(3), openingAxis: "normal" },
+      { base: "octahedron", spike: Math.sqrt(3), subdiv: 1, depth: "solid", openings: false },
       { base: "cube", openingAxis: "normal" },
       { base: "cube", openingAxis: "through" },
       { base: "cube", subdiv: 1 },
@@ -406,6 +410,200 @@ describe("Smooth as a form (convex shapes)", () => {
       const r = compile({ ...patch, soften: 40 });
       assert.equal(r.validation.ok, true, `${JSON.stringify(patch)}: ${r.validation.errors[0]?.message}`);
       assert.equal(r.metrics.formRadiusMm, null, JSON.stringify(patch));
+    }
+  });
+});
+
+describe("Smooth as a form (spiked shapes)", () => {
+  const STELLA = { base: "octahedron", spike: Math.sqrt(3) };
+  /** Skeleton in mm, its frames and its spikes, as the shell sees them. */
+  const spiked = (patch) => {
+    clearPipelineCache();
+    const { skeleton } = runPipeline({ ...DEFAULT_STATE, ...patch });
+    const frames = faceFrames(skeleton);
+    return { skeleton, frames, parts: spikeParts(skeleton, frames) };
+  };
+  const at = (sk, v) => [sk.positions[v * 3], sk.positions[v * 3 + 1], sk.positions[v * 3 + 2]];
+  const unitOf = (p) => {
+    const l = Math.hypot(p[0], p[1], p[2]);
+    return [p[0] / l, p[1] / l, p[2] / l];
+  };
+  const radii = (mesh) => {
+    const P = mesh.positions64;
+    let min = Infinity, max = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      const l = Math.hypot(P[i], P[i + 1], P[i + 2]);
+      min = Math.min(min, l);
+      max = Math.max(max, l);
+    }
+    return { min, max };
+  };
+
+  it("reads a spiked solid as its spikes", () => {
+    const { skeleton, parts } = spiked(STELLA);
+    assert.equal(parts.spikes.length, 8);
+    assert.equal(parts.edges.length, 12);
+    for (const e of parts.edges) {
+      assert.equal(e.valley, true);
+      // The stella's valleys: face normals 70.53° apart, tan²(35.26°) = ½.
+      assert.ok(Math.abs(e.sharp - 0.5) < 1e-9, `tan² ${e.sharp}`);
+      // The plane that halves a valley stands square to the ray to the edge's middle.
+      const a = at(skeleton, e.a), b = at(skeleton, e.b);
+      const mid = unitOf([a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+      assert.ok(Math.abs(e.n[0] * mid[0] + e.n[1] * mid[1] + e.n[2] * mid[2] - 1) < 1e-9);
+    }
+    for (const s of parts.spikes) {
+      assert.equal(s.faces.length, 3);
+      assert.equal(s.near.size, 6, "every spike but the one opposite shares a corner");
+    }
+    // Dimples (apex inside the face) and shapes with no record of their apexes are not read.
+    assert.equal(spiked({ base: "icosahedron", spike: 0.5 }).parts, null);
+    const { skeleton: sk2, frames: fr2 } = spiked(STELLA);
+    assert.equal(spikeParts({ positions: sk2.positions, faces: sk2.faces }, fr2), null);
+  });
+
+  it("rounds a spike's tip and ridges with the rolling ball and leaves its faces flat", () => {
+    const { skeleton, frames, parts } = spiked(STELLA);
+    const R = 5;
+    const form = spikedForms(parts, frames, R).form(R);
+    const s = parts.spikes[0];
+    const apex = at(skeleton, s.apex);
+    // A tetrahedral spike's faces lean a third of the way from its axis:
+    // the ball sits 3R down the axis and the tip is R above that.
+    assert.ok(Math.abs(s.slope - 1 / 3) < 1e-9);
+    const tip = form.exit(...unitOf(apex));
+    assert.ok(Math.abs(tip - (Math.hypot(...apex) - 2 * R)) < 1e-9, `tip ${tip}`);
+    assert.ok(Math.abs(form.nx * s.axis[0] + form.ny * s.axis[1] + form.nz * s.axis[2] - 1) < 1e-9);
+    // The middle of a face: exactly the face, with the face's normal.
+    const f = s.faces[0], ring = skeleton.faces[f].map((v) => at(skeleton, v));
+    const mid = [0, 1, 2].map((k) => (ring[0][k] + ring[1][k] + ring[2][k]) / 3);
+    const t = form.exit(...unitOf(mid));
+    assert.ok(Math.abs(t - Math.hypot(...mid)) < 1e-9, `face ${t} against ${Math.hypot(...mid)}`);
+    assert.ok(form.nx * frames[f].normal[0] + form.ny * frames[f].normal[1] + form.nz * frames[f].normal[2] > 1 - 1e-12);
+  });
+
+  it("fills a valley with a smooth fillet and nothing sharp remains", () => {
+    const { skeleton, frames, parts } = spiked(STELLA);
+    const R = 5;
+    const form = spikedForms(parts, frames, R).form(R);
+    const e = parts.edges[0];
+    const a = at(skeleton, e.a), b = at(skeleton, e.b);
+    const mid = [0, 1, 2].map((k) => 0.5 * (a[k] + b[k]));
+    // Blend width κ = 2·R·tan² = R here: a fillet about κ/4 deep at the valley line.
+    const rise = form.exit(...unitOf(mid)) - Math.hypot(...mid);
+    assert.ok(rise > 0.2 * R && rise < 0.3 * R, `rise ${rise}`);
+    // Across the valley, and from the valley over a ridge to a tip, the normal never jumps.
+    const apex = at(skeleton, parts.spikes[e.spikes[0]].apex), other = at(skeleton, parts.spikes[e.spikes[1]].apex);
+    for (const [from, to] of [[apex, other], [a, apex], [mid, apex]]) {
+      let prev = null, worst = 0;
+      const N = 4000;
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        form.exit(...unitOf([0, 1, 2].map((k) => from[k] + u * (to[k] - from[k]))));
+        const n = [form.nx, form.ny, form.nz];
+        if (prev) worst = Math.max(worst, Math.acos(Math.min(1, n[0] * prev[0] + n[1] * prev[1] + n[2] * prev[2])));
+        prev = n;
+      }
+      assert.ok(worst < (1.5 * Math.PI) / 180, `normal turns ${(worst * 180) / Math.PI}° between neighbouring samples`);
+    }
+  });
+
+  it("a cone has dropped out of the blend by the edge of its window", () => {
+    for (const patch of [STELLA, { base: "icosahedron", spike: 2 }, { base: "dodecahedron", spike: 1.3 },
+      { base: "cube", spike: 1.2 }, { base: "random", spike: 1.5 }]) {
+      const { frames, parts } = spiked(patch);
+      let rEnd = Infinity;
+      for (const fr of frames) rEnd = Math.min(rEnd, fr.inradius);
+      for (const share of [0.1, 0.4, 0.8]) {
+        const R = share * rEnd;
+        const form = spikedForms(parts, frames, R).form(R);
+        form.cones.forEach((c, ci) => {
+          const u = unitOf([c.axis[1], -c.axis[0], 0].some((x) => Math.abs(x) > 1e-6)
+            ? [c.axis[1], -c.axis[0], 0] : [0, c.axis[2], -c.axis[1]]);
+          const w = [c.axis[1] * u[2] - c.axis[2] * u[1], c.axis[2] * u[0] - c.axis[0] * u[2], c.axis[0] * u[1] - c.axis[1] * u[0]];
+          const sin = Math.sqrt(1 - c.cosWindow * c.cosWindow);
+          for (let k = 0; k < 360; k++) {
+            const az = (2 * Math.PI * k) / 360;
+            const d = [0, 1, 2].map((q) => c.cosWindow * c.axis[q] + sin * (Math.cos(az) * u[q] + Math.sin(az) * w[q]));
+            const brim = c.form.exit(d[0], d[1], d[2], c.form.last) + 0.5 * c.kappa;
+            let level = form.body.exit(d[0], d[1], d[2], form.body.last);
+            form.cones.forEach((g, gi) => {
+              if (gi !== ci) level = Math.max(level, g.form.exit(d[0], d[1], d[2], g.form.last) - 0.5 * g.kappa);
+            });
+            assert.ok(brim <= level + 1e-9, `${patch.base} at ${share}: cone ${ci} holds weight on its window's edge (${brim - level})`);
+          }
+        });
+      }
+    }
+  });
+
+  it("brings long spikes all the way in", () => {
+    // The fillet pass left this star's tips at 44.8 mm at Smooth 40 and 36.7 mm at 100.
+    const tips = [0, 10, 40, 70, 100].map((soften) => {
+      clearPipelineCache();
+      const r = compile({ base: "icosahedron", spike: 2, depth: "solid", openings: false, soften });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      return radii(r.mesh);
+    });
+    assert.ok(Math.abs(tips[0].max - 50) < 1e-9);
+    for (let i = 1; i < tips.length; i++) assert.ok(tips[i].max < tips[i - 1].max - 0.1, `tips ${tips.map((t) => t.max.toFixed(1))}`);
+    assert.ok(tips[2].max < 36, `tip at Smooth 40: ${tips[2].max}`);
+    // At 100 it is close to a ball.
+    assert.ok(tips[4].max < 1.12 * tips[4].min, `Smooth 100: ${tips[4].min} to ${tips[4].max}`);
+  });
+
+  it("builds stars closed with no crossings: open and closed, both wall modes, with Rounding", () => {
+    const shapes = [
+      STELLA, { base: "cube", spike: 2.5 }, { base: "dodecahedron", spike: 2.2 },
+      { base: "icosahedron", spike: 2 }, { base: "cuboctahedron", spike: 1.3 },
+    ];
+    const builds = [
+      { depth: "solid", openings: false },
+      {},
+      { wallMode: "scaled", roundingMm: 1.5 },
+      { openings: false, roundingMm: 1 },
+    ];
+    for (const shape of shapes) {
+      for (const [bi, build] of builds.entries()) {
+        const soften = [5, 40, 90, 60][bi];
+        clearPipelineCache();
+        const state = { ...shape, ...build, soften };
+        const r = compile(state);
+        const label = JSON.stringify(state);
+        assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+        assert.notEqual(r.metrics.formRadiusMm, null, label);
+        assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      }
+    }
+  });
+
+  it("an Even wall inside a spiked form is never thinner than set", () => {
+    // Below the wall's own radius too: a thin spike's rounded tip would
+    // otherwise come down through a plain inner skin.
+    for (const [patch, wallMm] of [[{ ...STELLA, soften: 5 }, 1.4], [{ ...STELLA, soften: 50 }, 1.4],
+      [{ base: "dodecahedron", spike: 2.2, soften: 35 }, 2.4]]) {
+      clearPipelineCache();
+      const r = compile({ ...patch, wallMm });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      assert.equal(r.metrics.wallMm.min, wallMm);
+      assert.ok(r.metrics.wallMm.max > wallMm && r.metrics.wallMm.max < 2.5 * wallMm, `wall up to ${r.metrics.wallMm.max}`);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    }
+  });
+
+  it("builds irregular spiked hulls the fillet pass could not", () => {
+    // A spiked random hull crossed itself under the fillet pass, and this
+    // distorted icosahedron failed to build ("directed edge used twice").
+    for (const patch of [
+      { base: "random", spike: 1.5, soften: 30 },
+      { base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3, soften: 40 },
+    ]) {
+      clearPipelineCache();
+      const r = compile(patch);
+      const label = JSON.stringify(patch);
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
     }
   });
 });

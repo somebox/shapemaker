@@ -29,13 +29,17 @@ onward every release gets a full entry here, and breaking changes to the
   rows and tabs stack, with the tabs under the thumb, and sideways the tabs are
   a rail. Touch targets are at least 44 px.
 
-- **Smooth on a convex shape is a form the shell moves onto**, not a fillet
-  laid over its faces (Subdivide None, Centre openings or none). Corners where
-  four or five faces meet come out smooth (they folded up to 36°), Smooth
-  reaches all the way to a ball, and Rounding adds to the form's radius
-  instead of competing with it. Openings keep their place as seen from the
-  centre and get smaller in millimetres as the surface moves in. Spiked shapes
-  and Straight or Through openings keep the fillet.
+- **Smooth on a convex or spiked shape is a form the shell moves onto**, not
+  a fillet laid over its faces (Subdivide None, Centre openings or none).
+  Corners where four or five faces meet come out smooth (they folded up to
+  36°), Smooth reaches all the way to a ball, and Rounding adds to the form's
+  radius instead of competing with it. On spiked shapes the tips and ridges
+  round with the same ball and long spikes come all the way in (a tall
+  icosahedron star's tips stopped at 37.2 mm of 50 at Smooth 100; they now
+  reach the ball at 22.9 mm), and the valleys fill with a fillet. Openings
+  keep their place as seen from the centre and get smaller in millimetres as
+  the surface moves in. Dimples and Straight or Through openings keep the
+  fillet.
 
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on
   every shape**: dragging Smooth when Subdivide is None auto-refines the mesh,

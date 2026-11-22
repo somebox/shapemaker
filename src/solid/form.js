@@ -30,6 +30,13 @@ const FORM_MAX = 0.99;
 /** Rings a band gets for its width alone, on top of those for its bend. */
 const RING_BASE = 1;
 
+/**
+ * On a spiked form: the sag a facet may have where the radius is small
+ * (mm), and the widest facet angle that allows (rad).
+ */
+const SAG = 0.01;
+const STEP_MAX = Math.PI / 6;
+
 /** Most rings across one band, and most samples along one edge. */
 const RINGS_MAX = 32;
 const EDGE_SAMPLES_MAX = 96;
@@ -480,6 +487,536 @@ export function ballForm(K, r) {
 }
 
 /**
+ * Valley blend width κ per unit of form radius and of tan² of half the
+ * angle between the two faces' normals. At 2 the blend reaches as far up
+ * each face as a ball of the form's radius resting in the valley would
+ * touch it, and bends as tightly at the valley line.
+ */
+const BLEND = 2;
+
+/** Cap on that tan²: valleys sharper than about 127° blend as if they were that. */
+const SHARP_MAX = 4;
+
+/**
+ * A cone's window starts this far (rad) outside its spike's own corners.
+ * It is checked on its edge and widened by the factor, plus the pad, until
+ * the cone holds no weight there, looking along this many directions round
+ * the axis besides those toward the spike's corners and edge middles.
+ */
+const WINDOW_PAD = 0.02;
+const WINDOW_MARGIN = 1.05;
+const WINDOW_SPOKES = 48;
+
+/**
+ * How far under the body a cone is held away from its spike, as a share of
+ * its blend width: just past half, where it drops out of the blend.
+ */
+const LOWER = 0.525;
+
+/**
+ * A spiked solid read as its spikes: a convex base with a pyramid standing
+ * on every face (`spikeSkeleton`).
+ *
+ * @param {{ positions: Float64Array, faces: number[][], apexStart?: number }} skeleton
+ * @param {{ normal: number[], origin: number[], inradius: number }[]} frames
+ * @returns {null | {
+ *   spikes: { apex: number, faces: number[], edges: number[], axis: number[], slope: number,
+ *     points: number[][], near: Set<number>,
+ *     rims: { edge: number, top: number, lean: number }[],
+ *     others: { face: number, spike: number, edge: number, shared: number, crosses: boolean, top: number, lean: number }[] }[],
+ *   edges: { a: number, b: number, faces: number[], spikes: number[], valley: boolean, n: number[], d: number, sharp: number }[],
+ *   points: Float64Array,
+ * }} null when the skeleton has no record of its apexes or any pyramid
+ *   points inward (a dimple).
+ *
+ *   Per base edge: the two faces that meet there, whether they meet in a
+ *   valley, the plane through the edge that halves the valley (n, d) and
+ *   tan² of half the angle between the faces' normals.
+ *
+ *   Per spike: its axis, the least its faces lean from it (`slope`, the
+ *   sine of the tip's half-angle), its apex and corners (`points`), the
+ *   spikes it shares a corner with (`near`), and what {@link spikedForms}
+ *   needs to decide which planes bound this spike's cone. For every base
+ *   edge of a neighbour that is not the spike's own (`rims`) and every
+ *   neighbour's face (`others`): the room between the plane and this apex
+ *   (`top`) and the
+ *   plane normal's share along the axis (`lean`). For a face also the base
+ *   edge it stands on, the base edge the two spikes share (−1 for none)
+ *   and whether the cone rises through the face (`crosses`).
+ */
+export function spikeParts(skeleton, frames) {
+  const first = skeleton.apexStart;
+  if (!(first > 0)) return null;
+  const { faces, positions } = skeleton;
+  let size = 0;
+  for (const fr of frames) size = Math.max(size, Math.hypot(...fr.origin));
+  const tol = 1e-9 * (size || 1);
+  const at = (v) => [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
+  /** Height of point p over face fi's plane (negative inside the solid's side). */
+  const over = (fi, p) => dot(frames[fi].normal, p) - frames[fi].inradius;
+  /** True when faces p and q, sharing an edge, meet in a valley. */
+  const valleyAt = (p, q) => {
+    const n = frames[p].normal, o = frames[p].origin, c = frames[q].origin;
+    return n[0] * (c[0] - o[0]) + n[1] * (c[1] - o[1]) + n[2] * (c[2] - o[2]) > tol;
+  };
+  const spikeAt = new Map(), edgeAt = new Map(), ridgeAt = new Map();
+  const spikes = [], edges = [];
+  for (let fi = 0; fi < faces.length; fi++) {
+    const ring = faces[fi];
+    if (ring.length !== 3) return null;
+    const tops = ring.filter((v) => v >= first);
+    if (tops.length !== 1) return null;
+    const apex = tops[0];
+    const [a, b] = ring.filter((v) => v < first);
+    let si = spikeAt.get(apex);
+    if (si === undefined) {
+      si = spikes.length;
+      spikeAt.set(apex, si);
+      spikes.push({
+        apex, faces: [], edges: [], corners: [], axis: [0, 0, 1], slope: 1,
+        points: [], near: new Set(), rims: [], others: [],
+      });
+    }
+    spikes[si].faces.push(fi);
+    const key = a < b ? a * 0x100000 + b : b * 0x100000 + a;
+    let ei = edgeAt.get(key);
+    if (ei === undefined) {
+      ei = edges.length;
+      edgeAt.set(key, ei);
+      edges.push({ a, b, faces: [], spikes: [], valley: false, n: [0, 0, 1], d: 0, sharp: 0 });
+    }
+    edges[ei].faces.push(fi);
+    edges[ei].spikes.push(si);
+    spikes[si].edges.push(ei);
+    // A pyramid that points outward has ridges, not valleys, up to its apex.
+    for (const v of [a, b]) {
+      if (!spikes[si].corners.includes(v)) spikes[si].corners.push(v);
+      const rk = apex * 0x100000 + v;
+      const other = ridgeAt.get(rk);
+      if (other === undefined) ridgeAt.set(rk, fi);
+      else if (valleyAt(other, fi)) return null;
+    }
+  }
+  for (const e of edges) {
+    if (e.faces.length !== 2 || e.spikes[0] === e.spikes[1]) return null;
+    const [p, q] = e.faces;
+    const np = frames[p].normal, nq = frames[q].normal;
+    if (!(frames[p].inradius > tol) || !(frames[q].inradius > tol)) return null;
+    e.valley = valleyAt(p, q);
+    if (!e.valley) continue;
+    const mx = np[0] + nq[0], my = np[1] + nq[1], mz = np[2] + nq[2];
+    const ml = Math.hypot(mx, my, mz);
+    if (!(ml > 1e-6)) return null;
+    e.n = [mx / ml, my / ml, mz / ml];
+    e.d = e.n[0] * positions[e.a * 3] + e.n[1] * positions[e.a * 3 + 1] + e.n[2] * positions[e.a * 3 + 2];
+    if (!(e.d > tol)) return null;
+    const cosn = dot(np, nq);
+    e.sharp = Math.min(SHARP_MAX, Math.max(0, (1 - cosn) / Math.max(1e-9, 1 + cosn)));
+  }
+  /** @type {Map<number, number[]>} */
+  const cornerSpikes = new Map();
+  spikes.forEach((s, si) => {
+    for (const v of s.corners) {
+      const list = cornerSpikes.get(v) ?? [];
+      list.push(si);
+      cornerSpikes.set(v, list);
+    }
+  });
+  for (let si = 0; si < spikes.length; si++) {
+    const s = spikes[si];
+    const ap = at(s.apex), al = Math.hypot(...ap);
+    if (!(al > tol)) return null;
+    s.axis = [ap[0] / al, ap[1] / al, ap[2] / al];
+    s.points = [ap, ...s.corners.map(at)];
+    s.slope = Infinity;
+    for (const fi of s.faces) s.slope = Math.min(s.slope, dot(frames[fi].normal, s.axis));
+    if (!(s.slope > 1e-6)) return null;
+    for (const v of s.corners) for (const ni of cornerSpikes.get(v)) s.near.add(ni);
+    s.near.delete(si);
+  }
+  /** The base edge each face stands on. */
+  const edgeOfFace = new Int32Array(faces.length);
+  edges.forEach((e, ei) => {
+    for (const f of e.faces) edgeOfFace[f] = ei;
+  });
+  for (let si = 0; si < spikes.length; si++) {
+    const s = spikes[si];
+    const ap = s.points[0];
+    const seenEdge = new Set(s.edges);
+    for (const gi of s.near) {
+      for (const ei of spikes[gi].edges) {
+        const e = edges[ei];
+        if (seenEdge.has(ei)) continue;
+        seenEdge.add(ei);
+        if (e.valley) s.rims.push({ edge: ei, top: e.d - dot(e.n, ap), lean: dot(e.n, s.axis) });
+      }
+    }
+    for (const gi of s.near) {
+      for (const q of spikes[gi].faces) {
+        const shared = s.edges.find((ei) => edges[ei].faces.includes(q));
+        // Does this spike's cone rise through face q? Sampled a little
+        // inside the face: its corners can lie on the cone's own faces.
+        let crosses = false;
+        if (shared === undefined) {
+          const ring = faces[q].map(at);
+          const mid = [
+            (ring[0][0] + ring[1][0] + ring[2][0]) / 3,
+            (ring[0][1] + ring[1][1] + ring[2][1]) / 3,
+            (ring[0][2] + ring[1][2] + ring[2][2]) / 3,
+          ];
+          const samples = [mid];
+          for (let k = 0; k < 3; k++) {
+            const a = ring[k], b = ring[(k + 1) % 3];
+            for (const p of [a, [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])]]) {
+              samples.push([
+                p[0] + 0.02 * (mid[0] - p[0]), p[1] + 0.02 * (mid[1] - p[1]), p[2] + 0.02 * (mid[2] - p[2]),
+              ]);
+            }
+          }
+          crosses = samples.some((p) => s.faces.every((f) => over(f, p) < -tol));
+        }
+        s.others.push({
+          face: q, spike: gi, edge: edgeOfFace[q], shared: shared ?? -1, crosses,
+          top: -over(q, ap), lean: dot(frames[q].normal, s.axis),
+        });
+      }
+    }
+  }
+  return { spikes, edges, points: positions };
+}
+
+/**
+ * Several forms as one: the largest exit along each ray, with the creases
+ * where they cross blended away.
+ *
+ * The first form is the body; each of the others has a blend width κ and
+ * is asked only about rays inside its window. Along a ray with exits aᵢ
+ * the result is
+ *
+ *   max over weights λ (λᵢ ≥ 0, Σλᵢ = 1) of  Σ λᵢaᵢ + Σ ½κᵢ λᵢ(1 − λᵢ)
+ *
+ * Where one form stands clear of the others (by half its own κ plus half
+ * theirs) the result is that form exactly. Where two cross it is a smooth
+ * fillet ¼·(mean κ) deep at the crossing. The body has κ = 0: it takes
+ * whatever weight the others leave and adds no fillet of its own. Every
+ * form here is smooth, and so is the result.
+ *
+ * @param {ReturnType<typeof ballForm> | null} body
+ * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number }[]} cones
+ * @param {number} radius  ball radius of the parts (0: sharp)
+ */
+export function blendedForm(body, cones, radius) {
+  const N = cones.length + 1;
+  const val = new Float64Array(N), kap = new Float64Array(N), lam = new Float64Array(N);
+  const nX = new Float64Array(N), nY = new Float64Array(N), nZ = new Float64Array(N);
+  const order = new Int32Array(N);
+  const form = {
+    radius,
+    nx: 0, ny: 0, nz: 1,
+    last: 0,
+    /** Rays asked, and cones asked about them (diagnostics). */
+    rays: 0,
+    asked: 0,
+    /** The parts, for tests. */
+    body,
+    cones,
+    exit,
+    search: exit,
+  };
+
+  function exit(dx, dy, dz) {
+    form.rays++;
+    let n = 0;
+    if (body) {
+      val[0] = body.exit(dx, dy, dz, body.last);
+      nX[0] = body.nx; nY[0] = body.ny; nZ[0] = body.nz;
+      kap[0] = 0;
+      n = 1;
+    }
+    for (let c = 0; c < cones.length; c++) {
+      const cone = cones[c];
+      if (dx * cone.axis[0] + dy * cone.axis[1] + dz * cone.axis[2] < cone.cosWindow) continue;
+      const f = cone.form;
+      form.asked++;
+      val[n] = f.exit(dx, dy, dz, f.last);
+      nX[n] = f.nx; nY[n] = f.ny; nZ[n] = f.nz;
+      kap[n] = cone.kappa;
+      n++;
+    }
+    if (n === 0) throw new Error("form: a ray from the centre meets no part of the form");
+    let top = 0;
+    for (let i = 1; i < n; i++) if (val[i] > val[top]) top = i;
+    // One form clear of the rest: exactly that form.
+    const clear = val[top] - 0.5 * kap[top];
+    let alone = true;
+    for (let i = 0; i < n && alone; i++) {
+      if (i !== top && val[i] + 0.5 * kap[i] > clear) alone = false;
+    }
+    if (alone) {
+      form.nx = nX[top]; form.ny = nY[top]; form.nz = nZ[top];
+      form.last = top;
+      return val[top];
+    }
+    // Water level τ: a form with κ > 0 holds weight (aᵢ + ½κᵢ − τ)/κᵢ
+    // where that is positive; forms with κ = 0 hold the rest at τ = their
+    // largest exit.
+    let hard = -1;
+    for (let i = 0; i < n; i++) {
+      if (!(kap[i] > 0) && (hard < 0 || val[i] > val[hard])) hard = i;
+    }
+    const floor = hard < 0 ? -Infinity : val[hard];
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      lam[i] = 0;
+      if (kap[i] > 0 && val[i] + 0.5 * kap[i] > floor) order[m++] = i;
+    }
+    // Sort the live forms by their brim aᵢ + ½κᵢ, highest first.
+    for (let a = 1; a < m; a++) {
+      const i = order[a], bi = val[i] + 0.5 * kap[i];
+      let b = a - 1;
+      while (b >= 0 && val[order[b]] + 0.5 * kap[order[b]] < bi) {
+        order[b + 1] = order[b];
+        b--;
+      }
+      order[b + 1] = i;
+    }
+    let tau = floor, sumB = 0, sumInv = 0, used = 0;
+    for (let a = 0; a < m; a++) {
+      const i = order[a];
+      sumB += (val[i] + 0.5 * kap[i]) / kap[i];
+      sumInv += 1 / kap[i];
+      const t = (sumB - 1) / sumInv;
+      used = a + 1;
+      const next = a + 1 < m ? val[order[a + 1]] + 0.5 * kap[order[a + 1]] : -Infinity;
+      if (t >= next) {
+        tau = Math.max(floor, t);
+        break;
+      }
+    }
+    let total = 0, out = 0;
+    for (let a = 0; a < used; a++) {
+      const i = order[a];
+      const l = Math.max(0, (val[i] + 0.5 * kap[i] - tau) / kap[i]);
+      lam[i] = l;
+      total += l;
+      out += l * val[i] + 0.5 * kap[i] * l * (1 - l);
+    }
+    if (hard >= 0 && total < 1) {
+      lam[hard] = 1 - total;
+      out += lam[hard] * val[hard];
+    }
+    // The blended surface's normal, from the parts' normals: for a
+    // surface ρ(d) it is along d − ∇ρ/ρ, and ∇ρ = Σ λᵢ∇ρᵢ.
+    let gx = 0, gy = 0, gz = 0;
+    for (let i = 0; i < n; i++) {
+      const l = lam[i];
+      if (!(l > 0)) continue;
+      const nd = nX[i] * dx + nY[i] * dy + nZ[i] * dz;
+      const k = (l * val[i]) / (nd * out);
+      gx += k * (nX[i] - nd * dx);
+      gy += k * (nY[i] - nd * dy);
+      gz += k * (nZ[i] - nd * dz);
+    }
+    const mx = dx + gx, my = dy + gy, mz = dz + gz;
+    const ml = Math.hypot(mx, my, mz);
+    form.nx = mx / ml; form.ny = my / ml; form.nz = mz / ml;
+    form.last = top;
+    return out;
+  }
+
+  return form;
+}
+
+/**
+ * The parts of a spiked solid's form at radius R: a body under the valleys
+ * and one cone per spike, each a convex solid inset by R.
+ *
+ * The body is bounded by the plane through each valley edge that halves
+ * the valley. A cone is the spike's own faces carried down through the
+ * solid. Rolled with a ball of radius R it has the spike's tip and ridges
+ * rounded exactly as a convex solid's are, and its faces flat down to the
+ * valleys and on under the neighbouring spikes, which is what the blend
+ * across a valley is made from.
+ *
+ * A cone is asked only about rays inside its window, a cap about its axis,
+ * and must have dropped out of the blend by the window's edge. So round
+ * its spike it is bounded by its neighbours' valley planes, moved in by
+ * more than half the cone's blend width: there it lies under the body and
+ * holds no weight. A plane bounds a cone only if, moved in, it still
+ * clears the ball that rounds the cone's tip (a tall spike stands through
+ * its neighbours' valley planes, and its cone runs under them unaided).
+ * Where the cone would then rise through a neighbour's face, that face
+ * bounds it, moved in by the whole blend width. The window is checked on
+ * its edge and widened until the cone holds no weight there.
+ *
+ * @param {NonNullable<ReturnType<typeof spikeParts>>} parts
+ * @param {{ normal: number[], inradius: number }[]} frames
+ * @param {number} R  how far the parts are inset
+ * @param {number} [blendR]  the radius the blend widths are sized for
+ *   (an inner skin's parts are inset by the wall but blend like the outer)
+ * @returns {{ size: number, widest: number, form: (r: number, widen?: number) => ReturnType<typeof blendedForm> }}
+ *   `widen` scales every window (tests)
+ */
+export function spikedForms(parts, frames, R, blendR = R) {
+  const { spikes, edges } = parts;
+  const positions = (v, k) => parts.points[v * 3 + k];
+  const flank = (fi, drop = 0) => ({ n: frames[fi].normal, d: frames[fi].inradius - drop });
+  const bodyPlanes = [];
+  let nearest = Infinity;
+  for (const e of edges) {
+    if (e.valley) {
+      bodyPlanes.push({ n: e.n, d: e.d });
+      nearest = Math.min(nearest, e.d);
+    } else {
+      bodyPlanes.push(flank(e.faces[0]), flank(e.faces[1]));
+    }
+  }
+  for (const fr of frames) nearest = Math.min(nearest, fr.inradius);
+  const body = insetBody(bodyPlanes, R);
+  // The blend is as wide as each spike's shallowest valley allows: none
+  // where a base edge is no valley at all, so flat faces stay flat.
+  const kappa = spikes.map((s) => {
+    let sharp = Infinity;
+    for (const ei of s.edges) sharp = Math.min(sharp, edges[ei].valley ? edges[ei].sharp : 0);
+    return Number.isFinite(sharp) ? BLEND * blendR * sharp : 0;
+  });
+  // Moved-in planes must stay clear of the inset body's centre, so the
+  // blend narrows as the form's radius nears the nearest plane.
+  const room = 0.9 * (nearest - R);
+  const most = 2 * LOWER * Math.max(0, ...kappa);
+  if (most > room) {
+    const k = Math.max(0, room / most);
+    for (let i = 0; i < kappa.length; i++) kappa[i] *= k;
+  }
+  const widest = Math.max(0, ...kappa);
+  const slack = 1e-9 * body.size;
+  const cones = spikes.map((s, si) => {
+    const drop = LOWER * kappa[si];
+    // The ball that rounds the tip sits this far down the axis.
+    const depth = R / s.slope;
+    const clears = (o, by) => o.top + depth * o.lean - by - R > slack;
+    const planes = s.faces.map((fi) => flank(fi));
+    /** Base edges whose valley plane bounds this cone. */
+    const rimmed = new Set();
+    for (const o of s.rims) {
+      if (!clears(o, drop)) continue;
+      const e = edges[o.edge];
+      planes.push({ n: e.n, d: e.d - drop });
+      rimmed.add(o.edge);
+    }
+    for (const o of s.others) {
+      if (o.shared >= 0) {
+        // Across an own base edge: a valley face is left out (the cone's
+        // own face runs on under it); a face that is no valley bounds the
+        // solid there as it stands.
+        if (!edges[o.shared].valley) planes.push(flank(o.face));
+        continue;
+      }
+      if (rimmed.has(o.edge)) continue;
+      // No valley plane under this face. A face on a base edge that is
+      // no valley bounds the solid itself; one the cone would rise
+      // through must hold it down.
+      const hold = LOWER * (kappa[si] + widest);
+      if ((o.crosses || !edges[o.edge].valley) && clears(o, hold)) planes.push(flank(o.face, hold));
+    }
+    // Close the cone far below the centre: no ray inside any window
+    // reaches these three planes.
+    const u = cross(s.axis, Math.abs(s.axis[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]);
+    const ul = Math.hypot(u[0], u[1], u[2]);
+    const w = cross(s.axis, u);
+    for (let k = 0; k < 3; k++) {
+      const a = (2 * Math.PI * k) / 3, c = Math.cos(a) / ul, sn = Math.sin(a) / ul;
+      planes.push({
+        n: [0, 1, 2].map((q) => -0.5 * s.axis[q] + 0.8660254037844386 * (c * u[q] + sn * w[q])),
+        d: 4 * body.size,
+      });
+    }
+    const angleTo = (p) => {
+      const c = dot(s.axis, p) / Math.hypot(p[0], p[1], p[2]);
+      return Math.acos(Math.max(-1, Math.min(1, c)));
+    };
+    // The window ends at the latest on the far side of the neighbours,
+    // the last place the cone is held under the body.
+    let reach = 0, own = 0;
+    for (const gi of [si, ...s.near]) for (const p of spikes[gi].points) reach = Math.max(reach, angleTo(p));
+    for (let k = 1; k < s.points.length; k++) own = Math.max(own, angleTo(s.points[k]));
+    reach = Math.min(Math.PI, reach);
+    // The search for the window starts just outside the spike's own corners.
+    const guess = Math.min(reach, own + WINDOW_PAD);
+    // Directions to look along when checking a window: toward each own
+    // corner and the middle of each own base edge, where a cone reaches
+    // furthest, and evenly round the axis.
+    const spokes = [];
+    const spoke = (p) => {
+      const ad = dot(s.axis, p);
+      const t = [p[0] - ad * s.axis[0], p[1] - ad * s.axis[1], p[2] - ad * s.axis[2]];
+      const tl = Math.hypot(t[0], t[1], t[2]);
+      if (tl > 1e-9) spokes.push([t[0] / tl, t[1] / tl, t[2] / tl]);
+    };
+    for (let k = 1; k < s.points.length; k++) spoke(s.points[k]);
+    for (const ei of s.edges) {
+      const e = edges[ei];
+      spoke([0, 1, 2].map((k) => 0.5 * (positions(e.a, k) + positions(e.b, k))));
+    }
+    for (let k = 0; k < WINDOW_SPOKES; k++) {
+      const a = (2 * Math.PI * k) / WINDOW_SPOKES, c = Math.cos(a) / ul, sn = Math.sin(a) / ul;
+      spokes.push([0, 1, 2].map((q) => c * u[q] + sn * w[q]));
+    }
+    return { K: insetBody(planes, R), kappa: kappa[si], axis: s.axis, near: [...s.near], reach, guess, spokes };
+  });
+  /**
+   * The cone's window among one set of forms: from just outside its own
+   * corners, widened until the cone holds no weight anywhere on the
+   * window's edge. It holds none where
+   * its exit plus half its blend width is no more than the water level of
+   * the blend, and that level is at least the body's exit and at least
+   * any other cone's exit less half that cone's blend width.
+   */
+  const windowOf = (bodyForm, forms, ci) => {
+    const c = cones[ci], coneForm = forms[ci];
+    let angle = c.guess;
+    for (let tries = 0; tries < 48; tries++) {
+      const ca = Math.cos(angle), sa = Math.sin(angle);
+      let clear = true;
+      for (let k = 0; k < c.spokes.length && clear; k++) {
+        const t = c.spokes[k];
+        const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
+        const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * c.kappa;
+        if (brim <= bodyForm.exit(dx, dy, dz, bodyForm.last)) continue;
+        clear = false;
+        for (const g of c.near) {
+          if (brim <= forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * cones[g].kappa) {
+            clear = true;
+            break;
+          }
+        }
+      }
+      if (clear) return angle;
+      if (angle >= c.reach) break;
+      angle = Math.min(c.reach, WINDOW_MARGIN * angle + WINDOW_PAD);
+    }
+    throw new Error("form: a spike's cone does not drop out of the blend among its neighbours");
+  };
+  return {
+    size: body.size,
+    /** The widest blend among the cones. */
+    widest,
+    form: (r, widen = 1) => {
+      const bodyForm = ballForm(body, r);
+      const forms = cones.map((c) => ballForm(c.K, r));
+      return blendedForm(
+        bodyForm,
+        cones.map((c, ci) => ({
+          form: forms[ci], kappa: c.kappa, axis: c.axis,
+          cosWindow: Math.cos(Math.min(Math.PI, widen * windowOf(bodyForm, forms, ci))),
+        })),
+        r > 1e-9 * body.size ? r : 0,
+      );
+    },
+  };
+}
+
+/**
  * Smooth as a form: the shell is laid out on the plain faces (borders,
  * openings, rim roundovers, both skins), then every vertex moves along its
  * ray from the centre onto the rolling-ball form.
@@ -512,31 +1049,61 @@ export function ballForm(K, r) {
  */
 export function smoothShaper(skeleton, frames, opts) {
   const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale } = opts;
-  if (!isConvexSkeleton(skeleton, frames)) return null;
+  // A convex solid is one inset body. A spiked one is a body and a cone
+  // per spike, blended. Anything else keeps the fillet path.
+  const parts = isConvexSkeleton(skeleton, frames) ? null : spikeParts(skeleton, frames);
+  if (parts === null && !isConvexSkeleton(skeleton, frames)) return null;
   const planes = frames.map((f) => ({ n: f.normal, d: f.inradius }));
   let rEnd = Infinity;
   for (const p of planes) rEnd = Math.min(rEnd, p.d);
+  if (parts) for (const e of parts.edges) if (e.valley) rEnd = Math.min(rEnd, e.d);
   const asked = Math.min(smoothFrac * rEnd + Math.max(0, roundingMm), FORM_MAX * rEnd);
-  // The hull behind the inset body can fail on one radius and not on its
+  // The hull behind an inset body can fail on one radius and not on its
   // neighbours (see dualHullTriangles): step down by up to half a percent.
-  let K = null, R = asked;
+  /** @type {null | { size: number, outer: any, innerEven: any, widest: number }} */
+  let made = null;
+  let R = asked;
   for (const k of [1, 0.999, 0.998, 0.995]) {
     try {
-      K = insetBody(planes, asked * k);
-      R = asked * k;
+      const r = asked * k;
+      let size, form, made0 = null;
+      if (parts) {
+        made0 = spikedForms(parts, frames, r);
+        ({ size, form } = made0);
+      } else {
+        const K = insetBody(planes, r);
+        size = K.size;
+        form = (q) => ballForm(K, q);
+      }
+      // Even walls: the inner skin is the outer form moved in by the wall.
+      // Past the wall's own radius that is the same parts with a smaller
+      // ball. Up to it, a convex solid keeps its plain inner faces, which
+      // are exactly that. A spiked one cannot: its plain inner skin is
+      // not laid out from the centre, and a thin spike's rounded tip
+      // comes down through it. Its parts are inset by the wall instead,
+      // sharp.
+      let innerEven = null;
+      if (hollow && even) {
+        if (r > wallMm) innerEven = form(r - wallMm);
+        else if (parts) innerEven = spikedForms(parts, frames, wallMm, r).form(0);
+      }
+      made = { size, outer: form(r), innerEven, widest: parts ? made0.widest : 0 };
+      R = r;
       break;
     } catch {
       // try the next radius
     }
   }
-  if (!K) return null;
-  const outer = ballForm(K, R);
-  /** Even walls past the wall's own radius: the inner skin's form. */
-  const innerEven = hollow && even && R > wallMm ? ballForm(K, R - wallMm) : null;
-  const size = K.size;
+  if (!made) return null;
+  const { outer, innerEven } = made;
+  const size = made.size;
   const snap = 1e-12 * size;
 
-  const step = (Math.max(5, Math.min(15, 75 / Math.max(1, edgeDiv))) * Math.PI) / 180;
+  let step = (Math.max(5, Math.min(15, 75 / Math.max(1, edgeDiv))) * Math.PI) / 180;
+  // A spiked form is curved nearly everywhere, and at a small radius an
+  // arc needs fewer facets than that to stay within a hundredth of a
+  // millimetre of true: a chord across an angle θ of radius R sags Rθ²/8.
+  if (parts) step = Math.max(step, Math.min(STEP_MAX, Math.sqrt((8 * SAG) / R)));
 
   /**
    * Turning of the form's normal along the plain segment a→b, as
@@ -590,6 +1157,8 @@ export function smoothShaper(skeleton, frames, opts) {
   const quarters = [0, 0.25, 0.5, 0.75, 1];
 
   /** Move p along its ray onto `form` (times k); unmoved points stay bit-exact. */
+  /** Per-vertex normals of the formed skins (spiked forms only). */
+  let normals = new Float64Array(0);
   const onto = (form, p, k) => {
     const l = Math.hypot(p[0], p[1], p[2]);
     const t = k * form.exit(p[0] / l, p[1] / l, p[2] / l, form.last);
@@ -600,6 +1169,15 @@ export function smoothShaper(skeleton, frames, opts) {
 
   return {
     radiusMm: R,
+    /** True when the form is a spiked solid's (a body and cones, blended). */
+    spiked: parts !== null,
+    /**
+     * The thickest an Even wall gets inside a spiked form, measured after
+     * `apply` on a sample of the inner skin (null before, and where the
+     * wall is the same everywhere).
+     * @type {number|null}
+     */
+    wallMaxMm: null,
     /** Rounding's share of the radius (less than asked once the form is at its limit). */
     roundingMm: R - Math.min(R, smoothFrac * rEnd),
     stepRad: step,
@@ -614,8 +1192,19 @@ export function smoothShaper(skeleton, frames, opts) {
      */
     edgeFractions(a, b) {
       const { us, ts } = profile(outer, a, b, edgeBase);
-      const ms = us.map((u, i) =>
-        (edgeDiv * Math.acos(Math.max(-1, Math.min(1, 1 - 2 * u)))) / Math.PI + ts[i] / step);
+      const spread = (u) => (edgeDiv * Math.acos(Math.max(-1, Math.min(1, 1 - 2 * u)))) / Math.PI;
+      let ms;
+      if (parts) {
+        // A spiked form bends along most of every edge: the samples for
+        // the bend also serve as the usual spread. Stretch by stretch, the
+        // denser of the two.
+        ms = [0];
+        for (let i = 1; i < us.length; i++) {
+          ms.push(ms[i - 1] + Math.max(spread(us[i]) - spread(us[i - 1]), (ts[i] - ts[i - 1]) / step));
+        }
+      } else {
+        ms = us.map((u, i) => spread(u) + ts[i] / step);
+      }
       const n = Math.min(EDGE_SAMPLES_MAX, Math.max(1, Math.ceil(ms[ms.length - 1] - 1e-9)));
       const out = new Float64Array(n - 1);
       equalShares(us, ms, n, out, 0);
@@ -654,21 +1243,74 @@ export function smoothShaper(skeleton, frames, opts) {
     outerPoint: (p) => onto(outer, p, 1),
 
     /**
-     * Move every laid-out vertex onto the form, in place.
+     * How far the chord between formed vertices i and j of one skin sags
+     * from that skin, to second order: an eighth of its length times the
+     * turn of the skin's normal along it. Needs the normals `apply` kept.
+     * @param {number[][]} verts
+     */
+    chordGap(verts, i, j) {
+      const a = verts[i], c = verts[j];
+      return 0.125 * Math.abs(
+        (c[0] - a[0]) * (normals[i * 3] - normals[j * 3]) +
+        (c[1] - a[1]) * (normals[i * 3 + 1] - normals[j * 3 + 1]) +
+        (c[2] - a[2]) * (normals[i * 3 + 2] - normals[j * 3 + 2]),
+      );
+    },
+
+    /**
+     * Move every laid-out vertex onto the form, in place. Throws an error
+     * marked `formRefused` when a spiked form turns out to stand proud of
+     * the solid: the caller builds the shape another way.
      * @param {number[][]} verts
      * @param {ArrayLike<number>} kinds  0 outer skin, 1 inner skin, 2 inside the wall (rim roundovers)
      * @param {ArrayLike<number>} faceOf  the face a kind-2 vertex belongs to
      * @param {ArrayLike<number>} wallOf  the plain wall's depth below that face under a kind-2 vertex
      */
     apply(verts, kinds, faceOf, wallOf) {
+      // A spiked form keeps each skin vertex's normal, for chordGap.
+      if (parts) normals = new Float64Array(verts.length * 3);
+      let sampled = 0, wallMax = 0;
+      // Its parts all lie inside the solid, and the blend adds at most half
+      // its width. Where spikes lean over one another a cone can have
+      // nothing to hold it under its neighbour, and the form would stand
+      // proud of the solid there. Such a shape cannot use this form.
+      const proud = parts ? 0.75 * made.widest + 1e-6 * size : Infinity;
+      const refuse = () => {
+        const err = new Error("form: a spike's cone stands proud of the solid");
+        err.formRefused = true;
+        throw err;
+      };
+      const keep = (i, form) => {
+        if (!parts) return;
+        normals[i * 3] = form.nx; normals[i * 3 + 1] = form.ny; normals[i * 3 + 2] = form.nz;
+      };
       for (let i = 0; i < verts.length; i++) {
         const p = verts[i];
         const kind = kinds[i];
         if (kind === 0) {
-          verts[i] = onto(outer, p, 1);
+          const q = onto(outer, p, 1);
+          if (parts && Math.hypot(q[0], q[1], q[2]) > Math.hypot(p[0], p[1], p[2]) + proud) refuse();
+          verts[i] = q;
+          keep(i, outer);
         } else if (kind === 1) {
-          if (!even) verts[i] = onto(outer, p, scale);
-          else if (innerEven) verts[i] = onto(innerEven, p, 1);
+          if (!even) {
+            verts[i] = onto(outer, p, scale);
+            keep(i, outer);
+          } else if (innerEven) {
+            verts[i] = onto(innerEven, p, 1);
+            keep(i, innerEven);
+            // Wall there, to first order: the gap along the ray, turned
+            // onto the outer skin's normal. One vertex in eight.
+            if (parts && (sampled++ & 7) === 0) {
+              const q = verts[i], l = Math.hypot(q[0], q[1], q[2]);
+              const dx = q[0] / l, dy = q[1] / l, dz = q[2] / l;
+              const gap = outer.exit(dx, dy, dz, outer.last) - l;
+              // (And the inner skin must lie under the outer one.)
+              if (gap < 0.25 * wallMm) refuse();
+              wallMax = Math.max(wallMax, gap * (outer.nx * dx + outer.ny * dy + outer.nz * dz));
+            }
+          }
+          // (A skin left plain is flat between its vertices: no normal needed.)
         } else {
           // Between the skins: along its ray, as far from the outer skin
           // toward the inner one as it was below the face, as a share of
@@ -700,6 +1342,7 @@ export function smoothShaper(skeleton, frames, opts) {
           verts[i] = [dx * r, dy * r, dz * r];
         }
       }
+      if (sampled) this.wallMaxMm = wallMax;
     },
   };
 }

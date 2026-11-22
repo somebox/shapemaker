@@ -19,6 +19,7 @@
  *   faces: number[][],
  *   edges: number[][],
  *   macroFaceId?: number[],  // per-face parent id after subdivision (optional)
+ *   apexStart?: number,      // first apex vertex after Spike (optional)
  * }} Skeleton
  */
 /** @typedef {{ positions: Float32Array, indices: Uint32Array, faceId: Uint32Array, positions64?: Float64Array }} Mesh */

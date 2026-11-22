@@ -154,7 +154,9 @@ export function countPlanes(skeleton) {
 /**
  * @param {{ positions: Float64Array, faces: number[][], edges?: number[][] }} skeleton
  * @param {number} t  apex radius in parent circumradius units; 0 is identity
- * @returns {{ positions: Float64Array, faces: number[][], edges: number[][] }}
+ * @returns {{ positions: Float64Array, faces: number[][], edges: number[][], apexStart?: number }}
+ *   apexStart: index of the first apex; the vertices before it are the
+ *   parent's own (Smooth's form reads the spikes from this)
  */
 export function spikeSkeleton(skeleton, t) {
   const height = Number(t);
@@ -193,6 +195,7 @@ export function spikeSkeleton(skeleton, t) {
     positions,
     faces: identified,
     edges: edgeList(identified),
+    apexStart: skeleton.positions.length / 3,
   };
   try {
     assertStarShaped(out);

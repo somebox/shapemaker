@@ -210,8 +210,8 @@ Triangles split 4:1 in both. **Smooth** (0–100%) is a localized form fillet
 that modifies the geometry of corners, edges, spike tips, and concave inner
 joints without inflating flat face interiors or multiplying openings when
 Subdivide is None:
-- When **Subdivide is None (`subdiv = 0`)** on a **convex shape with Centre
-  openings or none**, Smooth is a form the shell moves onto
+- When **Subdivide is None (`subdiv = 0`)** on a **convex or spiked shape
+  with Centre openings or none**, Smooth is a form the shell moves onto
   (`src/solid/form.js`). The shell is laid out on the plain faces (borders,
   openings, rim roundovers, both skins), then every vertex moves along its ray
   from the centre onto the rolling-ball form $K_R \oplus B_R$: the solid inset
@@ -227,8 +227,21 @@ Subdivide is None:
   sharp inner faces while $R \le \text{wall}$). Under that inner form an
   Even wall's inner skin is laid out on the outer skin's rays, not by the
   corner offsets, so a face narrower than the wall cannot fold it.
-- When **Subdivide is None** on a **spiked shape**, or with **Straight or
-  Through** openings, Smooth runs directly in the
+  A **spiked** shape's form is made of parts: a body under the valleys and
+  one cone per spike (the spike's own faces carried down through the solid),
+  each rolled with the same ball of radius $R$, so a spike's tip and ridges
+  round exactly as a convex solid's do and its faces stay flat. Where the
+  parts cross, in the valleys and round the base corners, they are blended
+  into a fillet that reaches as far up each face as a ball of radius $R$
+  resting in the valley would touch it. $R$ is measured against the nearest
+  face plane, so 100% is again close to a ball and long spikes come all the
+  way in. An Even wall's inner skin is a form at every setting (the parts
+  inset by the wall, sharp, while $R \le \text{wall}$); the wall is never
+  thinner than set and is thicker in the valleys, and the readout gives the
+  range.
+- When **Subdivide is None** on a **dimpled shape** (Spike below a face's
+  own distance), or with **Straight or Through** openings, Smooth runs
+  directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with
   cylindrical fillet strips, and concave spike valleys with concave circular

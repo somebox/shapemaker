@@ -181,6 +181,7 @@ export const OPENING_GENERATORS = Object.freeze({
  *   openingAxis?: 'center'|'normal'|'through',
  *   breakOut?: boolean,
  *   wallMode?: 'even'|'scaled',
+ *   form?: boolean,  // false: never move the shell onto Smooth's form (the fillet path)
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -271,10 +272,11 @@ export function buildShell(skeleton, opts) {
   const roundingActive = roundingMm > rEps;
   const smoothFrac = Math.min(1, Math.max(0, (soften ?? 0) / 100));
   const smoothActive = smoothFrac > 1e-6 && !skeleton.macroFaceId;
-  // Smooth on a convex shape is a form: the shell is laid out below on the
-  // plain faces and every vertex then moves onto the form (solid/form.js).
-  // Spiked shapes and Straight / Through openings keep the fillet path.
-  const shaper = smoothActive && (!openings || openingAxis === "center")
+  // Smooth on a convex or spiked shape is a form: the shell is laid out
+  // below on the plain faces and every vertex then moves onto the form
+  // (solid/form.js). Dimples and Straight / Through openings keep the
+  // fillet path.
+  const shaper = opts.form !== false && smoothActive && (!openings || openingAxis === "center")
     ? smoothShaper(skeleton, frames, {
         smoothFrac,
         roundingMm: roundingActive ? roundingMm : 0,
@@ -1222,7 +1224,13 @@ export function buildShell(skeleton, opts) {
     for (let i = 0; i < verts.length; i++) {
       if (kinds[i] === undefined) throw new Error(`form: vertex ${i} was never classified`);
     }
-    shaper.apply(verts, kinds, kindFace, kindWall);
+    try {
+      shaper.apply(verts, kinds, kindFace, kindWall);
+    } catch (err) {
+      // A spiked shape whose form does not hold: the fillet path instead.
+      if (err?.formRefused) return buildShell(skeleton, { ...opts, form: false });
+      throw err;
+    }
     // A quad on a curved skin is not flat. Of its two diagonals, one folds
     // toward the centre (a dent in a convex form) and one away: take the
     // one that folds away. Flat quads and the rim keep the usual diagonal.
@@ -1239,7 +1247,13 @@ export function buildShell(skeleton, opts) {
         const nl = Math.hypot(nx, ny, nz);
         const sideD = (nx * (D[0] - A[0]) + ny * (D[1] - A[1]) + nz * (D[2] - A[2])) / (nl || 1);
         const sideO = -(nx * A[0] + ny * A[1] + nz * A[2]);
-        swap = Math.abs(sideD) > flatTol && sideD * sideO < 0;
+        if (shaper.spiked) {
+          // A spiked form also bends inward, in its valleys: take the
+          // diagonal that stays closer to the form.
+          swap = Math.abs(sideD) > flatTol && shaper.chordGap(verts, b, d) < shaper.chordGap(verts, a, c);
+        } else {
+          swap = Math.abs(sideD) > flatTol && sideD * sideO < 0;
+        }
       }
       if (swap) triIdx.push(a, b, d, b, c, d);
       else triIdx.push(a, b, c, a, c, d);
@@ -1349,9 +1363,10 @@ export function buildShell(skeleton, opts) {
         ? { min: null, max: null }
         : even
           // Inside a form deeper than the wall, the inner skin is the form
-          // moved in by exactly the wall.
+          // moved in by exactly the wall. A spiked form's is no thinner,
+          // and thicker in its valleys: the shaper measures how much.
           ? shaper?.inner
-            ? { min: wallMm, max: wallMm }
+            ? { min: wallMm, max: Math.max(wallMm, shaper.wallMaxMm ?? wallMm) }
             : scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm)
           : { min: inradius.min * (1 - s), max: inradius.max * (1 - s) },
       // Radius of the form Smooth moved the shell onto (null on the

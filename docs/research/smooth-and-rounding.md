@@ -526,8 +526,8 @@ If no form is found the build keeps the fillet pass.
 
 ### 6.5 Not done
 
-- **Spiked shapes** keep the fillet pass. A form for them needs a definition
-  of the valleys between spikes that does not depend on the mesh.
+- **Spiked shapes** kept the fillet pass in stage 1; section 7 gives them a
+  form.
 - **Straight and Through openings** keep the fillet pass.
 - **Subdivide Once / Twice** still projects the skeleton
   (`subdivideSkeleton`). The same form could replace that projection.
@@ -536,3 +536,186 @@ If no form is found the build keeps the fillet pass.
 - **Limits** (`roundingMmMax`) are still sized for the fillet pass.
 - **Even walls while $R \le$ wall** keep the plain inner layout, with
   whatever folds it has at Smooth 0.
+
+---
+
+## 7. Form-first Smooth on spiked shapes (stage 2)
+
+Status: implemented on top of stage 1 (section 6), 2026-11-22. Spiked shapes
+(Spike above every face's own distance) with Subdivide None and Centre
+openings, or none, now take the form path. Dimples, Straight and Through
+openings and Subdivide keep the fillet pass.
+
+### 7.1 Why
+
+The fillet pass rounds a spike by what its faces' flats allow, so a long
+spike barely moves: at Smooth 100% a stella octangula's tips stood at
+36.7 mm of 50. Stage 1's form is the answer for a convex solid, but a star
+is not convex, and the rolling-ball form of a non-convex solid has no closed
+form: where the ball is stopped by a valley edge and a face at once it leaves
+a surface around a curve, not a plane, cylinder or sphere.
+
+### 7.2 The form
+
+A spiked solid is a convex base with a pyramid on every face
+(`spikeSkeleton` now records where the apexes start, `apexStart`). Its form
+is built from convex parts, each rolled with the same ball as in stage 1:
+
+- **A cone per spike:** the spike's own faces carried down through the
+  solid. Its tip and ridges round exactly as a convex solid's do, and its
+  faces stay flat down to the valleys and on under the neighbouring spikes.
+- **A body:** bounded by the plane through each valley edge that halves the
+  valley. It is what is left when the spikes have rounded away.
+
+Every part lies inside the solid. Along a ray from the centre the form is the
+largest exit over the parts, with the creases where they cross blended away:
+
+$$\rho = \max_{\lambda \ge 0,\ \sum \lambda_i = 1}\ \sum_i \lambda_i a_i + \sum_i \tfrac12 \kappa_i\, \lambda_i (1 - \lambda_i)$$
+
+where $a_i$ are the parts' exits and $\kappa_i$ their blend widths (0 for the
+body). Where one part stands clear of the others the result is that part
+exactly, so flat faces stay flat and rounded tips keep the ball's radius.
+Where two cross it is a fillet $\tfrac14\bar\kappa$ deep at the crossing. The
+parts are smooth and the blend depends only on their exits, so the result is
+smooth everywhere: there is no crease for a mesh edge to miss.
+
+**Blend width.** $\kappa = 2R\tan^2(\psi/2)$ for a valley whose faces'
+normals are $\psi$ apart, taking each spike's shallowest valley. That makes
+the fillet reach as far up each face as a ball of radius $R$ resting in the
+valley would touch it, and it goes to nothing as a valley flattens, so nearly
+flat faces are not inflated and a shape crossing from convex to spiked does
+not jump. The first sizing ($\sin^2$, matched to the ball's depth) left
+fillets three times tighter than the ball on steep valleys.
+
+**Radius.** $R = s \cdot r_{\text{in}}$ as in stage 1, with $r_{\text{in}}$
+the nearest face plane or valley plane, capped at 99%. At that radius every
+cone has shrunk to a ball about the centre, so 100% is close to a ball again.
+
+**Keeping a cone out of the result away from its spike.** A cone is asked
+only about rays inside its window, a cap about its axis, and must hold no
+weight in the blend by the window's edge. Round its spike it is bounded by
+its neighbours' valley planes, moved in by a little over half its blend
+width, which puts it under the body there. Two things went wrong on the way:
+
+- Bounding by valley planes cut off any spike taller than a first
+  stellation, whose tip stands through its neighbours' valley planes (a tall
+  icosahedron star's tips came down from 50 mm to 31 mm at Smooth 10%, where
+  the ball puts them at 46 mm). A plane now bounds a cone
+  only if, moved in, it still clears the ball that rounds the cone's tip.
+- Bounding by the other spikes' own faces instead put every cone at the same
+  height near every base corner, where they all took weight: three times the
+  triangles and creased corners. Faces are now a fallback, used only where a
+  cone would otherwise rise through a neighbour and no valley plane holds it.
+
+The window starts just outside the spike's own corners and is widened until
+the cone holds no weight on its edge (checked along 48 directions round the
+axis and toward each corner and edge middle).
+
+**When the form does not hold.** On some irregular hulls spikes lean over one
+another and nothing holds a cone under its neighbour: the form would stand
+proud of the solid. Every outer vertex is checked as it is moved, and such a
+shape is rebuilt on the fillet pass.
+
+### 7.3 What changed in the layout
+
+- **Even walls: an inner form at every setting.** A convex solid keeps its
+  plain inner faces while $R \le$ wall. A spiked one cannot: a thin spike's
+  rounded tip comes down through a plain inner skin (the tip recedes by
+  $R(1/\sin\gamma - 1)$, several times $R$ on a needle). Its inner skin is
+  the same parts inset by the wall, sharp, until $R$ passes the wall, then
+  the parts with a ball of $R -$ wall. The wall is never thinner than set and
+  is thicker in the valleys; the readout gives the range, measured on a
+  sample of the inner skin.
+- **Quad diagonals** are chosen by which stays closer to the form (from the
+  normals kept at each vertex). Stage 1's rule, the diagonal that folds away
+  from the centre, is wrong in a valley.
+- **Sampling.** Along an edge the samples for the bend also serve as the
+  usual spread (stretch by stretch, the denser of the two), and where the
+  radius is small the facet angle is relaxed so an arc stays within 0.01 mm:
+  a spiked form is curved nearly everywhere, and without this a spiked
+  icosidodecahedron carried three times the fillet pass's triangles.
+
+### 7.4 Measured (Ø100, Detail Normal)
+
+Tips are the furthest point of the mesh from the centre (50 mm on the plain
+shape). "Fillet pass" is the stage 1 commit, where spiked shapes still used
+it.
+
+| Shape, Smooth | Fillet pass | Form |
+|---|---|---|
+| stella octangula, solid, 30% | tips 46.0 mm, 29,232 triangles, 20 ms | tips 40.0 mm, 29,256 triangles, 24 ms |
+| stella octangula, solid, 60% | 42.0 mm, 29,232, 19 ms | 30.0 mm, 29,400, 18 ms |
+| stella octangula, solid, 100% | 36.7 mm, 29,232, 12 ms | 22.0 mm, 14,040, 5 ms |
+| stella octangula, open, 50% | 47.8 mm, 53,424, 17 ms | 33.3 mm, 38,352, 17 ms |
+| icosahedron, Spike 2, solid, 40% | 44.8 mm, 73,080, 20 ms | 34.9 mm, 100,920, 49 ms |
+| icosahedron, Spike 2, solid, 100% | 37.2 mm, 75,432, 41 ms | 22.9 mm, 23,100, 11 ms |
+| icosahedron, Spike 2, open, 40% | 48.5 mm, 68,760, 16 ms | 34.9 mm, 174,000, 74 ms |
+| dodecahedron, Spike 2.2, open, 35% | 48.5 mm, 68,760, 24 ms | 38.3 mm, 132,480, 77 ms |
+| cube, Spike 2.5, open, 50% | 47.4 mm, 61,344, 11 ms | 32.2 mm, 41,952, 15 ms |
+| icosidodecahedron, Spike 1.6, open, 30% | 49.3 mm, 115,680, 32 ms | 46.0 mm, 229,680, 147 ms |
+| random hull, Spike 1.5, open, 30% | 50.0 mm, 88,672, 34 ms, crosses itself | 47.8 mm, 169,400, 135 ms, clean |
+
+The tip heights are the rolling ball's: a stella octangula's faces lean a
+third of the way from each spike's axis, so its tip sits at $50 - 2R$.
+
+How closely the outer skin's triangles follow the form (angle between a
+triangle's normal and the form's at its middle): on the solid stella at 30%,
+99% of triangles are within 4.4° and the worst is 8.8°; on the solid
+icosahedron star at 40%, 6.4° and 8.7°; on the stella at 60%, 12.8° and 22°,
+at the saddle corners. A convex shape from stage 1 for comparison
+(cuboctahedron, 60%): 2.0° and 2.1°. Chord error stays under 0.06 mm on all
+four.
+
+Two sweeps, every state built on the stage 1 commit and on this one:
+
+- **320 spiked states** (13 bases, Spike 1 to 3, Smooth 1 to 100%, Distort,
+  Truncate, Dual, both wall modes, Rounding, Detail). 44 are rejected by
+  validation on both. 248 take the form. Under the fillet pass 193 of those
+  built clean, 39 passed through themselves, 13 did so only in float32 and 3
+  failed to build. Under the form 242 build clean and 6 cross only in
+  float32. Those six are slivers a few thousandths of a millimetre across on
+  needle-thin faces; two of them (both at Smooth 1% on distorted shapes)
+  built clean under the fillet pass. 14 spiked states keep the fillet pass,
+  11 because their form would stand proud of the solid and 3 that fail to
+  build either way; they build as before (3 clean, 8 crossing, 3 failing).
+  Build time is 2.2 times the fillet pass's at the median and 5.6 times at
+  the 90th percentile (109 ms to 233 ms on average); triangle counts are
+  about the same on average (207,000 and 200,000).
+- **The 400 Smooth states of section 6.3.** 17 are spiked and take the form:
+  the fillet pass built 12 clean, 4 crossing and 1 not at all; the form
+  builds all 17 clean. The 280 convex ones and the other 103 build exactly
+  as on the stage 1 commit.
+
+77 states off the spiked form build the same bytes as the stage 1 commit
+(every base at Smooth 0 and on the convex form, dimples, Straight, Through,
+Subdivide). `npm test` passes (912), and acceptance passes on 135 STLs, four
+of them new spiked cases.
+
+### 7.5 Decisions and their costs
+
+- **Valleys fill.** The blend adds material in the valleys, as the fillet
+  pass did; everything else stays inside the plain solid.
+- **The blend is not a rolling ball.** It has the ball's footprint, but its
+  section is a parabola in the distance from the centre, and its depth at
+  the valley line is $\tfrac12 R\tan^2(\psi/2)$ against the ball's
+  $R(1/\cos(\psi/2) - 1)$: the same for shallow valleys, deeper for sharp
+  ones (a third deeper at $\psi = 110°$).
+- **The blend narrows as $R$ nears its cap,** because the planes that hold
+  the cones must stay clear of the inset parts' centre.
+- **Openings on a spike shrink a lot.** They keep their place as seen from
+  the centre, and a tall spike's faces cover little of the sky.
+- **Even walls are thicker in the valleys.**
+- **Build time** is about twice the fillet pass's on the sweep (median), more
+  on shapes with many spikes.
+
+### 7.6 Not done
+
+- **Dimples** (Spike below a face's own distance) keep the fillet pass: their
+  valleys run up to the apex and the parts above do not describe them.
+- **Straight and Through openings, Subdivide:** as in section 6.5.
+- **Irregular hulls whose spikes lean over one another** fall back to the
+  fillet pass (see the sweep above).
+- **Saddle corners at high Smooth** still carry some thin triangles: on a
+  stella octangula at 60%, about 1% of the outer skin's area faces more than
+  8° off the form.
+- **Slider limits** are still sized for the fillet pass.
