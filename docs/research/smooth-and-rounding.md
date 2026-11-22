@@ -434,12 +434,21 @@ Rounding under a 14 mm form radius on a cube; calculated, not built). So
 Rounding adds to the form's radius. The rim roundovers are laid out plain,
 then each point is placed along its ray between the two formed skins, by its
 depth below the face as a share of the plain wall there. That keeps a
-roundover tangent to both skins.
+roundover tangent to both skins. Where an Even wall's inner skin stays plain
+($R \le$ wall) the centre can lie inside a face's wall, and a ray through a
+point of that wall leaves the shape by another face. There a roundover point
+takes the outer skin's move at the point of the face straight above it,
+faded out with depth.
 
 **Walls.** Scaled: the inner skin is the outer form scaled. Even: the outer
 form moved in by the wall is the same inset body with a ball of $R -$ wall,
 so the wall is exact; while $R \le$ wall the inner skin keeps its plain,
-sharp faces.
+sharp faces. Under the inner form the inner skin is laid out on the outer
+skin's rays: each face's inner layout is its outer layout drawn in toward
+the centre to its own inner plane. The plain Even layout places the inner
+skin by the corner offsets instead, and that copy turns over on a face
+narrower than the wall. Once the form sets how far out each vertex sits,
+only its ray matters, and the outer skin's rays cannot fold.
 
 ### 6.3 Measured (Ø100, Detail Normal, Even walls, openings on)
 
@@ -469,6 +478,27 @@ out under the inner skin where an Even wall runs deep beside a distorted
 corner. Roundovers now sit between the two formed skins by their share of
 the plain wall under their own ray.
 
+A second set, from the work on Rounding crossings: 400 states with Smooth
+20, 50 or 80%, Truncate, Distort, Rounding and both wall modes, of which 280
+take this path. The fillet pass crossed itself on 59 of the 280 and failed
+to build 15. Form-first as first committed crossed on 5, two of which the
+fillet pass built clean. All five had Even walls, and there were two causes:
+
+- **The inner skin folded** (4 states). The corner offsets turn the inner
+  copy of a narrow face over, sometimes flat in its own plane where the
+  crossing scan cannot see it. Moved onto the inner form, the fold became a
+  crossing. Two of the four also cross or fail at Smooth 0. Fixed by laying
+  the inner skin out on the outer skin's rays (see Walls above).
+- **The centre lay inside the wall** (1 state: 1.3 mm under a face, wall
+  4 mm). Roundover points placed along their own rays landed on the far side
+  of the shape. Fixed by the rule for a plain inner skin (see Rounding above).
+
+After both fixes all 280 build with no crossings, in double precision and in
+the float32 the STL holds. Seen from the centre, none of their 7.5 million
+outer-skin triangles faces inward. Of 7.3 million inner-skin triangles, 78
+face outward, all in the state whose centre lies inside the wall, where the
+plain inner skin is rightly seen from behind.
+
 QuickHull does not always return a closed hull for the dual of a globe (large
 coplanar groups at the poles). `insetBody` retries on turned and scaled
 copies of the points, and the shaper steps the radius down by up to 0.5%.
@@ -485,8 +515,14 @@ If no form is found the build keeps the fillet pass.
   from 100 mm across corners to 58 mm. Size still names the plain solid.
 - **Rounding and Smooth add** on outer edges. With Smooth at its cap,
   Rounding only rounds the rims.
-- **Even-wall openings** keep the plain layout's inner rim and move it onto
-  the inner form, so results are continuous from Smooth 0.
+- **Even walls change layout where the form's radius passes the wall.**
+  Below it the inner skin keeps the plain layout, so results are continuous
+  from Smooth 0. Above it the inner skin follows the outer skin's rays. On
+  solids whose corners are all alike (cube, cuboctahedron, icosidodecahedron)
+  the two layouts agree. On a distorted cube with a 2.4 mm wall the inner
+  skin's vertices differ by 0.1 mm on average and 1.8 mm at most (at twice
+  the wall's radius); the smallest opening, measured on the outer rim, does
+  not change.
 
 ### 6.5 Not done
 
@@ -498,3 +534,5 @@ If no form is found the build keeps the fillet pass.
 - **Thin sliver triangles** remain beside sharp face corners on irregular
   hulls (rays crowd there). They are under 0.2 mm deep.
 - **Limits** (`roundingMmMax`) are still sized for the fillet pass.
+- **Even walls while $R \le$ wall** keep the plain inner layout, with
+  whatever folds it has at Smooth 0.

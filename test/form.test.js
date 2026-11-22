@@ -303,6 +303,82 @@ describe("Smooth as a form (convex shapes)", () => {
     assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
   });
 
+  it("an Even wall's inner skin does not fold where a face is narrower than the wall", () => {
+    // The corner offsets turn the inner copy of a narrow face over, in its
+    // own plane or against its neighbours. Moved onto the inner form, that
+    // fold became a crossing. Under an inner form the inner skin is laid
+    // out on the outer skin's rays, which cannot fold.
+    for (const patch of [
+      { base: "random", seed: 1378, wallMm: 4, roundingMm: 0, jitter: 8, jitterMode: "both",
+        truncate: 40, borderFraction: 0.2, filletMm: 0, soften: 50 },
+      { base: "random", seed: 1047, wallMm: 2.4, roundingMm: 1.5, jitter: 8, jitterMode: "radial",
+        borderFraction: 0.36, filletMm: 1.5, edgeDiv: 4, soften: 20 },
+      // This one crosses at Smooth 0 too: the form no longer inherits that.
+      { base: "twistedglobe", seed: 586, wallMm: 4, roundingMm: 3, jitter: 8, jitterMode: "radial",
+        borderFraction: 0.2, filletMm: 0, edgeDiv: 4, soften: 50 },
+    ]) {
+      clearPipelineCache();
+      const r = compile(patch);
+      const label = `${patch.base} seed ${patch.seed}`;
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.ok(r.metrics.formRadiusMm > patch.wallMm, `${label}: the inner skin has a form`);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      assert.equal(selfIntersections(r.mesh, 1).length, 0, `${label} (float32)`);
+    }
+  });
+
+  it("under an inner form, an Even wall's inner skin shares the outer skin's rays", () => {
+    // On a distorted shape the corner offsets carry a corner's inner copy
+    // off the corner's own ray. Under an inner form it stays on it.
+    // (Distort has to move the faces in and out: with every face the same
+    // distance from the centre the two layouts are the same.)
+    const patch = { base: "cube", jitter: 20, jitterMode: "both", seed: 5, wallMm: 3 };
+    const onCornerRays = (soften) => {
+      clearPipelineCache();
+      const r = compile({ ...patch, soften });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      const P = r.mesh.positions64, C = r.skeleton.positions;
+      let both = 0;
+      for (let c = 0; c < C.length; c += 3) {
+        const cl = Math.hypot(C[c], C[c + 1], C[c + 2]);
+        let min = Infinity, max = -Infinity;
+        for (let i = 0; i < P.length; i += 3) {
+          const l = Math.hypot(P[i], P[i + 1], P[i + 2]);
+          const cos = (P[i] * C[c] + P[i + 1] * C[c + 1] + P[i + 2] * C[c + 2]) / (l * cl);
+          if (cos > 1 - 1e-12) {
+            min = Math.min(min, l);
+            max = Math.max(max, l);
+          }
+        }
+        if (max - min > 0.9 * patch.wallMm) both++;
+      }
+      return { both, corners: C.length / 3, form: r.metrics.formRadiusMm };
+    };
+    const deep = onCornerRays(60);
+    assert.ok(deep.form > patch.wallMm);
+    assert.equal(deep.both, deep.corners, "every corner ray carries both skins");
+    // Below the wall's own radius the inner skin keeps its plain layout.
+    const shallow = onCornerRays(2);
+    assert.ok(shallow.form < patch.wallMm);
+    assert.ok(shallow.both < shallow.corners);
+  });
+
+  it("places rim roundovers without rays when the centre lies inside the wall", () => {
+    // The centre is 1.3 mm under one face and the wall is 4 mm: a ray
+    // through a vertex inside that wall leaves the shape on the far side.
+    clearPipelineCache();
+    const r = compile({
+      base: "random", seed: 4976, points: 12, wallMm: 4, roundingMm: 3, jitter: 20, jitterMode: "surface",
+      borderFraction: 0.6, filletMm: 1.5, edgeDiv: 4, soften: 80,
+    });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    assert.ok(r.metrics.formRadiusMm < 4, "the inner skin stays plain");
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    assert.equal(selfIntersections(r.mesh, 1).length, 0, "float32");
+  });
+
   it("finds a form on a globe at radii where the first hull does not close", () => {
     const sk = hullSkeletonForBase("globe", { ...DEFAULT_STATE, base: "globe", points: 40, seed: 1650 });
     const mm = { ...sk, positions: sk.positions.map((x) => x * 50) };

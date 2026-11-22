@@ -676,17 +676,26 @@ export function smoothShaper(skeleton, frames, opts) {
           // skins and never lets it through either.
           const fr = frames[faceOf[i]];
           const n = fr.normal, d = fr.inradius;
-          const l = Math.hypot(p[0], p[1], p[2]);
-          const dx = p[0] / l, dy = p[1] / l, dz = p[2] / l;
           const wall = wallOf[i];
-          const ro = outer.exit(dx, dy, dz, outer.last);
-          let ri;
-          if (!even) ri = scale * ro;
-          else if (innerEven) ri = innerEven.exit(dx, dy, dz, innerEven.last);
-          // The plain inner face under this ray, where the skin stays put.
-          else ri = (d - wall) / (n[0] * dx + n[1] * dy + n[2] * dz);
           const depth = d - (n[0] * p[0] + n[1] * p[1] + n[2] * p[2]);
           const tau = wall > 0 ? Math.max(0, Math.min(1, depth / wall)) : 0;
+          if (even && !innerEven) {
+            // The inner skin stays where it was laid out, and the centre
+            // can lie inside this face's wall, where a ray through the
+            // vertex leaves by another face. Take the outer skin's move at
+            // the point of the face straight above the vertex, and fade it
+            // out with depth.
+            const qx = p[0] + depth * n[0], qy = p[1] + depth * n[1], qz = p[2] + depth * n[2];
+            const lq = Math.hypot(qx, qy, qz);
+            const t = outer.exit(qx / lq, qy / lq, qz / lq, outer.last);
+            const f = ((1 - tau) * (t - lq)) / lq;
+            if (Math.abs(f) * lq > snap) verts[i] = [p[0] + qx * f, p[1] + qy * f, p[2] + qz * f];
+            continue;
+          }
+          const l = Math.hypot(p[0], p[1], p[2]);
+          const dx = p[0] / l, dy = p[1] / l, dz = p[2] / l;
+          const ro = outer.exit(dx, dy, dz, outer.last);
+          const ri = even ? innerEven.exit(dx, dy, dz, innerEven.last) : scale * ro;
           const r = (1 - tau) * ro + tau * ri;
           verts[i] = [dx * r, dy * r, dz * r];
         }

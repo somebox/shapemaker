@@ -224,7 +224,9 @@ Subdivide is None:
   reported as laid out. Rounding adds its millimetres to $R$ and still rounds
   the rims. The inner skin is the outer form scaled (Scaled walls), or the
   same inset body with a ball of $R - \text{wall}$ (Even walls; the plain
-  sharp inner faces while $R \le \text{wall}$).
+  sharp inner faces while $R \le \text{wall}$). Under that inner form an
+  Even wall's inner skin is laid out on the outer skin's rays, not by the
+  corner offsets, so a face narrower than the wall cannot fold it.
 - When **Subdivide is None** on a **spiked shape**, or with **Straight or
   Through** openings, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp

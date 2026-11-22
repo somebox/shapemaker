@@ -286,6 +286,14 @@ export function buildShell(skeleton, opts) {
       })
     : null;
   const stage2Active = !shaper && (roundingActive || smoothActive);
+  // Even walls under an inner form: the inner skin is laid out on the outer
+  // skin's own rays (each face a copy drawn in toward the centre), not by
+  // the corner offsets. The form decides where each ray ends, so only the
+  // rays matter, and they cannot fold where a small face's offset copy does.
+  const radialInner = Boolean(shaper && shaper.inner);
+  const offsetLayout = even && !radialInner;
+  /** Scale of the inner copies that faces share (their rays are what counts). */
+  const sShared = radialInner ? 1.0 - wallMm / inradius.min : s;
 
   const verts = [];
   /** Per vertex, for the shaper: 0 outer skin, 1 inner skin, 2 inside the wall. */
@@ -440,11 +448,11 @@ export function buildShell(skeleton, opts) {
     baseI = verts.length;
     for (let i = 0; i < nOuter; i++) {
       tag(1);
-      if (even) {
+      if (offsetLayout) {
         const d = offsetOf(hosts[i]);
         verts.push([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]]);
       } else {
-        verts.push([verts[i][0] * s, verts[i][1] * s, verts[i][2] * s]);
+        verts.push([verts[i][0] * sShared, verts[i][1] * sShared, verts[i][2] * sShared]);
       }
     }
   }
@@ -468,6 +476,9 @@ export function buildShell(skeleton, opts) {
   for (let fi = 0; fi < faces.length; fi++) {
     const ring = faces[fi];
     const frame = frames[fi];
+    // Scaled: one scale for the whole inner skin. On the outer skin's rays
+    // under an inner form: this face's own, so its plain wall is the wall.
+    const sFace = radialInner ? 1.0 - wallMm / frame.inradius : s;
     const [cx, cy, cz] = frame.origin;
     const [ux, uy, uz] = frame.u;
     const [wx, wy, wz] = frame.w;
@@ -582,11 +593,11 @@ export function buildShell(skeleton, opts) {
       if (depth === "hollow") {
         const cInner = verts.length;
         tag(1);
-        if (even) {
+        if (offsetLayout) {
           const d = offsetOf(faceHost(ring, skel2d, 0, 0));
           verts.push([cx + d[0], cy + d[1], cz + d[2]]);
         } else {
-          verts.push([cx * s, cy * s, cz * s]);
+          verts.push([cx * sFace, cy * sFace, cz * sFace]);
         }
         let inner = (sharpInner ? ring : BOr).map((v) => v + baseI);
         if (shaper) {
@@ -865,7 +876,7 @@ export function buildShell(skeleton, opts) {
     // inner shell is s × outer), the corner-weighted offset under Even, so
     // it follows the inner face wherever it shrinks (on a regular solid
     // that is exactly the origin ray again).
-    const oiCentre = even
+    const oiCentre = offsetLayout
       ? ooPts.map((oo, k) => {
           const d = offsetOf(faceHost(
             ring, skel2d, rad[k] * Math.cos(ang[k]), rad[k] * Math.sin(ang[k]),
@@ -873,7 +884,9 @@ export function buildShell(skeleton, opts) {
           return [oo[0] + d[0], oo[1] + d[1], oo[2] + d[2]];
         })
       : null;
-    let oiPts = even ? oiCentre : ooPts.map((oo) => [oo[0] * s, oo[1] * s, oo[2] * s]);
+    let oiPts = offsetLayout
+      ? oiCentre
+      : ooPts.map((oo) => [oo[0] * sFace, oo[1] * sFace, oo[2] * sFace]);
 
     // Normal: straight down the face normal, point by point. A point that
     // would leave less than `floor` of inner flat moves back toward the
@@ -956,9 +969,9 @@ export function buildShell(skeleton, opts) {
         const oo = ooPts[k];
         const ooLen = Math.hypot(oo[0], oo[1], oo[2]);
         let d, wallLen;
-        if (!straight && !even) {
+        if (!straight && !offsetLayout) {
           d = [-oo[0] / ooLen, -oo[1] / ooLen, -oo[2] / ooLen];
-          wallLen = ooLen * (1 - s);
+          wallLen = ooLen * (1 - sFace);
         } else {
           const oi = oiPts[k];
           const wv = [oi[0] - oo[0], oi[1] - oo[1], oi[2] - oo[2]];
@@ -992,8 +1005,8 @@ export function buildShell(skeleton, opts) {
         if (straight) {
           innerBand = 0.95 *
             rayToRing(straight.Bx, straight.By, straight.Qx[k], straight.Qy[k], ca, sa);
-        } else if (!even) {
-          innerBand = 0.95 * s * flat;
+        } else if (!offsetLayout) {
+          innerBand = 0.95 * sFace * flat;
         } else {
           const bi = verts[BOr[k] + baseI], oi = oiPts[k];
           innerBand = 0.95 *
@@ -1036,7 +1049,7 @@ export function buildShell(skeleton, opts) {
       // along every ray yet cut the inner edge between samples. The band
       // from that ring to the boundary must keep its winding in the face
       // plane; the radius halves until it does, or the rim stays sharp.
-      if (even && !straight && rFace > 0) {
+      if (offsetLayout && !straight && rFace > 0) {
         const proj = (p) => {
           const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
           return [dx * ux + dy * uy + dz * uz, dx * wx + dy * wy + dz * wz];
