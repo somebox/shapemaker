@@ -31,7 +31,7 @@ function emptyResult(state, validation) {
 /**
  * Status line for Normal openings that cannot go fully straight: how many,
  * how far they tilt, and the wall that would straighten them all.
- * @param {{ axisLeanFaces: number|null, axisCentreFaces: number|null, axisTiltMaxDeg: number|null, normalStraightWallMm: number|null }} info
+ * @param {{ axisLeanFaces: number|null, axisCentreFaces: number|null, axisFlatFaces: number|null, axisTiltMaxDeg: number|null, normalStraightWallMm: number|null }} info
  * @param {number} faceCount
  * @param {number} wallMm
  */
@@ -46,10 +46,18 @@ function straightAxisWarning(info, faceCount, wallMm) {
       `beside a tight edge to keep an inner rim`,
     );
   }
-  if (centre > 0) {
+  // On a form (Smooth): faces whose straight wall would lie along a skin.
+  const flat = info.axisFlatFaces ?? 0;
+  if (centre - flat > 0) {
     parts.push(
-      `${centre} of ${faceCount} openings follow the centre because a straight ` +
+      `${centre - flat} of ${faceCount} openings follow the centre because a straight ` +
       `hole misses their inner face`,
+    );
+  }
+  if (flat > 0) {
+    parts.push(
+      `${flat} of ${faceCount} openings follow the centre because a straight ` +
+      `wall would lie along the smoothed surface`,
     );
   }
   const fit = info.normalStraightWallMm;

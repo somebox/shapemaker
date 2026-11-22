@@ -1123,3 +1123,176 @@ dimpled cases.
   faces can bound a neighbouring piece is the usual cause.
 - **Slivers that cross in float32** on 4 of 213 states.
 - **Slider limits and the size readout** are still those of the plain shape.
+
+---
+
+## 10. Straight sides on the form (stage 4)
+
+Status: implemented on top of section 9, 2026-11-22. Smooth with Straight
+sides (`openingAxis: "normal"`) at Subdivide None now takes the form path on
+convex, spiked and dimpled shapes. Through sides, Subdivide and shapes spiked
+on some faces and dimpled on others keep the fillet pass.
+
+(The "Centre openings" of sections 6 to 9 are what the panel calls Tapered
+sides.)
+
+### 10.1 Why
+
+A Straight opening's wall runs down its face's normal, so the hole has one
+section all the way through. The form moves every vertex along its ray from
+the centre (section 6.2), and the two ends of a wall stand on different
+rays: a wall laid out straight and then moved no longer stands under its
+rim. So Straight sides kept the fillet pass, with the folds where four or
+five faces meet and the short range of sections 6.1 and 9.1.
+
+### 10.2 How
+
+The outer rim is laid out as before. The inner rim is laid out to make up
+for the move:
+
+1. **The outer rim point is moved first,** to where it lands on the form.
+2. **The wall is run straight down the face's normal from there** to the
+   inner skin (`below` in `src/solid/form.js`). Where the inner skin stays
+   plain (Even walls on a convex shape while the form's radius is no more
+   than the wall) that is the plain inner face. Otherwise it is the inner
+   skin's form: the line is stepped down until it passes under that skin,
+   within three plain walls, and the crossing is found by false position.
+3. **The inner rim point is laid out on the ray through that foot,** in the
+   plain inner plane. Moved along its ray, it lands on the foot.
+
+The rule for a tight inner edge (SPEC, Straight sides: a flat of the inner
+face is kept beside every edge, and a wall there is drawn back and leans)
+runs in the plain inner plane as the centre sees it. The inner face's
+boundary and the targets of step 3 are both taken along their rays onto that
+plane.
+
+- **A wall whose line misses.** Beside a tight edge the line of step 2 can
+  run past the inner face under its own, into the neighbour's wall, and
+  meet nothing within reach. It takes the depth of the nearest wall round
+  the rim that did meet the skin. That puts its target outside the inner
+  face, as on plain faces, and the tight-edge rule draws it back.
+- **The inner band,** between the inner rim and the inner face's boundary,
+  is walked by angle as in the plain layout, not paired by index. On an
+  inner skin that moves, every spoke of that walk gets the rings its bend
+  asks for, and each triangle of the walk is filled between the two chains
+  its spokes have become.
+- **The lean in the status** is measured on the wall as it stands, between
+  where its two ends land.
+- **A wall that would lie along a skin.** On plain faces a leaning wall does
+  no harm: the skins are flat. On a form they bend, and a wall drawn far
+  back lies almost along one and passes through its facets, or turns the
+  rim's roundover over. A face keeps Tapered sides when one of its walls
+  rises less than 10° from either skin (20° where the rim is rounded), or
+  when a drawn-back wall leaves the wall's thickness (checked at five
+  points along it). The status counts those faces apart from the ones no
+  straight hole fits.
+
+How those limits were set, on the 268 sweep states below that take the form:
+
+| Limits on a wall | Build clean | Open faces that keep Tapered |
+|---|---|---|
+| none | 255 (5 of the 13 that cross were clean under the fillet pass) | 10.0% |
+| lean at most 60°, rise at least 25° (first try) | 267 | 35.7% |
+| rise at least 6°, 25° with Rounding | 267 | 23.0% |
+| rise at least 6°, 17° with Rounding | 267 | 19.4% |
+| rise at least 10°, 20° with Rounding (kept) | 267 | 21.4% |
+
+A cap on the lean itself changed nothing once the rise was limited. Lower
+limits let crossings back in: at 3° a spiked globe at Detail 4 crosses, and
+with Rounding one state crosses at 12° and three at 6°. The 10% with no
+limits are faces no straight hole fits, about as many as under the fillet
+pass (9.5% on the same states).
+
+### 10.3 Measured (Ø100, Detail Normal, Even walls of 1.4 mm unless noted)
+
+"Fillet pass" is the commit before this one. Lean is the worst wall's, as
+the status gives it (on the fillet pass from the plain layout, on the form
+from where the wall's ends land).
+
+| Shape, Smooth | Fillet pass | Form |
+|---|---|---|
+| cube, 20% | 9,168 triangles, 6 ms | 23,472, 10 ms |
+| cube, 60% | 20,448, 8 ms | 14,880, 6 ms |
+| dodecahedron, wall 4, 50% | 51,120, 13 ms | 26,520, 11 ms |
+| icosahedron, 40% | 38,400, 11 ms | 36,720, 11 ms |
+| cuboctahedron, Scaled, 40% | 28,128, 9 ms | 33,408, 13 ms |
+| dodecahedron, Scaled, Rounding 1, 60% | 58,320, 16 ms | 33,360, 14 ms |
+| rhombicosidodecahedron, 30% | 78,240, 27 ms | 75,840, 26 ms |
+| random hull, 40% | 72,440, 20 ms, one wall leans 12.5° | 64,454, 20 ms, none leans |
+| stella octangula, 40% | 33,120, 15 ms | 45,600, 30 ms |
+| icosahedron, Spike 2, 40% | 68,760, 25 ms, leans 17.1° | 152,918, 92 ms, leans 37.2° |
+| dodecahedron, Spike 2.2, 20% | 56,160, 14 ms | 114,600, 78 ms |
+| icosahedron, Spike 0.5, 30% | 56,160, 13 ms, leans 53.4° | 94,320, 96 ms, leans 69.7° |
+| cube, Spike 0.3, 30% | 27,504, 6 ms, leans 48.1° | 29,136, 26 ms, leans 66.9° |
+| dodecahedron, Spike 0.4, Rounding 1, 40% | 90,360, 30 ms, leans 66.8° | 87,840, 75 ms, all 60 faces keep Tapered |
+
+All fourteen build with no crossings on both. On the convex rows without
+Rounding the built mesh has an edge down the face's normal under every rim
+point, on both (to within a thousandth of a degree); with Tapered sides on
+the same form it has none. The fillet pass kept those walls straight too:
+what the form adds for Straight sides is the form itself (sections 6, 7
+and 9).
+
+Sweeps, every state built on the commit before and on this one:
+
+- **The five earlier sets** (800 Rounding states, 400 Smooth, 320 spiked,
+  320 dimpled): 1,802 build byte for byte as before, or are refused the
+  same way. The other 38 are Smooth states with Straight sides, now on a
+  form: 36 were clean and 2 crossed, all 38 are clean.
+- **320 Straight states** (13 bases; convex, spiked and dimpled; Smooth 1 to
+  100%; Distort, Truncate, Dual, both wall modes, Rounding, Detail). 32 are
+  rejected by validation on both, and 20 keep the fillet pass (a form that
+  is refused, or spiked on some faces and dimpled on others) and build as
+  before (9 clean, 11 crossing). Of the 268 now on a form:
+  - **Crossings.** Under the fillet pass 246 built clean, 2 crossed only in
+    float32, 19 crossed and 1 failed to build. On the form 267 build clean.
+    The one that crosses is a distorted hull with dimples at Smooth 100%
+    (40 pairs, inner skin through outer skin). It crossed before (51 pairs)
+    and crosses the same way with Tapered sides: it is the dimpled form's,
+    not the walls'.
+  - **Convex shapes (144 states):** 4 of 6,765 open faces keep Tapered
+    sides. Faces with a leaning wall: 2.7%, against 12.5% under the fillet
+    pass.
+  - **Spiked and dimpled shapes (124 states, 13,232 open faces):** 32.3% of
+    the faces keep Tapered sides, against 14.1% under the fillet pass (about
+    half of them for a wall that would lie along a skin). 42.0% have a leaning
+    wall, against 66.9%. Every opening is Straight with no remark on 37
+    states (26 before), and every one keeps Tapered on 17 (7 before).
+  - **Triangles:** 1.12 times the fillet pass's at the median, 3.0 times at
+    the 90th percentile; 120,000 on average, against the fillet pass's
+    125,000.
+  - **Build time,** both commits timed side by side: 1.8 times the fillet
+    pass's at the median, 5.2 times at the 90th percentile; 102 ms on
+    average, against the fillet pass's 46 ms. Four states take over a second
+    (1.1 to 1.5 s, where the fillet pass took 0.2 to 0.8 s).
+
+`npm test` passes (950), and acceptance passes on 143 STLs, four of them new
+Straight cases.
+
+### 10.4 Decisions and their costs
+
+- **On spiked and dimpled shapes more faces keep Tapered sides** than under
+  the fillet pass (a third against a seventh in the sweep). The faces that
+  stay Straight lean less often.
+- **A face goes Tapered as a whole** for one wall that would lie along a
+  skin.
+- **The limits on a wall are measured, not derived** (the table in 10.2).
+  They sit between the settings that let crossings in and the ones that
+  give up faces for nothing, on this sweep.
+- **Walls beside tight edges lean further on a form** on dimpled shapes
+  (the table above): the skins have moved in, and the inner face is seen
+  more edge on.
+- **The wall that would keep every opening straight** is not offered on a
+  form: the surface moves with Smooth as well as with the wall.
+- **Build time** is about twice the fillet pass's.
+
+### 10.5 Not done
+
+- **Through sides and Subdivide** keep the fillet pass, and so do shapes
+  spiked on some faces and dimpled on others.
+- **Turning single walls, not whole faces.** A wall that would lie along a
+  skin could turn toward the centre by itself (the Tapered wall at that rim
+  point always fits), leaving the rest of its face Straight.
+- **The dimpled form at Smooth 100% on a distorted hull** still passes
+  through itself on one sweep state, with either kind of sides.
+- **Slider limits and the size readout** are still those of the plain shape.

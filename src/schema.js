@@ -289,9 +289,9 @@ export const CONTROL_DEFS = [
     // Rounds the overall form. Convex, spiked and dimpled shapes with
     // Subdivide None move onto a rolling-ball form (solid/form.js): flat
     // faces stay, edges, corners, spike tips and a dimpled shape's ridges
-    // and peaks round and valleys fill, up to a ball at 100. Straight /
-    // Through openings fillet in the solidifier; subdivided shapes project
-    // onto the rounded parent (subdivide.js).
+    // and peaks round and valleys fill, up to a ball at 100. Through
+    // sides fillet in the solidifier; subdivided shapes project onto the
+    // rounded parent (subdivide.js).
     key: "soften",
     group: "shape",
     label: "Smooth",

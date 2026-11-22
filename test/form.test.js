@@ -424,15 +424,13 @@ describe("Smooth as a form (convex shapes)", () => {
     }
   });
 
-  it("part-spiked shapes, Straight or Through openings and Subdivide keep the fillet path", async () => {
+  it("part-spiked shapes, Through openings and Subdivide keep the fillet path", async () => {
     const { loadCsg } = await import("../src/solid/csg.js");
     await loadCsg();
     for (const patch of [
       // Spike between the squares' distance and the triangles': spikes on one, dimples on the other.
       { base: "cuboctahedron", spike: 0.76, depth: "solid", openings: false },
-      { base: "octahedron", spike: Math.sqrt(3), openingAxis: "normal" },
       { base: "octahedron", spike: Math.sqrt(3), subdiv: 1, depth: "solid", openings: false },
-      { base: "cube", openingAxis: "normal" },
       { base: "cube", openingAxis: "through" },
       { base: "cube", subdiv: 1 },
     ]) {
@@ -1074,6 +1072,168 @@ describe("Smooth as a form (dimpled shapes)", () => {
       assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
       assert.notEqual(r.metrics.formRadiusMm, null, label);
       assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+    }
+  });
+});
+
+describe("Smooth as a form (Straight openings)", () => {
+  /**
+   * Per face of the built mesh: how many edges run exactly down the face's
+   * normal (the walls of a straight opening, one per rim point).
+   */
+  const straightEdges = (state) => {
+    clearPipelineCache();
+    const r = compile(state);
+    assert.equal(r.validation.ok, true, `${JSON.stringify(state)}: ${r.validation.errors[0]?.message}`);
+    const { skeleton } = runPipeline({ ...DEFAULT_STATE, ...state });
+    const frames = faceFrames(skeleton);
+    const { positions64: P, indices: I, faceId } = r.mesh;
+    const count = new Array(frames.length).fill(0);
+    for (let t = 0; t < I.length; t += 3) {
+      const n = frames[faceId[t / 3]].normal;
+      for (let e = 0; e < 3; e++) {
+        const a = I[t + e], b = I[t + ((e + 1) % 3)];
+        const d = [P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]];
+        const l = Math.hypot(d[0], d[1], d[2]);
+        if (l > 0.3 && 1 - Math.abs(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / l < 1e-10) count[faceId[t / 3]]++;
+      }
+    }
+    // (Every wall edge belongs to two triangles of its face.)
+    return { r, perFace: count.map((c) => c / 2) };
+  };
+
+  it("keeps a convex shape's walls straight down each face's normal at every setting", () => {
+    for (const shape of [{ base: "cube" }, { base: "dodecahedron", wallMode: "scaled" }, { base: "icosahedron" },
+      { base: "random", seed: 1337 }]) {
+      for (const soften of [2, 30, 70, 100]) {
+        const state = { ...shape, openingAxis: "normal", soften };
+        const { r, perFace } = straightEdges(state);
+        const label = JSON.stringify(state);
+        assert.notEqual(r.metrics.formRadiusMm, null, label);
+        // A wall under every point of every rim (a rim has dozens).
+        assert.ok(Math.min(...perFace) >= 30, `${label}: straight walls per face ${perFace}`);
+        assert.equal(r.validation.warnings.some((w) => w.key === "openingAxis"), false, label);
+        assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+        // Centre sides on the same form lean with the rays: none straight.
+        if (soften === 30) {
+          const centre = straightEdges({ ...state, openingAxis: "center" });
+          assert.equal(Math.max(...centre.perFace), 0, label);
+        }
+      }
+    }
+  });
+
+  it("finds where a wall straight down from the outer skin meets the inner skin", () => {
+    for (const [patch, opts] of [
+      [{ base: "cube" }, { hollow: true, even: true, wallMm: 1.4, scale: null }],
+      [{ base: "dodecahedron" }, { hollow: true, even: false, wallMm: 1.4, scale: 0.96 }],
+      [{ base: "octahedron", spike: Math.sqrt(3) }, { hollow: true, even: true, wallMm: 1.4, scale: null }],
+    ]) {
+      clearPipelineCache();
+      const { skeleton } = runPipeline({ ...DEFAULT_STATE, ...patch });
+      const frames = faceFrames(skeleton);
+      const shaper = smoothShaper(skeleton, frames, { smoothFrac: 0.4, roundingMm: 0, edgeDiv: 10, ...opts });
+      const f = frames[0], n = f.normal;
+      let met = 0;
+      // From points of the face, a little off its middle toward each corner.
+      for (const v of skeleton.faces[0]) {
+        const c = [skeleton.positions[v * 3], skeleton.positions[v * 3 + 1], skeleton.positions[v * 3 + 2]];
+        const q = shaper.outerPoint([0, 1, 2].map((k) => f.origin[k] + 0.3 * (c[k] - f.origin[k])));
+        const at = shaper.below(q, n, 5 * opts.wallMm);
+        if (!at) continue;
+        met++;
+        // Straight down the normal from q ...
+        const d = [q[0] - at[0], q[1] - at[1], q[2] - at[2]], l = Math.hypot(d[0], d[1], d[2]);
+        assert.ok(l > 0.5 * opts.wallMm && l < 5 * opts.wallMm, `${patch.base}: wall ${l}`);
+        assert.ok(1 - (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / l < 1e-12);
+        // ... and on the inner skin: a point laid out on its ray lands there.
+        const lands = shaper.innerPoint([at[0] * 0.9, at[1] * 0.9, at[2] * 0.9]);
+        assert.ok(Math.hypot(lands[0] - at[0], lands[1] - at[1], lands[2] - at[2]) < 1e-8, patch.base);
+      }
+      assert.ok(met >= 3, `${patch.base}: ${met} walls met the inner skin`);
+    }
+    // Where the inner skin stays plain (Even walls thicker than the form's radius on a convex solid) there is no form to meet.
+    clearPipelineCache();
+    const { skeleton } = runPipeline({ ...DEFAULT_STATE, base: "cube" });
+    const frames = faceFrames(skeleton);
+    const thin = smoothShaper(skeleton, frames, { smoothFrac: 0.02, roundingMm: 0, edgeDiv: 10, hollow: true, even: true, wallMm: 1.4, scale: null });
+    assert.equal(thin.inner, null);
+    assert.equal(thin.below(thin.outerPoint(frames[0].origin), frames[0].normal, 5), null);
+  });
+
+  it("keeps most of a spiked or dimpled shape's walls straight and says how far the rest lean", () => {
+    // A face seen nearly edge on has tight edges: beside them a wall leans to keep an inner rim, as on plain faces.
+    for (const [shape, soften, most] of [
+      [{ base: "octahedron", spike: Math.sqrt(3) }, 40, 12],
+      [{ base: "icosahedron", spike: 2 }, 40, 50],
+      [{ base: "icosahedron", spike: 0.5 }, 5, 50],
+      [{ base: "cube", spike: 0.3 }, 20, 55],
+    ]) {
+      const state = { ...shape, openingAxis: "normal", soften };
+      const { r, perFace } = straightEdges(state);
+      const label = JSON.stringify(state);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.ok(Math.min(...perFace) >= 25, `${label}: straight walls per face ${perFace.slice(0, 6)}`);
+      const { info } = runPipeline({ ...DEFAULT_STATE, ...state }).solid;
+      assert.equal(info.axisCentreFaces, 0, label);
+      assert.ok(info.axisTiltMaxDeg <= most, `${label}: leans ${info.axisTiltMaxDeg}°`);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+    }
+  });
+
+  it("keeps Tapered sides on a face whose straight wall would lie along a skin, and says so", () => {
+    // Deep in a dimple the walls beside the tight edges lean far. At Smooth 30
+    // they still stand off both skins; with a rounded rim they need to stand
+    // steeper than they do, and the faces keep Tapered sides.
+    const dimple = { base: "icosahedron", spike: 0.5, openingAxis: "normal", soften: 30 };
+    for (const [rounding, tapered] of [[0, 0], [1, 60]]) {
+      clearPipelineCache();
+      const state = { ...dimple, roundingMm: rounding };
+      const r = compile(state);
+      const label = JSON.stringify(state);
+      assert.equal(r.validation.ok, true, label);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      const { info } = runPipeline({ ...DEFAULT_STATE, ...state }).solid;
+      assert.equal(info.axisCentreFaces, tapered, label);
+      assert.equal(info.axisFlatFaces, tapered, label);
+      const said = r.validation.warnings.find((w) => w.key === "openingAxis")?.message ?? "";
+      if (tapered) assert.match(said, /60 of 60 openings follow the centre because a straight wall would lie along the smoothed surface/, label);
+      else assert.match(said, /60 of 60 openings tilt up to \d/, label);
+      assert.equal(r.metrics.watertight, true, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+    }
+    // A face no straight hole reaches the inner skin under keeps the plain shape's remark.
+    clearPipelineCache();
+    const deep = { base: "cube", spike: 0.3, openingAxis: "normal", soften: 80 };
+    const r = compile(deep);
+    const { info } = runPipeline({ ...DEFAULT_STATE, ...deep }).solid;
+    assert.equal(info.axisCentreFaces, 24);
+    assert.equal(info.axisFlatFaces, 0);
+    assert.match(r.validation.warnings.find((w) => w.key === "openingAxis").message, /24 of 24 openings follow the centre because a straight hole misses their inner face/);
+  });
+
+  it("builds closed with no crossings: both wall modes, with Rounding, thin and deep forms", () => {
+    const shapes = [
+      { base: "cube" }, { base: "cuboctahedron" }, { base: "random", seed: 1337 },
+      { base: "octahedron", spike: Math.sqrt(3) }, { base: "dodecahedron", spike: 0.4 },
+    ];
+    const builds = [
+      { soften: 3 },
+      { soften: 40, roundingMm: 1 },
+      { soften: 90, wallMode: "scaled", roundingMm: 1.5 },
+      { soften: 60, wallMm: 2.4 },
+    ];
+    for (const shape of shapes) {
+      for (const build of builds) {
+        clearPipelineCache();
+        const state = { ...shape, ...build, openingAxis: "normal" };
+        const r = compile(state);
+        const label = JSON.stringify(state);
+        assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+        assert.notEqual(r.metrics.formRadiusMm, null, label);
+        assert.equal(r.metrics.watertight, true, label);
+        assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      }
     }
   });
 });

@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=139
+EXPECTED=143
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -292,6 +292,22 @@ emitHollowOpen("dodecahedron_dimple04_soften60_scaled_rounding1__hollow_open.stl
 });
 emitHollowOpen("icosidodeca_dimple05_soften30__hollow_open.stl", {
   base: "icosidodeca", spike: 0.5, soften: 30,
+});
+
+// Smooth as a form with Straight sides: an inner skin that stays plain
+// (form no deeper than the wall), Scaled walls with Rounding, a star whose
+// walls lean beside tight edges, and an irregular hull.
+emitHollowOpen("cuboctahedron_axisnormal_soften3__hollow_open.stl", {
+  base: "cuboctahedron", openingAxis: "normal", soften: 3,
+});
+emitHollowOpen("dodecahedron_axisnormal_soften60_scaled_rounding1__hollow_open.stl", {
+  base: "dodecahedron", openingAxis: "normal", soften: 60, wallMode: "scaled", roundingMm: 1,
+});
+emitHollowOpen("octahedron_spike_stella_axisnormal_soften40__hollow_open.stl", {
+  base: "octahedron", spike: Math.sqrt(3), openingAxis: "normal", soften: 40, filletMm: 1,
+});
+emitHollowOpen("random_axisnormal_soften40__hollow_open.stl", {
+  base: "random", openingAxis: "normal", soften: 40,
 });
 
 // Dual + ellipse openings — the ring-ball family.

@@ -82,6 +82,26 @@ const INNER_FIT_HALVINGS = 6;
  */
 const INNER_BAND_RISE = 0.1;
 
+/**
+ * On a form, how far straight down from the outer skin a Straight opening
+ * looks for the inner skin, in plain walls. Further than that the line has
+ * missed the inner face under its own.
+ */
+const STRAIGHT_REACH = 3;
+
+/**
+ * On a form, the least a Straight opening's wall may rise from either skin
+ * (the sine of the angle between them: 10°, and 20° where the rim is
+ * rounded). A wall drawn back from a tight edge leans, and one that lies
+ * flatter than this along a bent skin passes through its facets, or turns
+ * its rim's roundover over. (Plain skins are flat: there it cannot.)
+ */
+const STRAIGHT_RISE_MIN = 0.17;
+const STRAIGHT_RISE_MIN_ROUNDED = 0.34;
+
+/** On a form, where along a Straight opening's leaning wall it is checked to lie inside the wall's thickness. */
+const STRAIGHT_WALL_CHECKS = [0.05, 0.25, 0.5, 0.75, 0.95];
+
 /** Normal openings tilting less than this count as straight in reports. */
 const AXIS_TILT_REPORT_DEG = 1;
 
@@ -307,9 +327,9 @@ export function buildShell(skeleton, opts) {
   const smoothActive = smoothFrac > 1e-6 && !skeleton.macroFaceId;
   // Smooth on a convex, spiked or dimpled shape is a form: the shell is
   // laid out below on the plain faces and every vertex then moves onto the
-  // form (solid/form.js). Straight / Through openings keep the fillet
-  // path, and so does a shape the form does not hold on.
-  const shaper = opts.form !== false && smoothActive && (!openings || openingAxis === "center")
+  // form (solid/form.js). Through openings keep the fillet path, and so
+  // does a shape the form does not hold on.
+  const shaper = opts.form !== false && smoothActive && !through
     ? smoothShaper(skeleton, frames, {
         smoothFrac,
         roundingMm: roundingActive ? roundingMm : 0,
@@ -1163,54 +1183,152 @@ export function buildShell(skeleton, opts) {
     let straight = null;
     let axisTiltDeg = 0;
     let axisCentre = false;
+    /** Keeps Centre because a wall would lie too flat along a form (not because no straight hole fits). */
+    let axisFlat = false;
     if (openingAxis === "normal") {
+      const [nx, ny, nz] = frame.normal;
       const Px = new Float64Array(m), Py = new Float64Array(m);
       for (let k = 0; k < m; k++) {
         Px[k] = rad[k] * Math.cos(ang[k]);
         Py[k] = rad[k] * Math.sin(ang[k]);
       }
+      // On a form whose inner skin moves too (Scaled walls, or an inner
+      // form), only the rays count on that skin: every point of it is
+      // taken along its ray onto this face's plain inner plane.
+      const rayed = Boolean(shaper) && !offsetLayout;
+      const innerD = sFace * frame.inradius;
+      const onInner = (p) => {
+        const f = innerD / (nx * p[0] + ny * p[1] + nz * p[2]);
+        return [p[0] * f, p[1] * f, p[2] * f];
+      };
       // Inner face boundary seen straight down the normal.
       const Bx = new Float64Array(m), By = new Float64Array(m);
       for (let k = 0; k < m; k++) {
-        const p = verts[BOr[k] + baseI];
+        const p = rayed ? onInner(verts[BOr[k] + baseI]) : verts[BOr[k] + baseI];
         const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
         Bx[k] = dx * ux + dy * uy + dz * uz;
         By[k] = dx * wx + dy * wy + dz * wz;
       }
+      // Where each point of the inner rim has to be laid out for its wall
+      // to run straight down the normal. On plain faces, under its outer
+      // point. On a form the outer point moves first: straight down from
+      // where it lands, to the plain inner face (an inner skin that stays
+      // plain) or to the inner skin's form, and from there back along the
+      // ray to the plain inner plane, so that it lands there again.
+      let Tx = Px, Ty = Py, reaches = true;
+      /** On a form: where each outer rim point lands. */
+      let landed = null;
+      if (shaper) {
+        Tx = new Float64Array(m);
+        Ty = new Float64Array(m);
+        landed = ooPts.map((p) => shaper.outerPoint(p));
+        // How far down each wall runs, or −1 where its line misses the
+        // inner skin under this face: beside a tight edge it runs on into
+        // the neighbour's wall.
+        const down = new Float64Array(m);
+        const wall = (1 - sFace) * frame.inradius;
+        if (rayed) {
+          for (let k = 0; k < m; k++) {
+            const q = landed[k];
+            const at = shaper.below(q, frame.normal, STRAIGHT_REACH * wall);
+            down[k] = at ? (q[0] - at[0]) * nx + (q[1] - at[1]) * ny + (q[2] - at[2]) * nz : -1;
+          }
+          // A wall that misses goes as deep as the nearest one round the
+          // rim that does not (the plain wall if none does). That puts its
+          // foot outside the inner face, as on plain faces, and in step
+          // with its neighbours; it is drawn back in below.
+          const found = [];
+          for (let k = 0; k < m; k++) if (down[k] >= 0) found.push(k);
+          for (let k = 0; k < m && found.length < m; k++) {
+            if (down[k] >= 0) continue;
+            let best = wall, gap = Infinity;
+            for (const j of found) {
+              const g = Math.min(Math.abs(j - k), m - Math.abs(j - k));
+              if (g < gap) {
+                gap = g;
+                best = down[j];
+              }
+            }
+            down[k] = -1 - best;
+          }
+        }
+        for (let k = 0; k < m && reaches; k++) {
+          let q = landed[k];
+          if (rayed) {
+            const t = down[k] >= 0 ? down[k] : -1 - down[k];
+            const at = [q[0] - t * nx, q[1] - t * ny, q[2] - t * nz];
+            // (Above the centre, or its ray turns over.)
+            if (nx * at[0] + ny * at[1] + nz * at[2] > 0.25 * innerD) q = onInner(at);
+            else reaches = false;
+          }
+          const dx = q[0] - cx, dy = q[1] - cy, dz = q[2] - cz;
+          Tx[k] = dx * ux + dy * uy + dz * uz;
+          Ty[k] = dx * wx + dy * wy + dz * wz;
+        }
+      }
       const outerClear = edgeClearances(B2x, B2y, Px, Py);
-      const innerClear = edgeClearances(Bx, By, Px, Py);
+      const innerClear = edgeClearances(Bx, By, Tx, Ty);
       const floor = Math.min(NORMAL_MIN_FLAT_MM, 0.5 * Math.min(...outerClear));
       // Inner edges move in linearly with the wall, so each edge stays
       // clear of the opening up to where its clearance reaches the floor.
-      for (let k = 0; k < m; k++) {
+      // (Not on a form, where the surface moves as well.)
+      for (let k = 0; k < m && !shaper; k++) {
         const shrink = outerClear[k] - innerClear[k];
         if (shrink > 1e-9 && Number.isFinite(shrink)) {
           straightWallMm = Math.min(straightWallMm, (wallMm * (outerClear[k] - floor)) / shrink);
         }
       }
-      const r = floor > 0 ? straightRing(Bx, By, Px, Py, floor) : null;
+      const r = reaches && floor > 0 ? straightRing(Bx, By, Tx, Ty, floor) : null;
       const tris = r && zipperBand(Bx, By, r.Qx, r.Qy, r.ox, r.oy);
       if (tris) {
-        straight = { Bx, By, Px, Py, ...r, tris };
-        const [nx, ny, nz] = frame.normal;
+        straight = { Bx, By, Px, Py, ...r, tris, rayed };
+        const centreSides = oiPts;
         oiPts = [];
         for (let k = 0; k < m; k++) {
           const qx = r.Qx[k], qy = r.Qy[k];
-          // Even walls: the depth the inner face has under this point
-          // (the wall, or a little more beside a corner where four or more
-          // faces meet). Scaled: the inner plane's depth.
-          let depth = (1 - s) * frame.inradius;
-          if (even) {
+          // Even walls laid out by the corner offsets: the depth the inner
+          // face has under this point (the wall, or a little more beside a
+          // corner where four or more faces meet). Otherwise the inner
+          // plane's depth.
+          let depth = (1 - sFace) * frame.inradius;
+          if (offsetLayout) {
             const d = offsetOf(faceHost(ring, skel2d, qx, qy));
             depth = -(d[0] * nx + d[1] * ny + d[2] * nz);
           }
-          oiPts.push([
+          const oi = [
             cx + qx * ux + qy * wx - depth * nx,
             cy + qx * uy + qy * wy - depth * ny,
             cz + qx * uz + qy * wz - depth * nz,
-          ]);
-          const move = Math.hypot(qx - Px[k], qy - Py[k]);
+          ];
+          oiPts.push(oi);
+          if (landed) {
+            // On a form: the lean of the wall as it will stand, from where
+            // its two ends land.
+            const o = landed[k], i = rayed ? shaper.innerPoint(oi) : oi;
+            const wx2 = o[0] - i[0], wy2 = o[1] - i[1], wz2 = o[2] - i[2];
+            const along = (wx2 * nx + wy2 * ny + wz2 * nz) / (Math.hypot(wx2, wy2, wz2) || 1);
+            const lean = (Math.acos(Math.max(-1, Math.min(1, along))) * 180) / Math.PI;
+            axisTiltDeg = Math.max(axisTiltDeg, lean);
+            // A wall drawn back from a tight edge leans, and where the
+            // skins bend a leaning wall can lie too flat along one of
+            // them, or leave the wall's thickness on its way down. A face
+            // with such a wall keeps Tapered sides.
+            if (shaper.wallRise(o, i) < (roundingActive ? STRAIGHT_RISE_MIN_ROUNDED : STRAIGHT_RISE_MIN)) straight = null;
+            if (straight && Math.hypot(qx - Tx[k], qy - Ty[k]) > 1e-9 * frame.inradius) {
+              for (const u of STRAIGHT_WALL_CHECKS) {
+                if (!shaper.inWall([o[0] - u * wx2, o[1] - u * wy2, o[2] - u * wz2])) straight = null;
+              }
+            }
+            continue;
+          }
+          const move = Math.hypot(qx - Tx[k], qy - Ty[k]);
           axisTiltDeg = Math.max(axisTiltDeg, (Math.atan2(move, depth) * 180) / Math.PI);
+        }
+        if (!straight) {
+          oiPts = centreSides;
+          axisTiltDeg = 0;
+          axisCentre = true;
+          axisFlat = true;
         }
       } else {
         axisCentre = true;
@@ -1358,12 +1476,62 @@ export function buildShell(skeleton, opts) {
     const zipInner = (A, B) => {
       const nA = A.length;
       const { tris } = straight;
-      for (let i = 0; i < tris.length; i += 3) {
-        for (let q = 0; q < 3; q++) {
-          const v = tris[i + q];
-          triIdx.push(v < nA ? A[v] : B[v - nA]);
+      if (!straight.rayed) {
+        for (let i = 0; i < tris.length; i += 3) {
+          for (let q = 0; q < 3; q++) {
+            const v = tris[i + q];
+            triIdx.push(v < nA ? A[v] : B[v - nA]);
+          }
+          faceIds.push(fi);
         }
-        faceIds.push(fi);
+        return;
+      }
+      // On an inner skin that moves onto a form the band needs the rings
+      // its bend asks for. The zip's triangles each lie between two of its
+      // spokes (the edges that join the two rings), and neighbours share
+      // one: every spoke gets its own rings, and each triangle is filled
+      // between the two chains its spokes have become.
+      /** @type {Map<number, number[]>} spoke (boundary point a, opening point b) → its vertices, a first */
+      const spokes = new Map();
+      const spoke = (a, b) => {
+        const key = a * nA + b;
+        let chain = spokes.get(key);
+        if (chain) return chain;
+        chain = [A[a]];
+        const pa = verts[A[a]], pb = verts[B[b]];
+        const { n, frac } = shaper.rings([pa], [pb], true);
+        for (let j = 1; j < n; j++) {
+          const u = frac[j - 1];
+          if (j > 1 && u === frac[j - 2]) continue;
+          chain.push(verts.length);
+          tag(1);
+          verts.push([pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u, pa[2] + (pb[2] - pa[2]) * u]);
+        }
+        chain.push(B[b]);
+        spokes.set(key, chain);
+        return chain;
+      };
+      for (let i = 0; i < tris.length; i += 3) {
+        // The corner that is alone on its ring, and the other two in the
+        // triangle's own order after it.
+        const t = [tris[i], tris[i + 1], tris[i + 2]];
+        const onA = t.map((v) => v < nA);
+        const lone = onA.filter(Boolean).length === 1 ? onA.indexOf(true) : onA.indexOf(false);
+        const apex = t[lone], b1 = t[(lone + 1) % 3], b2 = t[(lone + 2) % 3];
+        // Chains from each of those two to the lone corner.
+        const chainTo = (from) => (apex < nA
+          ? [...spoke(apex, from - nA)].reverse()
+          : spoke(from, apex - nA));
+        const c1 = chainTo(b1), c2 = chainTo(b2);
+        let p = 0, q = 0;
+        while (p < c1.length - 1 || q < c2.length - 1) {
+          // Step along the chain that is behind (as a share of its length).
+          const stepQ = q < c2.length - 1 && (p >= c1.length - 1 || (q + 1) * (c1.length - 1) <= (p + 1) * (c2.length - 1));
+          const a = c1[p], b = c2[q], c = stepQ ? c2[++q] : c1[++p];
+          if (a === b || b === c || a === c) continue;
+          triIdx.push(a, b, c);
+          faceIds.push(fi);
+        }
       }
     };
 
@@ -1412,19 +1580,17 @@ export function buildShell(skeleton, opts) {
       // Outer j=0 is F_out, j=J is W_top; inner j=0 is W_bot, j=J is F_in
       // (same θ formula — do not reverse inner rings). A form adds the
       // rings its bend needs across both flats.
+      // (A straight face's inner band is zipped separately.)
       /** @type {number[][]} */
-      const chain = straight
-        ? [BO, ...outerRings, ...innerRings]
-        : shaper
-          ? [
-              BO,
-              ...midRings(BO, outerRings[0].map((v) => verts[v]), false),
-              ...outerRings,
-              ...innerRings,
-              ...midRings(BI, innerRings[J].map((v) => verts[v]), true).reverse(),
-              BI,
-            ]
-          : [BO, ...outerRings, ...innerRings, BI];
+      const chain = !shaper
+        ? straight ? [BO, ...outerRings, ...innerRings] : [BO, ...outerRings, ...innerRings, BI]
+        : [
+            BO,
+            ...midRings(BO, outerRings[0].map((v) => verts[v]), false),
+            ...outerRings,
+            ...innerRings,
+            ...(straight ? [] : [...midRings(BI, innerRings[J].map((v) => verts[v]), true).reverse(), BI]),
+          ];
 
       stitch(chain);
       if (straight) zipInner(BI, innerRings[J]);
@@ -1443,9 +1609,13 @@ export function buildShell(skeleton, opts) {
         }
       }
       if (shaper) {
-        // The same three bands, with the rings the form's bend needs.
+        // The same three bands, with the rings the form's bend needs. (A
+        // straight face's inner band is zipped below.)
         const chain = [BO, ...midRings(BO, ooPts, false), OO];
-        if (depth === "hollow") chain.push(OI, ...midRings(BI, oiPts, true).reverse(), BI);
+        if (depth === "hollow") {
+          if (straight) chain.push(OI);
+          else chain.push(OI, ...midRings(BI, oiPts, true).reverse(), BI);
+        }
         stitch(chain);
       } else {
         for (let k = 0; k < m; k++) {
@@ -1470,6 +1640,7 @@ export function buildShell(skeleton, opts) {
       openingMinDiameterMm: openingMinMm,
       axisTiltDeg,
       axisCentre,
+      axisFlat,
     });
   }
 
@@ -1627,6 +1798,9 @@ export function buildShell(skeleton, opts) {
         ? faceMetrics.filter((f) => f.axisCentre || f.axisTiltDeg > AXIS_TILT_REPORT_DEG).length
         : null,
       axisCentreFaces: normalAxis ? faceMetrics.filter((f) => f.axisCentre).length : null,
+      // Of those, the ones on a form whose walls would lie too flat along
+      // a skin, or leave the wall's thickness.
+      axisFlatFaces: normalAxis ? faceMetrics.filter((f) => f.axisFlat).length : null,
       axisTiltMaxDeg: normalAxis
         ? faceMetrics.reduce((a, f) => Math.max(a, f.axisTiltDeg), 0)
         : null,

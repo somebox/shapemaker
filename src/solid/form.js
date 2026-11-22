@@ -2313,6 +2313,93 @@ export function smoothShaper(skeleton, frames, opts) {
     /** A plain outer-surface point on the form. */
     outerPoint: (p) => onto(outer, p, 1),
 
+    /** A plain inner-surface point where it lands (itself, where the inner skin stays plain). */
+    innerPoint: (p) => (!even ? onto(outer, p, scale) : innerEven ? onto(innerEven, p, 1) : p),
+
+    /**
+     * How squarely a wall from o on the outer skin to i on the inner skin
+     * meets the two skins: the smaller of the sines of the angles it makes
+     * with them (1: square to both; 0: lying along one).
+     */
+    wallRise(o, i) {
+      const wx = o[0] - i[0], wy = o[1] - i[1], wz = o[2] - i[2];
+      const wl = Math.hypot(wx, wy, wz);
+      if (!(wl > snap)) return 0;
+      const lo = Math.hypot(o[0], o[1], o[2]);
+      outer.exit(o[0] / lo, o[1] / lo, o[2] / lo, outer.last);
+      let rise = (wx * outer.nx + wy * outer.ny + wz * outer.nz) / wl;
+      if (even && !innerEven) return rise;
+      const li = Math.hypot(i[0], i[1], i[2]);
+      const skin = even ? innerEven : outer;
+      skin.exit(i[0] / li, i[1] / li, i[2] / li, skin.last);
+      rise = Math.min(rise, (wx * skin.nx + wy * skin.ny + wz * skin.nz) / wl);
+      return rise;
+    },
+
+    /**
+     * True when a point lies inside the wall: under the outer skin and,
+     * where the inner skin is a form, over it.
+     */
+    inWall(p) {
+      const l = Math.hypot(p[0], p[1], p[2]);
+      if (!(l > snap)) return false;
+      const dx = p[0] / l, dy = p[1] / l, dz = p[2] / l;
+      const ro = outer.exit(dx, dy, dz, outer.last);
+      if (!(l < ro)) return false;
+      if (even && !innerEven) return true;
+      return l > (even ? innerEven.exit(dx, dy, dz, innerEven.last) : scale * ro);
+    },
+
+    /**
+     * Where the line from a point of the outer skin straight against the
+     * unit direction n (down a face's normal) meets the inner skin: where a
+     * Straight opening's wall ends.
+     * @param {number[]} q  on the outer skin
+     * @param {number[]} n
+     * @param {number} reach  how far down to look (a few plain walls)
+     * @returns {number[] | null} null where the inner skin is not a form
+     *   (Even walls no thicker than the form's radius on a convex solid: it
+     *   stays plain), or the line does not reach it within `reach`
+     */
+    below(q, n, reach) {
+      if (even && !innerEven) return null;
+      const inner = (x, y, z) => {
+        const l = Math.hypot(x, y, z);
+        if (!(l > snap)) return NaN;
+        const dx = x / l, dy = y / l, dz = z / l;
+        return l - (even ? innerEven.exit(dx, dy, dz, innerEven.last) : scale * outer.exit(dx, dy, dz, outer.last));
+      };
+      // g > 0 outside the inner skin. Step down until it changes sign.
+      const g0 = inner(q[0], q[1], q[2]);
+      if (!(g0 > 0)) return null;
+      const g = (t) => inner(q[0] - t * n[0], q[1] - t * n[1], q[2] - t * n[2]);
+      let lo = 0, glo = g0, hi = Math.min(g0, reach), ghi = g(hi);
+      while (ghi > 0 && hi < reach) {
+        lo = hi; glo = ghi;
+        hi = Math.min(reach, 2 * hi);
+        ghi = g(hi);
+      }
+      if (!(ghi <= 0)) return null;
+      // False position, halved on the side that stalls.
+      for (let it = 0; it < 40 && hi - lo > 1e-10 * size; it++) {
+        const t = lo + ((hi - lo) * glo) / (glo - ghi);
+        const gt = g(t);
+        if (!(Math.abs(gt) > 1e-11 * size)) {
+          lo = hi = t;
+          break;
+        }
+        if (gt > 0) {
+          lo = t; glo = gt;
+          ghi *= 0.5;
+        } else {
+          hi = t; ghi = gt;
+          glo *= 0.5;
+        }
+      }
+      const t = 0.5 * (lo + hi);
+      return [q[0] - t * n[0], q[1] - t * n[1], q[2] - t * n[2]];
+    },
+
     /**
      * How far the chord between formed vertices i and j of one skin sags
      * from that skin, to second order: an eighth of its length times the

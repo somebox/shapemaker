@@ -211,7 +211,8 @@ that modifies the geometry of corners, edges, spike tips, and concave inner
 joints without inflating flat face interiors or multiplying openings when
 Subdivide is None:
 - When **Subdivide is None (`subdiv = 0`)** on a **convex, spiked or dimpled
-  shape with Centre openings or none**, Smooth is a form the shell moves onto
+  shape with Tapered or Straight sides, or no openings**, Smooth is a form the
+  shell moves onto
   (`src/solid/form.js`). The shell is laid out on the plain faces (borders,
   openings, rim roundovers, both skins), then every vertex moves along its ray
   from the centre onto the rolling-ball form $K_R \oplus B_R$: the solid inset
@@ -262,8 +263,23 @@ Subdivide is None:
   A shape spiked on some faces and dimpled on others (Spike between its
   faces' distances), and a shape whose form does not hold, keep the fillet
   below.
-- When **Subdivide is None** on such a shape, or with **Straight or
-  Through** openings, Smooth runs directly in the
+  **Straight sides** ride on the form too. A vertex moved along its ray does
+  not stay under the one it stood under, so the inner rim is laid out to make
+  up for it: each outer rim point is moved first, the wall is run straight
+  down the face's normal from where it lands to the inner skin's form, and
+  the inner rim point is laid out on the ray through that foot, so it lands
+  there. The rule for a tight inner edge is the one below, applied as seen
+  from the centre, and the inner band takes the rings the form's bend asks
+  for along each spoke of its angular walk. On a convex shape every wall is
+  straight at every setting. On a spiked or dimpled one the walls beside
+  tight edges lean, more as Smooth rises, and the status gives the lean as
+  the wall stands after the move. A leaning wall that would lie flatter than
+  10° along either skin (20° where the rim is rounded), or leave the wall's
+  thickness on its way down, would pass through the bent skin: its face
+  keeps Tapered sides, and the status counts those faces apart from the ones
+  no straight hole fits.
+- When **Subdivide is None** on such a shape, or with **Through** sides,
+  Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with
   cylindrical fillet strips, and concave spike valleys with concave circular
@@ -427,6 +443,9 @@ emits a triangle that turns over (`zipperBand`); a band where every triangle
 keeps its orientation is a true annulus. A face where less than 5% of the
 opening fits the inset, or whose band cannot be walked, keeps Tapered.
 Under Scaled walls the same construction applies to the scaled inner face.
+On a form (Smooth, above) it runs in the plain inner plane as the centre
+sees it, on where the walls have to start for them to stand straight after
+the move; the wall-that-keeps-them-straight figure is not given there.
 
 An inner edge moves in linearly with the wall, so each edge stays clear of
 the opening up to `wall × (outer clearance − flat) / (outer clearance −
