@@ -102,6 +102,23 @@ const STRAIGHT_RISE_MIN_ROUNDED = 0.34;
 /** On a form, where along a Straight opening's leaning wall it is checked to lie inside the wall's thickness. */
 const STRAIGHT_WALL_CHECKS = [0.05, 0.25, 0.5, 0.75, 0.95];
 
+/**
+ * On a form, the step by which a Straight opening's wall turns toward the
+ * centre when it would lie along a skin (a share of the way from its inner
+ * rim point to the Tapered one), and the most a wall may turn further than
+ * its neighbour.
+ */
+const STRAIGHT_TURN_STEP = 0.25;
+
+/**
+ * On a form with a rounded rim, the most a wall may lean as it is laid out
+ * (before the move) on a face whose walls turn singly.
+ */
+const STRAIGHT_TURN_LAID_LEAN_MAX_DEG = 75;
+
+/** On a form, the gentlest ramp tried between a turned wall and its neighbours before the face gives up Straight sides. */
+const STRAIGHT_TURN_RAMP_MIN = 0.03;
+
 /** Normal openings tilting less than this count as straight in reports. */
 const AXIS_TILT_REPORT_DEG = 1;
 
@@ -1279,56 +1296,172 @@ export function buildShell(skeleton, opts) {
         }
       }
       const r = reaches && floor > 0 ? straightRing(Bx, By, Tx, Ty, floor) : null;
-      const tris = r && zipperBand(Bx, By, r.Qx, r.Qy, r.ox, r.oy);
+      let tris = r && zipperBand(Bx, By, r.Qx, r.Qy, r.ox, r.oy);
       if (tris) {
-        straight = { Bx, By, Px, Py, ...r, tris, rayed };
         const centreSides = oiPts;
-        oiPts = [];
-        for (let k = 0; k < m; k++) {
-          const qx = r.Qx[k], qy = r.Qy[k];
-          // Even walls laid out by the corner offsets: the depth the inner
-          // face has under this point (the wall, or a little more beside a
-          // corner where four or more faces meet). Otherwise the inner
-          // plane's depth.
+        /**
+         * The inner rim point at (qx, qy) of the face frame, and how deep
+         * it lies. Even walls laid out by the corner offsets: the depth
+         * the inner face has under this point (the wall, or a little more
+         * beside a corner where four or more faces meet). Otherwise the
+         * inner plane's depth.
+         */
+        const place = (qx, qy) => {
           let depth = (1 - sFace) * frame.inradius;
           if (offsetLayout) {
             const d = offsetOf(faceHost(ring, skel2d, qx, qy));
             depth = -(d[0] * nx + d[1] * ny + d[2] * nz);
           }
-          const oi = [
-            cx + qx * ux + qy * wx - depth * nx,
-            cy + qx * uy + qy * wy - depth * ny,
-            cz + qx * uz + qy * wz - depth * nz,
-          ];
-          oiPts.push(oi);
-          if (landed) {
-            // On a form: the lean of the wall as it will stand, from where
-            // its two ends land.
+          return {
+            oi: [
+              cx + qx * ux + qy * wx - depth * nx,
+              cy + qx * uy + qy * wy - depth * ny,
+              cz + qx * uz + qy * wz - depth * nz,
+            ],
+            depth,
+          };
+        };
+        let { Qx, Qy } = r;
+        /** On a form: no wall of the face can stay straight. */
+        let flat = false;
+        if (landed) {
+          // A wall drawn back from a tight edge leans, and where the skins
+          // bend a leaning wall can lie too flat along one of them, or
+          // leave the wall's thickness on its way down. Such a wall turns
+          // toward the centre, as far as it has to: its inner rim point
+          // moves toward where Tapered sides would put it, and the wall
+          // there, along a ray, always stands. Its neighbours turn part of
+          // the way, and the rest of the face stays straight.
+          const riseMin = roundingActive ? STRAIGHT_RISE_MIN_ROUNDED : STRAIGHT_RISE_MIN;
+          const stands = (k, qx, qy) => {
+            const { oi } = place(qx, qy);
             const o = landed[k], i = rayed ? shaper.innerPoint(oi) : oi;
-            const wx2 = o[0] - i[0], wy2 = o[1] - i[1], wz2 = o[2] - i[2];
-            const along = (wx2 * nx + wy2 * ny + wz2 * nz) / (Math.hypot(wx2, wy2, wz2) || 1);
-            const lean = (Math.acos(Math.max(-1, Math.min(1, along))) * 180) / Math.PI;
-            axisTiltDeg = Math.max(axisTiltDeg, lean);
-            // A wall drawn back from a tight edge leans, and where the
-            // skins bend a leaning wall can lie too flat along one of
-            // them, or leave the wall's thickness on its way down. A face
-            // with such a wall keeps Tapered sides.
-            if (shaper.wallRise(o, i) < (roundingActive ? STRAIGHT_RISE_MIN_ROUNDED : STRAIGHT_RISE_MIN)) straight = null;
-            if (straight && Math.hypot(qx - Tx[k], qy - Ty[k]) > 1e-9 * frame.inradius) {
+            if (shaper.wallRise(o, i) < riseMin) return false;
+            if (Math.hypot(qx - Tx[k], qy - Ty[k]) > 1e-9 * frame.inradius) {
               for (const u of STRAIGHT_WALL_CHECKS) {
-                if (!shaper.inWall([o[0] - u * wx2, o[1] - u * wy2, o[2] - u * wz2])) straight = null;
+                if (!shaper.inWall([
+                  o[0] + u * (i[0] - o[0]), o[1] + u * (i[1] - o[1]), o[2] + u * (i[2] - o[2]),
+                ])) return false;
               }
             }
-            continue;
+            return true;
+          };
+          // The Tapered rim in the face frame.
+          const Cx = new Float64Array(m), Cy = new Float64Array(m);
+          for (let k = 0; k < m; k++) {
+            const p = centreSides[k];
+            const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+            Cx[k] = dx * ux + dy * uy + dz * uz;
+            Cy[k] = dx * wx + dy * wy + dz * wz;
           }
-          const move = Math.hypot(qx - Tx[k], qy - Ty[k]);
-          axisTiltDeg = Math.max(axisTiltDeg, (Math.atan2(move, depth) * 180) / Math.PI);
+          /** How far each wall turns: 0 straight (or drawn back), 1 Tapered. */
+          const turn = new Float64Array(m);
+          const qxAt = (k) => r.Qx[k] + turn[k] * (Cx[k] - r.Qx[k]);
+          const qyAt = (k) => r.Qy[k] + turn[k] * (Cy[k] - r.Qy[k]);
+          let turned = false;
+          for (let k = 0; k < m; k++) {
+            while (turn[k] < 1 && !stands(k, qxAt(k), qyAt(k))) {
+              turn[k] = Math.min(1, turn[k] + STRAIGHT_TURN_STEP);
+            }
+            if (turn[k] > 0) turned = true;
+          }
+          // A rounded rim is laid out on the plain faces, where a wall that
+          // will stand straight can lie nearly flat (the move turns it
+          // up). Its roundover is a hairpin there, and the roundover of a
+          // neighbour that turns a little differently passes through it.
+          // A face with such a wall turns none: it keeps Tapered sides as
+          // a whole.
+          let hairpin = false;
+          if (turned && roundingActive) {
+            const laid = (1 - sFace) * frame.inradius * Math.tan((STRAIGHT_TURN_LAID_LEAN_MAX_DEG * Math.PI) / 180);
+            for (let k = 0; k < m && !hairpin; k++) {
+              hairpin = Math.hypot(r.Qx[k] - Px[k], r.Qy[k] - Py[k]) > laid;
+            }
+          }
+          if (hairpin) flat = true;
+          if (turned && !hairpin) {
+            /** What each wall needs for itself. */
+            const need = Float64Array.from(turn);
+            // No wall turns more than `step` further than the next, and
+            // less than that where the rim's points are crowded (round a
+            // corner of the opening): a wall that turns much further than
+            // its neighbour carries its foot past the neighbour's, and the
+            // inner rim folds.
+            const gap = new Float64Array(m);
+            let mean = 0;
+            for (let k = 0; k < m; k++) {
+              const k2 = (k + 1) % m;
+              gap[k] = Math.hypot(r.Qx[k2] - r.Qx[k], r.Qy[k2] - r.Qy[k]);
+              mean += gap[k] / m;
+            }
+            const ramp = (step) => {
+              for (let k = 0; k < 2 * m; k++) {
+                const a = k % m, b = (k + 1) % m;
+                turn[b] = Math.max(turn[b], turn[a] - step * Math.min(1, gap[a] / mean));
+              }
+              for (let k = 2 * m; k > 0; k--) {
+                const a = k % m, b = (k - 1) % m;
+                turn[b] = Math.max(turn[b], turn[a] - step * Math.min(1, gap[b] / mean));
+              }
+            };
+            // Where the turned rim still folds (its band cannot be
+            // walked) the ramp is made gentler, which turns more of the
+            // rim a little.
+            flat = true;
+            for (let step = STRAIGHT_TURN_STEP; flat && step >= STRAIGHT_TURN_RAMP_MIN; step *= 0.5) {
+              turn.set(need);
+              ramp(step);
+              // (A wall the ramp turned further has to stand where it is now.)
+              let settled = false;
+              for (let round = 0; round < 4 && !settled; round++) {
+                settled = true;
+                for (let k = 0; k < m; k++) {
+                  if (turn[k] > need[k] && turn[k] < 1 && !stands(k, qxAt(k), qyAt(k))) {
+                    turn[k] = Math.min(1, turn[k] + STRAIGHT_TURN_STEP);
+                    settled = false;
+                  }
+                }
+                if (!settled) ramp(step);
+              }
+              let least = 1;
+              for (let k = 0; k < m; k++) least = Math.min(least, turn[k]);
+              // (Every wall turned all the way is a Tapered face.)
+              if (least >= 1) break;
+              if (!settled) continue;
+              const Fx = Float64Array.from(turn, (_, k) => qxAt(k));
+              const Fy = Float64Array.from(turn, (_, k) => qyAt(k));
+              const walk = zipperBand(Bx, By, Fx, Fy, r.ox, r.oy);
+              if (walk) {
+                Qx = Fx;
+                Qy = Fy;
+                tris = walk;
+                flat = false;
+              }
+            }
+          }
         }
-        if (!straight) {
-          oiPts = centreSides;
-          axisTiltDeg = 0;
+        if (flat) {
+          // The face keeps Tapered sides.
           axisCentre = true;
           axisFlat = true;
+        } else {
+          straight = { Bx, By, Px, Py, ...r, Qx, Qy, tris, rayed };
+          oiPts = [];
+          for (let k = 0; k < m; k++) {
+            const { oi, depth } = place(Qx[k], Qy[k]);
+            oiPts.push(oi);
+            if (landed) {
+              // On a form: the lean of the wall as it will stand, from
+              // where its two ends land.
+              const o = landed[k], i = rayed ? shaper.innerPoint(oi) : oi;
+              const wx2 = o[0] - i[0], wy2 = o[1] - i[1], wz2 = o[2] - i[2];
+              const along = (wx2 * nx + wy2 * ny + wz2 * nz) / (Math.hypot(wx2, wy2, wz2) || 1);
+              axisTiltDeg = Math.max(axisTiltDeg, (Math.acos(Math.max(-1, Math.min(1, along))) * 180) / Math.PI);
+              continue;
+            }
+            const move = Math.hypot(Qx[k] - Tx[k], Qy[k] - Ty[k]);
+            axisTiltDeg = Math.max(axisTiltDeg, (Math.atan2(move, depth) * 180) / Math.PI);
+          }
         }
       } else {
         axisCentre = true;

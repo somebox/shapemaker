@@ -275,9 +275,16 @@ Subdivide is None:
   tight edges lean, more as Smooth rises, and the status gives the lean as
   the wall stands after the move. A leaning wall that would lie flatter than
   10° along either skin (20° where the rim is rounded), or leave the wall's
-  thickness on its way down, would pass through the bent skin: its face
-  keeps Tapered sides, and the status counts those faces apart from the ones
-  no straight hole fits.
+  thickness on its way down, would pass through the bent skin. It turns
+  toward the centre instead, as far as it has to: its inner rim point moves
+  by quarters of the way toward where Tapered sides would put it (a wall
+  along a ray always stands), its neighbours turn part of the way, and the
+  rest of the face stays straight. A face keeps Tapered sides as a whole
+  where that does not do: every wall would have to turn all the way, the
+  turned rim folds over itself, or the rim is rounded and one of its walls
+  lies more than 75° off the normal as it is laid out (its roundover is a
+  hairpin there, and a neighbour's would pass through it). The status counts
+  those faces apart from the ones no straight hole fits.
 - When **Subdivide is None** on such a shape, or with **Through** sides,
   Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp

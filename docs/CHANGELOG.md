@@ -48,10 +48,11 @@ onward every release gets a full entry here, and breaking changes to the
   the surface moves in. Straight sides stay straight on the form: on a convex
   shape every wall runs down its face's normal at every Smooth setting; on
   spiked and dimpled shapes the walls beside tight edges lean, as they do on
-  plain faces, and the status says how far. A face whose leaning wall would
-  lie along the smoothed surface keeps Tapered sides, with a status line of
-  its own. Through sides, and shapes spiked on some faces and dimpled on
-  others, keep the fillet.
+  plain faces, and the status says how far. A wall that would lie along the
+  smoothed surface turns toward the centre by itself and the rest of its
+  face stays straight; where that does not do, the face keeps Tapered sides,
+  with a status line of its own. Through sides, and shapes spiked on some
+  faces and dimpled on others, keep the fillet.
 
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on
   every shape**: dragging Smooth when Subdivide is None auto-refines the mesh,

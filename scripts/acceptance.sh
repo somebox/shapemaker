@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=143
+EXPECTED=144
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -308,6 +308,11 @@ emitHollowOpen("octahedron_spike_stella_axisnormal_soften40__hollow_open.stl", {
 });
 emitHollowOpen("random_axisnormal_soften40__hollow_open.stl", {
   base: "random", openingAxis: "normal", soften: 40,
+});
+// ... and a dimpled shape where single walls turn toward the centre
+// (they would lie along the smoothed surface) and the rest stay straight.
+emitHollowOpen("cuboctahedron_dimple04_axisnormal_soften60__hollow_open.stl", {
+  base: "cuboctahedron", spike: 0.4, openingAxis: "normal", soften: 60,
 });
 
 // Dual + ellipse openings — the ring-ball family.

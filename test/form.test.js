@@ -1181,32 +1181,69 @@ describe("Smooth as a form (Straight openings)", () => {
     }
   });
 
-  it("keeps Tapered sides on a face whose straight wall would lie along a skin, and says so", () => {
-    // Deep in a dimple the walls beside the tight edges lean far. At Smooth 30
-    // they still stand off both skins; with a rounded rim they need to stand
-    // steeper than they do, and the faces keep Tapered sides.
-    const dimple = { base: "icosahedron", spike: 0.5, openingAxis: "normal", soften: 30 };
-    for (const [rounding, tapered] of [[0, 0], [1, 60]]) {
-      clearPipelineCache();
-      const state = { ...dimple, roundingMm: rounding };
-      const r = compile(state);
+  it("turns only the walls that would lie along a skin, and keeps the rest of the face straight", () => {
+    // Beside a tight edge a wall is drawn back and leans, and on a bent
+    // skin it can come to lie along it. Those walls turn toward the centre;
+    // the others still run down the face's normal.
+    for (const [shape, soften, least] of [
+      [{ base: "icosahedron", spike: 2.5 }, 60, 12],
+      [{ base: "cuboctahedron", spike: 0.4 }, 60, 18],
+      [{ base: "icosahedron", spike: 0.2 }, 20, 6],
+    ]) {
+      const state = { ...shape, openingAxis: "normal", soften };
+      const { r, perFace } = straightEdges(state);
       const label = JSON.stringify(state);
-      assert.equal(r.validation.ok, true, label);
       assert.notEqual(r.metrics.formRadiusMm, null, label);
       const { info } = runPipeline({ ...DEFAULT_STATE, ...state }).solid;
-      assert.equal(info.axisCentreFaces, tapered, label);
-      assert.equal(info.axisFlatFaces, tapered, label);
-      const said = r.validation.warnings.find((w) => w.key === "openingAxis")?.message ?? "";
-      if (tapered) assert.match(said, /60 of 60 openings follow the centre because a straight wall would lie along the smoothed surface/, label);
-      else assert.match(said, /60 of 60 openings tilt up to \d/, label);
+      assert.equal(info.axisCentreFaces, 0, label);
+      assert.ok(Math.min(...perFace) >= least, `${label}: straight walls per face ${perFace.slice(0, 6)}`);
+      assert.match(r.validation.warnings.find((w) => w.key === "openingAxis").message, /openings tilt up to \d/, label);
       assert.equal(r.metrics.watertight, true, label);
       assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      assert.equal(selfIntersections(r.mesh, 1).length, 0, label);
     }
+    // With a rounded rim a wall has to stand steeper, and more of them turn.
+    clearPipelineCache();
+    const rounded = { base: "dodecahedron", spike: 0.4, openingAxis: "normal", soften: 40, roundingMm: 1 };
+    const r = compile(rounded);
+    assert.equal(r.validation.ok, true);
+    assert.equal(runPipeline({ ...DEFAULT_STATE, ...rounded }).solid.info.axisCentreFaces, 0);
+    assert.equal(r.metrics.watertight, true);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    assert.equal(selfIntersections(r.mesh, 1).length, 0);
+  });
+
+  it("keeps Tapered sides on a face where turning single walls does not do, and says so", () => {
+    // Deep, steep dimples: the turned rim folds over itself, however gently
+    // its walls are ramped.
+    clearPipelineCache();
+    const steep = { base: "octahedron", spike: 0.2, openingAxis: "normal", soften: 20 };
+    let r = compile(steep);
+    assert.equal(r.validation.ok, true);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    let { info } = runPipeline({ ...DEFAULT_STATE, ...steep }).solid;
+    assert.equal(info.axisCentreFaces, 24);
+    assert.equal(info.axisFlatFaces, 24);
+    assert.match(
+      r.validation.warnings.find((w) => w.key === "openingAxis").message,
+      /24 of 24 openings follow the centre because a straight wall would lie along the smoothed surface/,
+    );
+    assert.equal(r.metrics.watertight, true);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    // A rounded rim whose walls lie nearly flat as they are laid out (its
+    // roundover is a hairpin there) turns no single walls.
+    clearPipelineCache();
+    const hairpin = { base: "icosahedron", spike: 0.5, openingAxis: "normal", soften: 30, roundingMm: 1 };
+    r = compile(hairpin);
+    ({ info } = runPipeline({ ...DEFAULT_STATE, ...hairpin }).solid);
+    assert.equal(info.axisFlatFaces, 60);
+    assert.equal(runPipeline({ ...DEFAULT_STATE, ...hairpin, roundingMm: 0 }).solid.info.axisFlatFaces, 0);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
     // A face no straight hole reaches the inner skin under keeps the plain shape's remark.
     clearPipelineCache();
     const deep = { base: "cube", spike: 0.3, openingAxis: "normal", soften: 80 };
-    const r = compile(deep);
-    const { info } = runPipeline({ ...DEFAULT_STATE, ...deep }).solid;
+    r = compile(deep);
+    ({ info } = runPipeline({ ...DEFAULT_STATE, ...deep }).solid);
     assert.equal(info.axisCentreFaces, 24);
     assert.equal(info.axisFlatFaces, 0);
     assert.match(r.validation.warnings.find((w) => w.key === "openingAxis").message, /24 of 24 openings follow the centre because a straight hole misses their inner face/);

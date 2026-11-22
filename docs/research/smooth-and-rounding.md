@@ -1292,7 +1292,140 @@ Straight cases.
   spiked on some faces and dimpled on others.
 - **Turning single walls, not whole faces.** A wall that would lie along a
   skin could turn toward the centre by itself (the Tapered wall at that rim
-  point always fits), leaving the rest of its face Straight.
+  point always fits), leaving the rest of its face Straight. Done in
+  section 11.
 - **The dimpled form at Smooth 100% on a distorted hull** still passes
   through itself on one sweep state, with either kind of sides.
 - **Slider limits and the size readout** are still those of the plain shape.
+
+---
+
+## 11. Straight sides: turning single walls
+
+Status: implemented on top of section 10, 2026-11-22. A Straight wall that
+would lie along a skin no longer sends its whole face back to Tapered sides
+(section 10.2): it turns toward the centre by itself.
+
+### 11.1 Why
+
+Stage 4 gave up a face for one wall. On the spiked and dimpled shapes of its
+sweep a third of the open faces kept Tapered sides, and about half of those
+were faces with a few walls beside one tight edge that would lie along a
+skin (2,277 faces).
+
+### 11.2 How
+
+At every rim point there is a wall that always stands: the Tapered one,
+along the ray from the centre. Laid out along a ray, a wall is moved along
+that ray, and nothing on the form crosses a ray twice.
+
+- **A wall that does not stand turns toward it.** Its inner rim point moves
+  a quarter of the way from where the tight-edge rule put it toward the
+  Tapered rim point, then a half, three quarters, all the way, until the
+  wall stands (the two limits of section 10.2, checked on the wall as it
+  will stand after the move).
+- **Its neighbours turn part of the way.** No wall turns more than a
+  quarter further than the next, and less than that where the rim's points
+  are crowded: round a corner of the opening they sit a fraction of a
+  millimetre apart, and a wall that turns much further than its neighbour
+  carries its foot past the neighbour's. A wall the ramp turns further is
+  checked again where it now stands.
+- **The turned rim has to be walkable** (the angular walk of the inner
+  band, section 10.2). Where it folds over itself the ramp is halved, down
+  to a thirty-second, which turns more of the rim a little.
+- **A face still keeps Tapered sides as a whole** where every wall would
+  turn all the way, where the turned rim folds at every ramp tried, and on
+  a rounded rim under the rule below.
+
+**Rounded rims.** A rim's roundover is laid out on the plain faces and moved
+with them. On a face seen nearly edge on, a wall that will stand straight
+lies almost flat as it is laid out (the move turns it up), and its
+roundover is a hairpin a few hundredths of a millimetre across. A
+neighbour's roundover that turns a little differently passes through it.
+With walls turning everywhere, one sweep state that was clean crossed that
+way (a distorted dimpled shape, Rounding 0.5, rim radius left at 0.07 mm,
+240 pairs, each with a roundover triangle; on the face looked at they sat at
+walls the ramp had turned). So on a rounded
+rim single walls turn only on a face whose walls all lean at most 75° as
+laid out. How that limit was set, on the 20 rounded sweep states that
+turning changes (3,820 open faces):
+
+| Walls turn on a rounded rim | Build clean | Faces that keep Tapered |
+|---|---|---|
+| never | 20 | 2,254 |
+| laid-out lean at most 60° | 20 | 2,237 |
+| at most 70° | 20 | 2,155 |
+| at most 75° (kept) | 20 | 1,916 |
+| at most 80° | 20 | 1,569 |
+| at most 85° | 19 | 1,271 |
+| always | 19 | 1,186 |
+
+Tried and dropped: a higher rise for turned walls under Rounding (the state
+crossed at 20°, was clean at 30°, crossed again at 40°), and a limit on how
+far a turned wall's foot may move past its neighbour's (it crossed at every
+setting tried).
+
+### 11.3 Measured (Ø100, Detail Normal, Even walls of 1.4 mm)
+
+"Before" is section 10's commit. Walls straight down are counted on the
+built mesh: its edges that run down the face's normal, one under each rim
+point whose wall is neither drawn back nor turned.
+
+| Shape, Smooth | Before | Now |
+|---|---|---|
+| cuboctahedron, Spike 0.4, 60% | 24 of 48 faces Tapered | none; 23 to 25 of a face's 50 to 52 walls straight down, the rest lean up to 78.5° |
+| icosahedron, Spike 2.5, 60% | all 60 Tapered | none; 16 of 69 straight down, up to 63.9° |
+| icosahedron, Spike 0.2, 20% | all 60 Tapered | none; 9 of 43 straight down, up to 83.3° |
+| dodecahedron, Spike 0.4, Rounding 1, 40% | all 60 Tapered | none; leans up to 63.4° |
+| icosahedron, Spike 0.5, Rounding 1, 30% | all 60 Tapered | the same (hairpin roundovers) |
+| octahedron, Spike 0.2, 20% | all 24 Tapered | the same (the turned rim folds) |
+
+All six build with no crossings, before and now. On the first row the 24
+faces that were Straight before have 23 walls straight down as well: on
+these shapes about half of a face's walls are drawn back from a tight edge
+with or without turning.
+
+Sweeps, every state built on section 10's commit and on this one:
+
+- **2,160 states in six sets.** 2,138 build byte for byte as before, or are
+  refused the same way. 22 change, all with Straight sides on a spiked or
+  dimpled form: 21 were clean and are clean, and one crossed and still does
+  (the dimpled hull at Smooth 100% of section 10.3).
+- **The 2,277 faces with a wall to turn** (30 states of the Straight set):
+  817 now turn single walls and stay Straight. Of the rest, 1,259 have a
+  rounded rim with hairpin roundovers, on 96 every wall turns all the way,
+  and on 105 the turned rim folds.
+  - **Plain rims:** 479 of 577 turn (83%).
+  - **Rounded rims:** 338 of 1,700 turn (20%).
+- **Spiked and dimpled shapes (124 states, 13,232 open faces):** 26.2% of
+  the faces keep Tapered sides, against 32.3% before and 14.1% under the
+  fillet pass. 48.2% have a leaning wall (42.0% before, 66.9% under the
+  fillet pass). Every opening keeps Tapered on 15 states (17 before).
+  Convex shapes are unchanged.
+
+`npm test` passes (951), and acceptance passes on 144 STLs, one of them a
+new case with turned walls.
+
+### 11.4 Decisions and their costs
+
+- **A turned wall is neither straight nor along its ray.** It is a wall
+  between the two, and the status gives its lean with the others'.
+- **Rounded rims gain little** (a fifth of their faces). The 75° limit is
+  set by one sweep state, with the next setting up still clean.
+- **A face with turned walls leans further** than the same face under the
+  fillet pass on some shapes (up to 83° on a deep dimple): the Tapered wall
+  itself lies that flat on a face seen nearly edge on.
+- **More checks per rim point** where walls turn: each try places the wall
+  and tests it at five points. The 22 changed states took 1.1 times as long
+  to build at the median, timed under load.
+
+### 11.5 Not done
+
+- **Rounded rims with hairpin roundovers** (1,259 faces in the sweep). The
+  roundover would have to be built on the wall as it stands after the move,
+  not laid out before it.
+- **Turned rims that fold** (105 faces): the Tapered rim point of a wall
+  beside a tight edge can lie round a corner of the opening from its own
+  foot.
+- **Through sides, Subdivide, part-spiked shapes** and the rest of section
+  10.5.
