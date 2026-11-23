@@ -108,6 +108,43 @@ export function assertMeshInvariants(mesh) {
 }
 
 /**
+ * Connected bodies of a closed triangle mesh, and its genus summed over
+ * them: the holes through it (a ball has none, a ring one).
+ * @param {ArrayLike<number>} indices
+ * @param {number} vertexCount
+ * @returns {{ bodies: number, genus: number }}
+ */
+export function meshTopology(indices, vertexCount) {
+  const parent = new Int32Array(vertexCount);
+  for (let i = 0; i < vertexCount; i++) parent[i] = i;
+  const find = (i) => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const used = new Uint8Array(vertexCount);
+  let vertices = 0;
+  const F = indices.length / 3;
+  for (let t = 0; t < F; t++) {
+    const a = indices[t * 3], b = indices[t * 3 + 1], c = indices[t * 3 + 2];
+    for (const v of [a, b, c]) {
+      if (!used[v]) {
+        used[v] = 1;
+        vertices++;
+      }
+    }
+    parent[find(a)] = find(b);
+    parent[find(b)] = find(c);
+  }
+  let bodies = 0;
+  for (let i = 0; i < vertexCount; i++) if (used[i] && find(i) === i) bodies++;
+  // Closed: every edge has two triangles, so V − E + F = V − F / 2.
+  return { bodies, genus: bodies - (vertices - F / 2) / 2 };
+}
+
+/**
  * Downcast float64 positions to Float32Array for the Mesh type / GPU / STL.
  * @param {Float64Array} positions64
  * @param {Uint32Array} indices

@@ -1575,8 +1575,152 @@ Through cases on a form.
 ### 12.5 Not done
 
 - **Holding Smooth at the highest setting the holes still fit,** as a
-  dimpled form holds it, in place of the switch to the fillet pass.
+  dimpled form holds it, in place of the switch to the fillet pass. Done in
+  section 13.
 - **The needle faces of a closed form** (the one crossing state).
 - **Inner rims** stay sharp, as on plain Through sides.
 - **Subdivide, shapes spiked on some faces and dimpled on others, slider
   limits and the size readout:** as before.
+
+---
+
+## 13. Through sides: holding Smooth where the holes fit no further
+
+Status: implemented on top of section 12, 2026-11-23. Where the form asked
+for cannot take the Through holes, Smooth is held at a setting whose form
+can, and the status says which. The fillet pass remains for shapes on which
+no setting fits, and for the few whose cut shell does not come out right.
+
+### 13.1 Why
+
+Section 12 switched such a shape to the fillet pass. The look changed at one
+setting (a cube with the default border: a form up to 87%, rounded edges
+from 88%), and the fillet pass passes through itself on many of those
+shapes: of the 54 sweep states it built, 16 crossed.
+
+### 13.2 How
+
+- **The search.** `throughPlan` (section 12's checks) reads only the form
+  and the openings, not the laid-out shell, so a form for another Smooth
+  can be asked the same question. The search halves 0 to 100 on whole
+  settings, taking the settings from the one asked for upward as not
+  fitting. It follows the same path whatever was asked, so every setting
+  past the last that fits ends on the same shape and the shape stands still
+  while the slider moves on. The fit is not one-sided (a cutter's depth
+  goes in steps: a tetrahedron's holes fit up to 65%, not at 66 or 67%,
+  again at 68%, and not past it), so the search may end on such a setting.
+  Bisecting between 0 and the setting asked for gave 65 or 68% depending on
+  what was asked.
+- **The shell is then built at the held setting,** the same bytes as when
+  that setting is asked for.
+- **Failed tries stop early.** The openings that blocked one try are looked
+  at first in the next, so a form that fails on them again costs a few
+  rays. Tries that fit cost the full plan.
+- **Three things the hold brought out,** because held shapes sit exactly on
+  the limit, where few of section 12's sweep states were:
+  - **A rounded rim that lies lower than its hole is cut.** Beside a
+    spike's valley the skin can lie 4 mm under one side of a rim. The rim's
+    arc ends on the hole's wall up to twice its radius under the rim point;
+    a cutter that ended over it was folded through itself (a spiked
+    tetrahedron at 36%: 48 crossings and two tunnels too many). The cutter
+    now ends deeper, as far as the rule that sizes it ends any (a wall and
+    the rounding past its way in). Cut deeper than that, three cutters met
+    inside the spike and freed two crumbs of 0.07 mm³. Past that the form
+    cannot take the hole.
+  - **Flares.** A rounded rim flares out from the hole's wall by up to its
+    radius, and two flares merged where the outlines kept their gap (an
+    octahedron with Rounding 1.5 held at 57% came out in 18 pieces). The
+    points where a flare meets the skin are now checked too, against the
+    other cutter widened by its radius over the foot of its own flare. The
+    gap between flares is a quarter of what the rims leave of the borders.
+    The full gap between outlines was too strict: it refused, at any
+    Smooth, shapes whose plain faces carry flares closer than that.
+  - **The cut shell is counted:** one body, with a hole per opening
+    (`meshTopology`). The plan looks at rims and rays, not at all two
+    cutters can do to each other under the skin. Where the count is off
+    the fillet pass builds the shape, at the Smooth asked for. Not under
+    Break out, which cuts through neighbours on purpose; and where the
+    fillet pass cannot build the shape at all, the form's shell stands.
+- **Where no setting fits** (also: Smooth 1%, with nothing under it) the
+  fillet pass builds the shape as before.
+
+### 13.3 Measured (Ø100, Detail Normal, Even walls of 1.4 mm unless noted)
+
+"Before" is section 12's commit. The crossing scan stops at 50 pairs.
+
+| Shape, Smooth asked | Before (fillet pass) | Now |
+|---|---|---|
+| cube, 90% and 100% | 11,684 triangles, 50 crossings or more | held at 87%: 8,304, clean |
+| tetrahedron, 100% | 6,012, 50 or more | held at 68%: 5,462, clean |
+| octahedron, border 20%, 100% | 12,202, 50 or more | held at 64%: 8,602, clean |
+| dodecahedron, border 20%, 100% | 30,228, clean | held at 96%: 14,246, clean |
+| spiked tetrahedron (1.3), Rounding 0.5, 100% | 21,004, 50 or more | held at 34%: 26,064, clean |
+| icosahedron star (2), 60% | 72,264, clean, 0.4 s | held at 28%: 175,038, clean, 1.1 s |
+| dimpled cube (0.6), 60% | 23,352, 50 or more | held at 41%: 45,692, clean |
+| cube, border 0.3 mm, 50% | 7,022, clean | the same (no setting fits) |
+
+The 320 Through states of section 12, on both commits:
+
+- **275 build the same bytes or are refused the same way.**
+- **Of the 234 that took the form as asked, 233 are unchanged.** One (a
+  truncated tetrahedron with Rounding at 100%) is now held at 96%, for its
+  flares; clean before and now.
+- **Of the 54 that kept the fillet pass, 43 are now held on a form** and 11
+  keep the fillet pass: 6 for which no setting fits, 1 whose form at the
+  held setting is refused (section 9), and 4 whose cut shell failed the
+  count (extra tunnels between holes on three dimpled shapes; a strut cut
+  loose at both ends on a dimpled tetrahedron at Draft detail). One state
+  the fillet pass failed to build ("Not manifold") is held too.
+- **The 45 held states:** 44 build clean; under the fillet pass 29 did, 15
+  crossed and 1 failed. All 45 are one body with a hole per open face. The
+  one that crosses has a closed face 0.01 mm wide (section 12.5's needle
+  faces): 4 pairs, where the fillet pass crossed 27.
+- **Over the whole set:** clean 274 → 289, crossing 19 → 5, failing to
+  build 2 → 1, rejected 25 as before. No state that was clean crosses now.
+  The five that cross did before (two on a form, one on the fillet pass,
+  two with no form).
+- **How far Smooth is held back:** to 57% of the setting asked for at the
+  median (a quarter of the states under 25%, a quarter over 78%; from 5% to
+  98%). 18 of the held states are convex, 11 spiked, 16 dimpled.
+- **Build time** of the 44 held states that built before, both commits
+  timed side by side: 2.4 times the fillet pass's at the median, 3.5 times
+  at the 90th percentile; 867 ms on average against 395 ms. 14 take over a
+  second (4 before); the slowest 4.0 s (2.4 s before). Most of it is the
+  tries that fit: three or four full plans, and the shell laid out twice.
+
+The six earlier sets (2,160 states, none with Through sides) and 56 Through
+states off the form (Smooth 0, with Rounding, Scaled walls, Break out,
+Subdivide, spikes, Distort) all build byte for byte as before, or are
+refused the same way.
+
+`npm test` passes (971), and acceptance passes on 150 STLs, two of them new
+held cases.
+
+### 13.4 Decisions and their costs
+
+- **Smooth can be held far below what was asked.** A shape whose holes fit
+  only a slight form shows it nearly unsmoothed at Smooth 100%, where the
+  fillet pass rounded every edge as far as it could. The status names the
+  setting.
+- **The held setting is a whole number, and not always the highest that
+  fits** (the tetrahedron's 68% is; a search that started elsewhere could
+  have ended on 65%).
+- **A shape that fails the count goes to the fillet pass, not to a lower
+  setting.** Looking for a lower one means cutting the shell at each try.
+- **The count is exact, and so refuses tunnels between holes** that plain
+  Through sides allow (SPEC: holes may run into each other). On the form
+  they come with borders left as bridges.
+- **The gap between flares has no floor in millimetres.**
+- **Build time** more than doubles on held shapes.
+
+### 13.5 Not done
+
+- **Keeping the tries between builds.** Every setting past the limit runs
+  the same tries and ends on the same shell; remembering them would make
+  the slider free there.
+- **A lower setting for shapes that fail the count.**
+- **The needle faces of a closed form** (two crossing states now).
+- **Tunnels on forms taken as asked** under Break out, and where the fillet
+  pass cannot build the shape (one sweep state each).
+- **Inner rims, Subdivide, shapes spiked on some faces and dimpled on
+  others, slider limits and the size readout:** as before.

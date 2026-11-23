@@ -53,10 +53,11 @@ onward every release gets a full entry here, and breaking changes to the
   face stays straight; where that does not do, the face keeps Tapered sides,
   with a status line of its own. Through sides are cut from the form as
   straight holes of the size they have on the plain shape, with rims rounded
-  along the bent surface; at a high Smooth, where the holes would run into
-  each other or off the form's side, the shape keeps the fillet and the
-  status says so. Shapes spiked on some faces and dimpled on others keep the
-  fillet.
+  along the bent surface. Where the holes would run into each other or off
+  the form's side at the Smooth asked for, Smooth is held at a setting they
+  still fit and the status says which: the shape stops changing there (a
+  cube with the default border holds at 87%). Shapes spiked on some faces
+  and dimpled on others keep the fillet.
 
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on
   every shape**: dragging Smooth when Subdivide is None auto-refines the mesh,

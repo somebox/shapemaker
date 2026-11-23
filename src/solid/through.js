@@ -170,6 +170,18 @@ export function rimRadius(lipMm, slope) {
 }
 
 /**
+ * How far under its rim point a rounded rim's arc ends on the hole's wall
+ * (its tangent length down the wall).
+ * @param {number} lipMm  the radius asked for
+ * @param {number} slope  see {@link rimRadius}
+ */
+export function rimDrop(lipMm, slope) {
+  const beta = Math.atan(slope);
+  const rho = rimRadius(lipMm, slope);
+  return (rho * Math.cos(beta)) / (1 + Math.sin(beta));
+}
+
+/**
  * Closed cutter mesh in the face frame: the opening ring extruded from
  * `topMm` above the face to `depthMm` below it. With `lipMm` > 0 the top
  * flares by a quarter circle, so subtracting it leaves a rounded rim of
@@ -217,7 +229,7 @@ export function throughCutter(frame, Px, Py, {
     for (let k = 0; k < m; k++) {
       const beta = Math.atan(rim.slope[k]);
       const rho = rimRadius(lipMm, rim.slope[k]);
-      const down = (rho * Math.cos(beta)) / (1 + Math.sin(beta));
+      const down = rimDrop(lipMm, rim.slope[k]);
       // (A hair over the surface: an arc that ends exactly on it leaves
       // the boolean slivers where the two graze.)
       arcs.push({ beta, rho, mid: rim.h[k] - down + RIM_LIFT * lipMm });

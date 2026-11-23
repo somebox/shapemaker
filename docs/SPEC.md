@@ -295,13 +295,27 @@ Subdivide is None:
   the arc between the hole's wall and the skin's slope there, ending 2% of
   its radius over the skin, and smaller where the skin falls away steeply.
   The form brings the outer skin down toward where the holes of neighbouring
-  faces run into each other, so it cannot always take them. The shape keeps
-  the fillet below, and the status says so, where two holes would come
-  within a quarter of the border (0.4 mm at least) of each other on the
-  outer skin, where a rim would leave the form or meet it at under about
-  12°, where the form stands over a face's plane above its opening, or where
-  a hole cannot open without coming out.
-- When **Subdivide is None** on such a shape, or where the form cannot take
+  faces run into each other, so it cannot always take them: not where two
+  holes would come within a quarter of the border (0.4 mm at least) of each
+  other on the outer skin (between their flares, where rims are rounded),
+  where a rim would leave the form or meet it at under about 12°, where the
+  form stands over a face's plane above its opening, where a hole cannot
+  open without coming out, or where a rounded rim lies lower on the form
+  than its hole may be cut (a cutter ends under its rim's arc, and no
+  deeper than the rule that sizes it ends any).
+  **Smooth is then held** at a whole setting under the one asked for whose
+  form does take them, and the status says which. The search halves 0 to
+  100 the same way whatever was asked, so every setting past the last that
+  fits gives the same shape: a cube with the default border holds at 87%
+  from 88% on. Where no setting fits, the shape keeps the fillet below, at
+  the Smooth asked for, with a status line of its own. It keeps the fillet
+  too where the cut shell does not come out as one body with a hole per
+  opening (a border cut loose, two holes joined inside the wall): those
+  checks look at rims and rays, not at all two cutters can do to each other
+  under the skin, so the result is counted. Break out is not counted (it
+  cuts through neighbours on purpose), and where the fillet cannot build
+  the shape at all the form's shell stands.
+- When **Subdivide is None** on such a shape, or where no form can take
   its **Through** holes, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with

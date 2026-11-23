@@ -7,8 +7,8 @@ import { runPipeline } from "../src/pipeline.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { fixPatch } from "../src/controls.js";
 import { CONTROL_DEFS } from "../src/schema.js";
-import { assertMeshInvariants } from "../src/mesh.js";
-import { rimRadius, throughCutter } from "../src/solid/through.js";
+import { assertMeshInvariants, meshTopology } from "../src/mesh.js";
+import { rimDrop, rimRadius, throughCutter } from "../src/solid/through.js";
 import { smoothShaper } from "../src/solid/form.js";
 import { faceFrames } from "../src/faceframe.js";
 import { clearPipelineCache } from "../src/pipeline.js";
@@ -278,19 +278,105 @@ describe("Through openings on a Smooth form", () => {
     assertMeshInvariants({ ...sloped, positions: Float64Array.from(sloped.positions), indices: Uint32Array.from(sloped.indices) });
   });
 
-  it("keeps the fillet where the holes would run together on the form, and says so", () => {
+  it("holds Smooth where the holes would run together on the form asked for, and says so", () => {
     // A cube's form at Smooth 100 is a ball: the square holes of three
-    // faces meet on it at every corner.
+    // faces meet on it at every corner. The form stops short of that.
+    const info = (soften, base = "cube") =>
+      runPipeline({ ...DEFAULT_STATE, openingAxis: "through", base, soften }).solid.info;
     const r = build({ base: "cube", soften: 100 });
     assert.equal(r.validation.ok, true);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    const held = info(100).formHoldSmooth;
+    assert.ok(Number.isInteger(held) && held >= 80 && held < 95, `held at ${held}`);
+    assert.equal(info(100).formFallback, null);
+    assert.match(
+      r.validation.warnings.find((w) => w.key === "soften").message,
+      new RegExp(`^Smooth is held at ${held}% on this shape .* Through holes would run into each other`),
+    );
+    const { genus, bodies } = topology(r.mesh);
+    assert.equal(bodies, 1);
+    assert.equal(genus, 5);
+    assert.deepEqual(selfIntersections(exact(r), 1), []);
+    assert.deepEqual(selfIntersections(r.mesh, 1), []);
+    // It is the shape that setting gives when asked for, where there is no remark.
+    const at = build({ base: "cube", soften: held });
+    assert.equal(at.validation.warnings.some((w) => w.key === "soften"), false);
+    assert.equal(info(held).formHoldSmooth, null);
+    assert.deepEqual(r.mesh.positions64, at.mesh.positions64);
+    assert.deepEqual(r.mesh.indices, at.mesh.indices);
+    // One setting more does not fit.
+    assert.equal(info(held + 1).formHoldSmooth, held);
+  });
+
+  it("ends on the same shape at every Smooth past the limit", () => {
+    // The holes of a tetrahedron fit again a little past where they first
+    // do not (a cutter's depth goes in steps): the search follows the same
+    // path whatever was asked, so the shape does not flicker.
+    for (const [base, settings] of [["cube", [90, 95, 100]], ["tetrahedron", [70, 77, 85, 93, 100]]]) {
+      const helds = settings.map((soften) =>
+        runPipeline({ ...DEFAULT_STATE, openingAxis: "through", base, soften }).solid.info.formHoldSmooth);
+      assert.ok(helds[0] > 0 && helds[0] < settings[0], `${base}: ${helds}`);
+      assert.deepEqual(helds, helds.map(() => helds[0]), `${base}: ${helds}`);
+    }
+  });
+
+  it("keeps the fillet where no form takes the holes, and says so", () => {
+    // Holes 0.3 mm from a cube's edges are closer to each other than the
+    // gap they keep on a form, at any Smooth.
+    const state = { base: "cube", soften: 50, borderMm: 0.3, borderFraction: null };
+    const r = build(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
     assert.equal(r.metrics.formRadiusMm, null);
-    assert.equal(runPipeline({ ...DEFAULT_STATE, openingAxis: "through", base: "cube", soften: 100 }).solid.info.formFallback, "through");
-    assert.match(r.validation.warnings.find((w) => w.key === "soften").message, /Through holes would run into each other/);
+    const { info } = runPipeline({ ...DEFAULT_STATE, openingAxis: "through", ...state }).solid;
+    assert.equal(info.formFallback, "through");
+    assert.equal(info.formHoldSmooth, null);
+    assert.match(r.validation.warnings.find((w) => w.key === "soften").message, /^Smooth rounds only the edges/);
     assert.equal(topology(r.mesh).bodies, 1);
-    // Further down the slider it is on the form, with no remark.
-    const lower = build({ base: "cube", soften: 80 });
-    assert.notEqual(lower.metrics.formRadiusMm, null);
-    assert.equal(lower.validation.warnings.some((w) => w.key === "soften"), false);
+  });
+
+  it("keeps the fillet where a form's holes do not come out one to an opening, and says so", () => {
+    // The count is the one the tests here make.
+    const cube = build({ base: "cube", soften: 40 });
+    assert.deepEqual(meshTopology(cube.mesh.indices, cube.mesh.positions.length / 3), { bodies: 1, genus: 5 });
+    assert.deepEqual(meshTopology([0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2, 4, 5, 6, 4, 6, 7, 4, 7, 5, 5, 7, 6], 8), { bodies: 2, genus: 0 });
+    // On this dimpled shape at Draft detail the plan fits at Smooth 46,
+    // but there the cutters of two faces cut the strut between them loose
+    // at both its ends (it built as two bodies). The plan looks at rims
+    // and rays, so the cut shell is counted as well.
+    const state = {
+      base: "tetrahedron", spike: 0.6, soften: 80, wallMode: "scaled", wallMm: 0.8, roundingMm: 1.5,
+      borderFraction: 0.2, filletMm: 0, edgeDiv: 4,
+    };
+    const r = build(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.equal(r.metrics.formRadiusMm, null);
+    assert.match(r.validation.warnings.find((w) => w.key === "soften").message, /^Smooth rounds only the edges/);
+    assert.deepEqual(topology(r.mesh), { genus: 11, bodies: 1 });
+  });
+
+  it("does not end a hole over its own rounded rim, where that lies low on the form", () => {
+    // A rim's arc ends on the hole's wall, up to twice its radius under
+    // the rim point where the skin falls away steeply.
+    assert.equal(rimDrop(1, 0), 1);
+    assert.ok(rimDrop(1, -8) > 1.9 && rimDrop(1, -8) <= 2);
+    assert.ok(rimDrop(1, 3) < 0.2);
+    // Beside this spike's valleys the skin lies 4 mm under one side of each
+    // rim at Smooth 36, further down than its hole may be cut. A cutter
+    // that ended over the arc folded through itself (48 crossings and two
+    // tunnels too many); one cut deep enough to clear it meets its
+    // neighbours inside the spike and frees crumbs. The form is held a
+    // setting lower instead.
+    const state = { base: "tetrahedron", spike: 1.3, soften: 36, roundingMm: 0.5, borderFraction: 0.36, filletMm: 0 };
+    const r = build(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    const held = runPipeline({ ...DEFAULT_STATE, openingAxis: "through", ...state }).solid.info.formHoldSmooth;
+    assert.ok(held >= 30 && held < 36, `held at ${held}`);
+    const { genus, bodies } = topology(r.mesh);
+    assert.equal(bodies, 1);
+    assert.equal(genus, r.skeleton.faces.length - 1);
+    assert.deepEqual(selfIntersections(exact(r), 1), []);
+    assert.deepEqual(selfIntersections(r.mesh, 1), []);
   });
 
   it("builds shapes whose Through sides the fillet could not", () => {

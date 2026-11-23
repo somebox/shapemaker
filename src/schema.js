@@ -290,8 +290,9 @@ export const CONTROL_DEFS = [
     // Subdivide None move onto a rolling-ball form (solid/form.js): flat
     // faces stay, edges, corners, spike tips and a dimpled shape's ridges
     // and peaks round and valleys fill, up to a ball at 100. Through
-    // holes are cut from the form where it can take them; subdivided
-    // shapes project onto the rounded parent (subdivide.js).
+    // holes are cut from the form, which is held at a setting that still
+    // takes them; subdivided shapes project onto the rounded parent
+    // (subdivide.js).
     key: "soften",
     group: "shape",
     label: "Smooth",

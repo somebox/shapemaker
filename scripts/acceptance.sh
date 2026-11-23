@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=148
+EXPECTED=150
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -400,6 +400,16 @@ emitHollowOpen("icosahedron_axisthrough_soften100_scaled__hollow_open.stl", {
 });
 emitHollowOpen("cube_dimple06_axisthrough_soften20__hollow_open.stl", {
   base: "cube", spike: 0.6, openingAxis: "through", soften: 20,
+});
+// Smooth held where the holes fit the form no further: a cube asked for a
+// ball (held at 87%), and a spiked shape whose rounded rims lie lower on
+// the form than its holes may be cut (held at 34%).
+emitHollowOpen("cube_axisthrough_soften100_held__hollow_open.stl", {
+  base: "cube", openingAxis: "through", soften: 100, borderFraction: 0.36, filletMm: 4.5,
+});
+emitHollowOpen("tetrahedron_spike13_axisthrough_soften100_rounding05_held__hollow_open.stl", {
+  base: "tetrahedron", spike: 1.3, openingAxis: "through", soften: 100, roundingMm: 0.5,
+  borderFraction: 0.36, filletMm: 0,
 });
 // Break out — holes notch neighbouring faces (icosahedron: all 60), cut
 // past thin cavity slivers (dodecahedron), and free loose pieces that are

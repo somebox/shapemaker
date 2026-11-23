@@ -239,12 +239,24 @@ export function compile(partial = {}) {
           `thin for an opening and stay closed`,
       });
     }
-    if (solid.info.formShare != null && solid.info.formShare < 0.99) {
+    // The form stops short of the Smooth asked for: where its Through holes
+    // fit no further (a whole setting), or where it costs too much to build.
+    const heldSmooth = solid.info.formHoldSmooth;
+    const formShare = solid.info.formShare ?? 1;
+    if (heldSmooth != null) {
       validation.warnings.push({
         stage: "solid",
         key: "soften",
         message:
-          `Smooth is held at about ${Math.round(state.soften * solid.info.formShare)}% on this shape — ` +
+          `Smooth is held at ${Math.round(heldSmooth * Math.min(1, formShare))}% on this shape — ` +
+          `past that the Through holes would run into each other or off the side of the form`,
+      });
+    } else if (formShare < 0.99) {
+      validation.warnings.push({
+        stage: "solid",
+        key: "soften",
+        message:
+          `Smooth is held at about ${Math.round(state.soften * formShare)}% on this shape — ` +
           `past that its form takes too long to build`,
       });
     }
@@ -253,8 +265,8 @@ export function compile(partial = {}) {
         stage: "solid",
         key: "soften",
         message:
-          "Smooth rounds only the edges at this setting — on the fuller form " +
-          "the Through holes would run into each other or off its side",
+          "Smooth rounds only the edges at this setting — the Through holes " +
+          "would run into each other or off the side of any fuller form",
       });
     }
     if (solid.info.looseDropped > 0) {

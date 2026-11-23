@@ -23,12 +23,14 @@ import {
   cornerOffsets, cornerOffsetsForWall, meanValueWeights, offsetWallLimit, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
-import { assertMeshInvariants, toMesh } from "../mesh.js";
+import { assertMeshInvariants, meshTopology, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { smoothShaper } from "./form.js";
 import { subtractAll } from "./csg.js";
-import { polysNear, ringMiters, surfacePolys, throughCutter, throughDepth } from "./through.js";
+import {
+  polysNear, rimDrop, rimRadius, ringMiters, surfacePolys, throughCutter, throughDepth,
+} from "./through.js";
 
 /**
  * A hole generator works purely in face-local 2D. Adding `circle` or `mirror`
@@ -259,6 +261,7 @@ export const OPENING_GENERATORS = Object.freeze({
  *   breakOut?: boolean,
  *   wallMode?: 'even'|'scaled',
  *   form?: boolean,  // false: never move the shell onto Smooth's form (the fillet path)
+ *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -363,17 +366,18 @@ export function buildShell(skeleton, opts) {
   // laid out below on the plain faces and every vertex then moves onto the
   // form (solid/form.js). A shape the form does not hold on keeps the
   // fillet path. Through sides are cut from the closed shell once it is on
-  // the form (`throughOnForm` below).
+  // the form (`throughPlan` below).
+  const shaperOpts = {
+    smoothFrac,
+    roundingMm: roundingActive ? roundingMm : 0,
+    edgeDiv,
+    hollow: depth === "hollow",
+    even,
+    wallMm,
+    scale: s,
+  };
   const shaper = opts.form !== false && smoothActive && (!through || depth === "hollow")
-    ? smoothShaper(skeleton, frames, {
-        smoothFrac,
-        roundingMm: roundingActive ? roundingMm : 0,
-        edgeDiv,
-        hollow: depth === "hollow",
-        even,
-        wallMm,
-        scale: s,
-      })
+    ? smoothShaper(skeleton, frames, shaperOpts)
     : null;
   const stage2Active = !shaper && (roundingActive || smoothActive);
   // Even walls under an inner form: the inner skin is laid out on the outer
@@ -897,13 +901,18 @@ export function buildShell(skeleton, opts) {
    * and leave the part. The rim's flare follows the outer skin point by
    * point.
    *
-   * Returns false where the form cannot take them and the fillet path
-   * builds the shape instead: an opening that cannot open without coming
-   * out somewhere, a rim that leaves the form or meets it nearly edge on,
-   * the form standing over the face's plane above an opening, or two holes
-   * that would run together on the outer skin.
+   * Returns the cut planned for each opening, or null where the form
+   * cannot take them: an opening that cannot open without coming out
+   * somewhere, a rim that leaves the form or meets it nearly edge on, the
+   * form standing over the face's plane above an opening, or two holes
+   * that would run together on the outer skin. Nothing here reads the
+   * laid-out shell, so a form for another Smooth can be asked as well
+   * (`throughHold`). The openings that stood in the way are left in
+   * `throughBlocked` and looked at first the next time: a form that fails
+   * on them again is found out without the rest.
    */
-  const throughOnForm = () => {
+  let throughBlocked = [];
+  const throughPlan = (form) => {
     const fine = 0.25 * wallMm;
     let far = 0;
     for (let i = 0; i < nCorners; i++) {
@@ -913,13 +922,14 @@ export function buildShell(skeleton, opts) {
     const span = 2.5 * far;
     /** A step past a crossing just found, to look for the next. */
     const eps = 1e-9 * far;
-    const innerPlain = !shaper.inner && even;
+    const innerPlain = !form.inner && even;
     /** The face a direction from the centre belongs to (its plain face lies on that ray). */
     const faceToward = (x, y, z) => {
       const l = Math.hypot(x, y, z) || 1;
       return throughDepth([0, 0, 0], [-x / l, -y / l, -z / l], outerPolys, [], -1).inFace;
     };
-    for (const job of throughJobs) {
+    /** One opening's cut on this form, or null. */
+    const planOf = (job) => {
       const { fi, frame, Px, Py, borderMinMm } = job;
       const [cx, cy, cz] = frame.origin;
       const [ux, uy, uz] = frame.u;
@@ -943,7 +953,7 @@ export function buildShell(skeleton, opts) {
       const march = (x, y, t0, tEnd, most) => {
         const p = above(x, y);
         const from = [p[0] + t0 * down[0], p[1] + t0 * down[1], p[2] + t0 * down[2]];
-        const found = shaper.crossings(from, down, tEnd - t0, fine, most);
+        const found = form.crossings(from, down, tEnd - t0, fine, most);
         for (const c of found) c.t += t0;
         return found;
       };
@@ -956,9 +966,9 @@ export function buildShell(skeleton, opts) {
       for (let k = 0; k < M; k++) {
         const [hit] = march(Px[k], Py[k], 0, span, 1);
         // (No skin under the point, or the form stands over the face here.)
-        if (!hit || hit.inner || !hit.down) return false;
+        if (!hit || hit.inner || !hit.down) return null;
         const along = hit.n[0] * nx + hit.n[1] * ny + hit.n[2] * nz;
-        if (!(along > THROUGH_FORM_RIM_COS)) return false;
+        if (!(along > THROUGH_FORM_RIM_COS)) return null;
         h[k] = topMm - hit.t;
         const mx = miter[k][0] * ux + miter[k][1] * wx;
         const my = miter[k][0] * uy + miter[k][1] * wy;
@@ -966,7 +976,7 @@ export function buildShell(skeleton, opts) {
         slope[k] = -(hit.n[0] * mx + hit.n[1] * my + hit.n[2] * mz) / along;
         // (The flare reaches up to half its radius over the rim point,
         // and must end under the cutter's top.)
-        if (!(h[k] + 0.5 * lipMm < topMm)) return false;
+        if (!(h[k] + 0.5 * lipMm < topMm)) return null;
         rimHits.push(hit);
         rimPts.push([
           cx + Px[k] * ux + Py[k] * wx + h[k] * nx,
@@ -988,10 +998,10 @@ export function buildShell(skeleton, opts) {
         rays.push({ x, y, next });
         return true;
       };
-      if (!cast(0, 0, march(0, 0, 0, span, 1)[0])) return false;
+      if (!cast(0, 0, march(0, 0, 0, span, 1)[0])) return null;
       for (let k = 0; k < M; k += stride) {
-        if (!cast(Px[k], Py[k], rimHits[k])) return false;
-        if (!cast(0.5 * Px[k], 0.5 * Py[k], march(0.5 * Px[k], 0.5 * Py[k], 0, span, 1)[0])) return false;
+        if (!cast(Px[k], Py[k], rimHits[k])) return null;
+        if (!cast(0.5 * Px[k], 0.5 * Py[k], march(0.5 * Px[k], 0.5 * Py[k], 0, span, 1)[0])) return null;
       }
       // Then on, as far as a cutter can end: a wall (and rounding) past the
       // deepest way in, with as much room again. What lies beyond changes
@@ -1026,33 +1036,107 @@ export function buildShell(skeleton, opts) {
         pr.take({ tIn, tOut, inFace, tExit, exitFace: -1 }, fi);
       }
       const cut = throughSettle(pr, fi);
-      if (!cut.sel) return false;
-      Object.assign(job, { rim: lipMm > 0 ? { h, slope } : null, rimPts, lipMm, topMm, cut, tExit: pr.tExit });
-    }
-
-    // Two holes keep a border between them on the outer skin: no point of
-    // one rim may lie in the other's cutter, or within the gap of it.
-    for (const a of throughJobs) {
-      for (const b of throughJobs) {
-        if (a === b) continue;
-        const gap = Math.max(THROUGH_FORM_GAP_MIN_MM, THROUGH_FORM_GAP * Math.min(a.borderMinMm, b.borderMinMm));
-        const { origin: o, u, w, normal: n } = b.frame;
-        b.reach ??= Math.max(...Array.from(b.Px, (x, k) => Math.hypot(x, b.Py[k])));
-        for (const q of a.rimPts) {
-          const dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2];
-          const height = dx * n[0] + dy * n[1] + dz * n[2];
-          if (height >= b.topMm || height <= -b.cut.depthMm) continue;
-          const x = dx * u[0] + dy * u[1] + dz * u[2], y = dx * w[0] + dy * w[1] + dz * w[2];
-          const r = Math.hypot(x, y);
-          if (r > b.reach + gap) continue;
-          if (r < radialSample(b.opening, [Math.atan2(y, x)])[0] + gap) return false;
+      if (!cut.sel) return null;
+      // A rounded rim's arc ends on the hole's wall, under its rim point.
+      // Where the skin lies low under the rim the wall has to go on past
+      // that: the cutter ends deeper, as far as the rule that sizes it
+      // lets any cutter end (`deepestMm`). Past that the form cannot take
+      // the hole: cutters that deep meet inside a spike and cut crumbs
+      // loose. (A little deeper on each face, as their ends always are.)
+      if (lipMm > 0) {
+        let need = 0;
+        for (let k = 0; k < M; k++) need = Math.max(need, rimDrop(lipMm, slope[k]) - h[k]);
+        need += (1 + jig) * throughThin;
+        if (need > cut.depthMm) {
+          if (!(need <= cut.deepestMm)) return null;
+          cut.depthMm = need;
         }
       }
-    }
+      // Where a rounded rim's flare meets the skin, out from each rim point.
+      let flarePts = null;
+      if (lipMm > 0) {
+        flarePts = [];
+        for (let k = 0; k < M; k++) {
+          const out = rimRadius(lipMm, slope[k]) * (1 - Math.sin(Math.atan(slope[k])));
+          const x = Px[k] + out * miter[k][0], y = Py[k] + out * miter[k][1], z = h[k] + out * slope[k];
+          flarePts.push([cx + x * ux + y * wx + z * nx, cy + x * uy + y * wy + z * ny, cz + x * uz + y * wz + z * nz]);
+        }
+      }
+      return { job, rim: lipMm > 0 ? { h, slope } : null, rimPts, flarePts, lipMm, topMm, cut, tExit: pr.tExit };
+    };
+    // Two holes keep a border between them on the outer skin: no point of
+    // one rim may lie in the other's cutter, or within the gap of it.
+    //
+    // A rounded rim flares out from the hole's wall by up to its radius.
+    // So the points where one hole's flare meets the skin are looked at as
+    // well, and the other's cutter counts as wider by its radius over the
+    // foot of its own flare. Between two flares the gap is a quarter of
+    // what the rims leave of the borders: on plain faces flares come that
+    // close and closer.
+    const clearOf = (a, b) => {
+      const gap = Math.max(
+        THROUGH_FORM_GAP_MIN_MM, THROUGH_FORM_GAP * Math.min(a.job.borderMinMm, b.job.borderMinMm),
+      );
+      const gapFlared = THROUGH_FORM_GAP * Math.min(a.job.borderMinMm - a.lipMm, b.job.borderMinMm - b.lipMm);
+      const { origin: o, u, w, normal: n } = b.job.frame;
+      const { Px, Py } = b.job;
+      const M = Px.length;
+      b.job.reach ??= Math.max(...Array.from(Px, (x, k) => Math.hypot(x, Py[k])));
+      const turn0 = Math.atan2(Py[0], Px[0]);
+      const rims = a.rimPts.length;
+      for (let i = 0; i < rims + (a.flarePts?.length ?? 0); i++) {
+        const q = i < rims ? a.rimPts[i] : a.flarePts[i - rims];
+        const dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2];
+        const height = dx * n[0] + dy * n[1] + dz * n[2];
+        if (height >= b.topMm || height <= -b.cut.depthMm) continue;
+        const x = dx * u[0] + dy * u[1] + dz * u[2], y = dx * w[0] + dy * w[1] + dz * w[2];
+        const r = Math.hypot(x, y);
+        if (r > b.job.reach + gap + b.lipMm) continue;
+        const turn = Math.atan2(y, x);
+        const wall = radialSample(b.job.opening, [turn])[0];
+        // A rim point keeps the gap from the other hole's wall.
+        if (i < rims && r < wall + gap) return false;
+        if (i < rims && !b.rim) continue;
+        // (The rim point this one is beside: they are evenly spread round the opening.)
+        let flare = 0;
+        if (b.rim) {
+          const k = ((Math.round(((turn - turn0) * M) / (2 * Math.PI)) % M) + M) % M;
+          if (height > b.rim.h[k] - rimDrop(b.lipMm, b.rim.slope[k])) flare = b.lipMm;
+        }
+        if (r < wall + flare + gapFlared) return false;
+      }
+      return true;
+    };
 
-    for (const job of throughJobs) {
-      const { fi, frame, Px, Py, cut, lipMm, topMm } = job;
-      if (cut.depthMm > job.tExit) throughBreakOutFaces++;
+    const made = new Map();
+    const blockedBy = (...jobs) => {
+      throughBlocked = jobs;
+      return null;
+    };
+    const first = throughBlocked;
+    for (const job of [...first, ...throughJobs]) {
+      if (made.has(job)) continue;
+      const plan = planOf(job);
+      if (!plan) return blockedBy(job);
+      made.set(job, plan);
+      if (job === first[1]) {
+        const a = made.get(first[0]);
+        if (!clearOf(a, plan) || !clearOf(plan, a)) return blockedBy(first[0], job);
+      }
+    }
+    const plans = throughJobs.map((job) => made.get(job));
+    for (const a of plans) {
+      for (const b of plans) {
+        if (a !== b && !clearOf(a, b)) return blockedBy(a.job, b.job);
+      }
+    }
+    return plans;
+  };
+  /** The cutters of a plan (`throughPlan`), and what its faces report. */
+  const throughCut = (plans) => {
+    for (const { job, rim, cut, lipMm, topMm, tExit } of plans) {
+      const { fi, frame, Px, Py } = job;
+      if (cut.depthMm > tExit) throughBreakOutFaces++;
       cutters.push(throughCutter(frame, Px, Py, {
         lipMm,
         segments: roundingSegmentsFor(edgeDiv),
@@ -1060,12 +1144,32 @@ export function buildShell(skeleton, opts) {
         depthMm: cut.depthMm,
         faceId: fi,
         jitterMm: 1e-4 * inradius.max,
-        rim: job.rim,
+        rim,
       }));
       if (cut.spill) throughSpillFaces++;
       job.metrics.roundingUsedMm = lipMm;
     }
-    return true;
+  };
+  /**
+   * The Smooth to hold a form at whose Through holes do not fit: a whole
+   * number under the one asked for at which they do, or 0 for none.
+   *
+   * The search halves 0 to 100 the same way whatever was asked, passing
+   * over the settings from that one up. So every setting past the last one
+   * that fits ends on the same shape, and the shape stands still while
+   * Smooth is raised further. (Holes can fit again a little past where
+   * they first do not, since a cutter's depth goes in steps: the search
+   * may end on such a setting, never over the one asked for.)
+   */
+  const throughHold = () => {
+    let lo = 0, hi = 100;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      const form = mid < soften ? smoothShaper(skeleton, frames, { ...shaperOpts, smoothFrac: mid / 100 }) : null;
+      if (form && throughPlan(form)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
   };
   /**
    * How deep a Through cutter ends, from what its rays found. `sel` is null
@@ -1113,7 +1217,11 @@ export function buildShell(skeleton, opts) {
     const depthMm = sel.level + jig * (sel.room > throughThin
       ? Math.min(0.5 * sel.room, wallMm + roundingMm, grazed || forced ? 0.25 * wallMm : Infinity)
       : 0.25 * wallMm);
-    return { sel, levels, spill, jig, depthMm };
+    // The deepest that rule ends a cutter whose end is in free space.
+    const deepestMm = sel.room > throughThin && !grazed && !forced
+      ? sel.level + Math.min(0.5 * sel.room, wallMm + roundingMm)
+      : depthMm;
+    return { sel, levels, spill, jig, depthMm, deepestMm };
   };
 
   for (let fi = 0; fi < faces.length; fi++) {
@@ -2036,8 +2144,13 @@ export function buildShell(skeleton, opts) {
     try {
       shaper.apply(verts, kinds, kindFace, kindWall);
     } catch (err) {
-      // A spiked or dimpled shape whose form does not hold: the fillet path instead.
-      if (err?.formRefused) return buildShell(skeleton, { ...opts, form: false });
+      // A spiked or dimpled shape whose form does not hold: the fillet path
+      // instead (at the Smooth asked for, where this one was held under it).
+      if (err?.formRefused) {
+        return buildShell(skeleton, opts.formHold
+          ? { ...opts, soften: opts.formHold.asked, formHold: undefined, form: false, formFallback: "through" }
+          : { ...opts, form: false });
+      }
       throw err;
     }
     // A quad on a curved skin is not flat. Of its two diagonals, one folds
@@ -2082,9 +2195,19 @@ export function buildShell(skeleton, opts) {
   }
 
   // Through sides on a form are cut from the shell as it now stands. Where
-  // the form cannot take them, the fillet path builds the shape.
-  if (shaper && throughJobs.length && !throughOnForm()) {
-    return buildShell(skeleton, { ...opts, form: false, formFallback: "through" });
+  // the form cannot take them, Smooth is held at a setting whose form can
+  // (`throughHold`): the shape stops changing there. Only where none can
+  // does the fillet path build it, at the Smooth asked for.
+  if (shaper && throughJobs.length) {
+    const plans = throughPlan(shaper);
+    if (!plans) {
+      const asked = opts.formHold?.asked ?? soften;
+      const held = throughHold();
+      return held > 0
+        ? buildShell(skeleton, { ...opts, soften: held, formHold: { asked } })
+        : buildShell(skeleton, { ...opts, soften: asked, formHold: undefined, form: false, formFallback: "through" });
+    }
+    throughCut(plans);
   }
 
   // Stage-2 rounding orphans the raw corner verts (rings own the surface);
@@ -2120,6 +2243,24 @@ export function buildShell(skeleton, opts) {
   if (through) {
     ({ positions, indices, faceIds: triFaces, dropped: looseDropped, droppedVolume: looseVolume } =
       subtractAll({ positions, indices, faceIds: triFaces }, cutters, { keepLargest: breakOut }));
+    // On a form the plan above looks at rims and rays, not at everything
+    // two cutters can do to each other under the skin. So the cut shell is
+    // counted: one body, with a hole per opening. Anything else (a border
+    // cut loose, two holes joined inside the wall) and the form cannot
+    // take these holes: the fillet path builds the shape, if it can build
+    // it at all. (Break out cuts through neighbours on purpose.)
+    if (shaper && throughJobs.length && !breakOut) {
+      const { bodies, genus } = meshTopology(indices, positions.length / 3);
+      if (bodies !== 1 || genus !== throughJobs.length - 1) {
+        try {
+          return buildShell(skeleton, {
+            ...opts, soften: opts.formHold?.asked ?? soften, formHold: undefined, form: false, formFallback: "through",
+          });
+        } catch {
+          // It cannot: the form's shell stands.
+        }
+      }
+    }
   }
   const mesh = toMesh(positions, indices, triFaces);
   const inv = assertMeshInvariants(mesh);
@@ -2206,8 +2347,11 @@ export function buildShell(skeleton, opts) {
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
+      // The Smooth the form was built at where its Through holes do not
+      // fit the one asked for (null where Smooth is as asked).
+      formHoldSmooth: shaper && opts.formHold ? soften : null,
       // Why a shape Smooth would have given a form has the fillet instead
-      // ("through": its Through holes would not fit the form), or null.
+      // ("through": its Through holes fit no form), or null.
       formFallback: opts.formFallback ?? null,
       volume: inv.volume,
       triangleCount: inv.triangleCount,
