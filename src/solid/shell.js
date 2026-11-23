@@ -28,7 +28,7 @@ import { validationError } from "../validate.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { smoothShaper } from "./form.js";
 import { subtractAll } from "./csg.js";
-import { polysNear, surfacePolys, throughCutter, throughDepth } from "./through.js";
+import { polysNear, ringMiters, surfacePolys, throughCutter, throughDepth } from "./through.js";
 
 /**
  * A hole generator works purely in face-local 2D. Adding `circle` or `mirror`
@@ -118,6 +118,23 @@ const STRAIGHT_TURN_LAID_LEAN_MAX_DEG = 75;
 
 /** On a form, the gentlest ramp tried between a turned wall and its neighbours before the face gives up Straight sides. */
 const STRAIGHT_TURN_RAMP_MIN = 0.03;
+
+/**
+ * Through sides on a form: the least border two neighbouring holes keep
+ * between them on the outer skin, as a share of the plain border (and in
+ * millimetres at least). The form brings the skin down toward where the
+ * holes of two faces run into each other.
+ */
+const THROUGH_FORM_GAP = 0.25;
+const THROUGH_FORM_GAP_MIN_MM = 0.4;
+
+/**
+ * Through sides on a form: how squarely a hole's wall must meet the outer
+ * skin all round its rim (the cosine of the angle between the skin's normal
+ * and the face's). Flatter than this the rim is a long sliver, or the hole
+ * leaves the form by its side.
+ */
+const THROUGH_FORM_RIM_COS = 0.2;
 
 /** Normal openings tilting less than this count as straight in reports. */
 const AXIS_TILT_REPORT_DEG = 1;
@@ -344,9 +361,10 @@ export function buildShell(skeleton, opts) {
   const smoothActive = smoothFrac > 1e-6 && !skeleton.macroFaceId;
   // Smooth on a convex, spiked or dimpled shape is a form: the shell is
   // laid out below on the plain faces and every vertex then moves onto the
-  // form (solid/form.js). Through openings keep the fillet path, and so
-  // does a shape the form does not hold on.
-  const shaper = opts.form !== false && smoothActive && !through
+  // form (solid/form.js). A shape the form does not hold on keeps the
+  // fillet path. Through sides are cut from the closed shell once it is on
+  // the form (`throughOnForm` below).
+  const shaper = opts.form !== false && smoothActive && (!through || depth === "hollow")
     ? smoothShaper(skeleton, frames, {
         smoothFrac,
         roundingMm: roundingActive ? roundingMm : 0,
@@ -397,7 +415,7 @@ export function buildShell(skeleton, opts) {
   // A form adds samples where it bends, so each edge has its own count.)
   const edgeExtra = new Map();
   const ts = edgeInteriorFractions(edgeDiv);
-  if (!stage2Active && !through) {
+  if (!stage2Active && (!through || shaper)) {
     for (const [a, b] of edgeList(faces)) {
       const A = verts[a], B = verts[b];
       const idx = [];
@@ -823,6 +841,280 @@ export function buildShell(skeleton, opts) {
   let closedFaces = 0;
   let throughBreakOutFaces = 0;
   let innerPolys = null, outerPolys = null;
+  /** Through openings on a form: their cutters wait for the shell to be on it. */
+  const throughJobs = [];
+
+  /** Where a Through opening is probed, in its face's frame: its middle, and points of its rim and halfway to them. */
+  const throughSamples = (Px, Py) => {
+    const M = Px.length;
+    const out = [[0, 0]];
+    const stride = Math.max(1, Math.floor(M / 32));
+    for (let k = 0; k < M; k += stride) out.push([Px[k], Py[k]], [0.5 * Px[k], 0.5 * Py[k]]);
+    return out;
+  };
+  // Each ray of a Through opening caps how deep the cutter may end without
+  // coming out anywhere (`keep`):
+  // - a ray across the cavity at its far side (tOut), so the end stays
+  //   in free space;
+  // - a ray that only grazes the cavity (the rim over an inner edge, a
+  //   sliver of cavity inside a spike) can't hold the end, so the cutter
+  //   may run on into the far wall while half a wall stays before the
+  //   outside;
+  // - a ray through wall only at the neighbour's outside (tExit).
+  // Break out drops the last two (`brk`).
+  const throughThin = 0.05 * wallMm;
+  const throughTally = () => ({
+    entries: [], deepest: -Infinity, tExit: Infinity,
+    keep: { stop: Infinity, atExit: false, exitFace: -1 },
+    brk: Infinity,
+    /** @param {{ tIn: number, tOut: number, inFace: number, tExit: number, exitFace: number }} hit */
+    take(hit, fi) {
+      this.tExit = Math.min(this.tExit, hit.tExit);
+      let cap = hit.tExit;
+      if (hit.tIn < hit.tExit) {
+        const grazes = hit.tOut - hit.tIn < throughThin;
+        this.entries.push({ t: hit.tIn, own: hit.inFace === fi, grazes });
+        this.deepest = Math.max(this.deepest, hit.tIn);
+        cap = grazes ? hit.tExit - 0.5 * wallMm : hit.tOut;
+        if (!grazes) this.brk = Math.min(this.brk, hit.tOut);
+      }
+      if (cap < this.keep.stop) {
+        this.keep = { stop: cap, atExit: cap !== hit.tOut, exitFace: hit.exitFace };
+      }
+    },
+  });
+  /** A Through opening's rounded rim: at most the border and the wall leave room for. */
+  const throughLip = (borderMinMm) => {
+    if (!roundingActive) return 0;
+    const lip = Math.min(roundingMm, 0.95 * (stage2 ? 0.4 : 1) * borderMinMm, 0.9 * wallMm);
+    return lip > rEps ? lip : 0;
+  };
+  /**
+   * Through sides on a form: one cutter per waiting opening, sized on the
+   * skins as they are once the shell has moved. The rays that size it are
+   * run against the form itself (`shaper.crossings`), from above the face
+   * down its normal: where they enter the wall, reach the cavity, leave it
+   * and leave the part. The rim's flare follows the outer skin point by
+   * point.
+   *
+   * Returns false where the form cannot take them and the fillet path
+   * builds the shape instead: an opening that cannot open without coming
+   * out somewhere, a rim that leaves the form or meets it nearly edge on,
+   * the form standing over the face's plane above an opening, or two holes
+   * that would run together on the outer skin.
+   */
+  const throughOnForm = () => {
+    const fine = 0.25 * wallMm;
+    let far = 0;
+    for (let i = 0; i < nCorners; i++) {
+      far = Math.max(far, Math.hypot(corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]));
+    }
+    // (Through the whole solid and out the other side.)
+    const span = 2.5 * far;
+    /** A step past a crossing just found, to look for the next. */
+    const eps = 1e-9 * far;
+    const innerPlain = !shaper.inner && even;
+    /** The face a direction from the centre belongs to (its plain face lies on that ray). */
+    const faceToward = (x, y, z) => {
+      const l = Math.hypot(x, y, z) || 1;
+      return throughDepth([0, 0, 0], [-x / l, -y / l, -z / l], outerPolys, [], -1).inFace;
+    };
+    for (const job of throughJobs) {
+      const { fi, frame, Px, Py, borderMinMm } = job;
+      const [cx, cy, cz] = frame.origin;
+      const [ux, uy, uz] = frame.u;
+      const [wx, wy, wz] = frame.w;
+      const [nx, ny, nz] = frame.normal;
+      const M = Px.length;
+      const down = [-nx, -ny, -nz];
+      const lipMm = throughLip(borderMinMm);
+      const jig = 0.5 + ((fi * 0.6180339887) % 1) * 0.5;
+      // Above the plain cutter's top by the rim's radius: a flare on a
+      // skin that slopes reaches a little over its rim point.
+      const topMm = 0.1 * jig * borderMinMm + lipMm;
+      const above = (x, y) => [
+        cx + x * ux + y * wx + topMm * nx, cy + x * uy + y * wy + topMm * ny, cz + x * uz + y * wz + topMm * nz,
+      ];
+
+      /**
+       * The line down from over (x, y) of the face: its crossings from t0
+       * on (measured from the cutter's top) as far as tEnd, `most` at most.
+       */
+      const march = (x, y, t0, tEnd, most) => {
+        const p = above(x, y);
+        const from = [p[0] + t0 * down[0], p[1] + t0 * down[1], p[2] + t0 * down[2]];
+        const found = shaper.crossings(from, down, tEnd - t0, fine, most);
+        for (const c of found) c.t += t0;
+        return found;
+      };
+
+      // The rim: where the hole's wall meets the outer skin under each
+      // ring point, and how the skin slopes there.
+      const miter = ringMiters(Px, Py);
+      const h = new Float64Array(M), slope = new Float64Array(M);
+      const rimPts = [], rimHits = [];
+      for (let k = 0; k < M; k++) {
+        const [hit] = march(Px[k], Py[k], 0, span, 1);
+        // (No skin under the point, or the form stands over the face here.)
+        if (!hit || hit.inner || !hit.down) return false;
+        const along = hit.n[0] * nx + hit.n[1] * ny + hit.n[2] * nz;
+        if (!(along > THROUGH_FORM_RIM_COS)) return false;
+        h[k] = topMm - hit.t;
+        const mx = miter[k][0] * ux + miter[k][1] * wx;
+        const my = miter[k][0] * uy + miter[k][1] * wy;
+        const mz = miter[k][0] * uz + miter[k][1] * wz;
+        slope[k] = -(hit.n[0] * mx + hit.n[1] * my + hit.n[2] * mz) / along;
+        // (The flare reaches up to half its radius over the rim point,
+        // and must end under the cutter's top.)
+        if (!(h[k] + 0.5 * lipMm < topMm)) return false;
+        rimHits.push(hit);
+        rimPts.push([
+          cx + Px[k] * ux + Py[k] * wx + h[k] * nx,
+          cy + Px[k] * uy + Py[k] * wy + h[k] * ny,
+          cz + Px[k] * uz + Py[k] * wz + h[k] * nz,
+        ]);
+      }
+
+      // How deep: as on plain faces, from rays down through the opening
+      // (`throughSamples`: its middle, points of the rim, and halfway to
+      // them). First each ray as far as the wall takes it: into the
+      // cavity, or out of the part again.
+      const rays = [];
+      const stride = Math.max(1, Math.floor(M / 32));
+      const cast = (x, y, first) => {
+        // The form stands over the face's plane here, or is not under it.
+        if (!first || first.inner || !first.down) return false;
+        const [next] = march(x, y, first.t + eps, span, 1);
+        rays.push({ x, y, next });
+        return true;
+      };
+      if (!cast(0, 0, march(0, 0, 0, span, 1)[0])) return false;
+      for (let k = 0; k < M; k += stride) {
+        if (!cast(Px[k], Py[k], rimHits[k])) return false;
+        if (!cast(0.5 * Px[k], 0.5 * Py[k], march(0.5 * Px[k], 0.5 * Py[k], 0, span, 1)[0])) return false;
+      }
+      // Then on, as far as a cutter can end: a wall (and rounding) past the
+      // deepest way in, with as much room again. What lies beyond changes
+      // nothing (`throughSettle`).
+      let deepest = -Infinity;
+      for (const ray of rays) if (ray.next?.inner) deepest = Math.max(deepest, ray.next.t - topMm);
+      const tEnd = innerPlain ? span : topMm + deepest + 2 * (wallMm + roundingMm) + fine;
+      const pr = throughTally();
+      for (const { x, y, next } of rays) {
+        let tExit = Infinity, tIn = Infinity, tOut = Infinity, inFace = -1;
+        if (next && !next.inner) {
+          // Out of the part with no cavity on the way (where the inner skin is a form).
+          tExit = next.t - topMm;
+        } else if (next) {
+          tIn = next.t - topMm;
+          const p0 = above(x, y);
+          inFace = faceToward(p0[0] + next.t * down[0], p0[1] + next.t * down[1], p0[2] + next.t * down[2]);
+          for (const c of march(x, y, next.t + eps, tEnd, Infinity)) {
+            if (c.inner) {
+              if (tOut === Infinity) tOut = c.t - topMm;
+            } else if (!c.down && tExit === Infinity) {
+              tExit = c.t - topMm;
+            }
+          }
+        }
+        if (innerPlain) {
+          // An inner skin that stays plain: its own polygons.
+          ({ tIn, tOut, inFace } = throughDepth(
+            [cx + x * ux + y * wx, cy + x * uy + y * wy, cz + x * uz + y * wz], frame.normal, innerPolys, [], -1,
+          ));
+        }
+        pr.take({ tIn, tOut, inFace, tExit, exitFace: -1 }, fi);
+      }
+      const cut = throughSettle(pr, fi);
+      if (!cut.sel) return false;
+      Object.assign(job, { rim: lipMm > 0 ? { h, slope } : null, rimPts, lipMm, topMm, cut, tExit: pr.tExit });
+    }
+
+    // Two holes keep a border between them on the outer skin: no point of
+    // one rim may lie in the other's cutter, or within the gap of it.
+    for (const a of throughJobs) {
+      for (const b of throughJobs) {
+        if (a === b) continue;
+        const gap = Math.max(THROUGH_FORM_GAP_MIN_MM, THROUGH_FORM_GAP * Math.min(a.borderMinMm, b.borderMinMm));
+        const { origin: o, u, w, normal: n } = b.frame;
+        b.reach ??= Math.max(...Array.from(b.Px, (x, k) => Math.hypot(x, b.Py[k])));
+        for (const q of a.rimPts) {
+          const dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2];
+          const height = dx * n[0] + dy * n[1] + dz * n[2];
+          if (height >= b.topMm || height <= -b.cut.depthMm) continue;
+          const x = dx * u[0] + dy * u[1] + dz * u[2], y = dx * w[0] + dy * w[1] + dz * w[2];
+          const r = Math.hypot(x, y);
+          if (r > b.reach + gap) continue;
+          if (r < radialSample(b.opening, [Math.atan2(y, x)])[0] + gap) return false;
+        }
+      }
+    }
+
+    for (const job of throughJobs) {
+      const { fi, frame, Px, Py, cut, lipMm, topMm } = job;
+      if (cut.depthMm > job.tExit) throughBreakOutFaces++;
+      cutters.push(throughCutter(frame, Px, Py, {
+        lipMm,
+        segments: roundingSegmentsFor(edgeDiv),
+        topMm,
+        depthMm: cut.depthMm,
+        faceId: fi,
+        jitterMm: 1e-4 * inradius.max,
+        rim: job.rim,
+      }));
+      if (cut.spill) throughSpillFaces++;
+      job.metrics.roundingUsedMm = lipMm;
+    }
+    return true;
+  };
+  /**
+   * How deep a Through cutter ends, from what its rays found. `sel` is null
+   * where it cannot open without coming out somewhere.
+   */
+  const throughSettle = (pr, fi) => {
+    // The cutter ends past every entry it opens. It opens as deep as the
+    // cap leaves room for; rays that reach the cavity only deeper, through
+    // a neighbour's wall, keep a floor, as parts over solid wall do. It
+    // must at least open through the face's own wall.
+    const own = pr.entries.filter((e) => e.own).map((e) => e.t);
+    const lo = own.length ? Math.max(...own) : Math.min(...pr.entries.map((e) => e.t));
+    const levels = [...new Set(pr.entries.map((e) => e.t))]
+      .filter((t) => t >= lo)
+      .sort((a, b) => b - a);
+    /** Deepest level (or shallowest, with `shallow`) that has room before `stop`. */
+    const choose = (stop, shallow = false) => {
+      for (let j = 0; j < levels.length; j++) {
+        const i = shallow ? levels.length - 1 - j : j;
+        const room = Math.min(stop, i > 0 ? levels[i - 1] : Infinity) - levels[i];
+        if (room > throughThin) return { level: levels[i], room };
+      }
+      return null;
+    };
+    let sel = choose(pr.keep.stop);
+    // Even its own wall can't open without coming out somewhere: break
+    // out, as shallow as opens the hole, past the cavity's far side if
+    // need be. Deeper cuts only notch more of the neighbours.
+    let forced = false;
+    if (!sel && breakOut && levels.length) {
+      sel = choose(pr.brk, true) ?? { level: lo, room: 0 };
+      forced = true;
+    }
+    if (!sel) return { sel: null, levels };
+    const opened = pr.entries.filter((e) => e.t <= sel.level);
+    const grazed = opened.some((e) => e.grazes);
+    const spill = opened.some((e) => !e.own);
+    // Cutter ends sit in free space, so each face gets a slightly
+    // different top and depth: coplanar caps on coplanar neighbours
+    // (subdivided faces, symmetric solids) leave slivers in the boolean.
+    const jig = 0.5 + ((fi * 0.6180339887) % 1) * 0.5;
+    // Halfway into the room before the next cap, at most a wall (and
+    // rounding) past the entry. Past a grazed ray, or breaking out, the
+    // end sits in a wall: keep that notch to a quarter wall.
+    const depthMm = sel.level + jig * (sel.room > throughThin
+      ? Math.min(0.5 * sel.room, wallMm + roundingMm, grazed || forced ? 0.25 * wallMm : Infinity)
+      : 0.25 * wallMm);
+    return { sel, levels, spill, jig, depthMm };
+  };
 
   for (let fi = 0; fi < faces.length; fi++) {
     const ring = faces[fi];
@@ -1043,49 +1335,35 @@ export function buildShell(skeleton, opts) {
         });
         continue;
       }
+      const job = { fi, frame, sides: ring.length, Px, Py, minR, radiusUsed, borderMinMm, borderMaxMm, opening };
+      if (shaper) {
+        // On a form the cutter is sized once the shell is on it.
+        job.metrics = {
+          faceIndex: fi,
+          sides: ring.length,
+          borderMinMm,
+          borderMaxMm,
+          filletUsedMm: radiusUsed,
+          roundingUsedMm: 0,
+          openingMinDiameterMm: 2 * minR,
+          axisTiltDeg: 0,
+          axisCentre: false,
+        };
+        faceMetrics.push(job.metrics);
+        throughJobs.push(job);
+        continue;
+      }
       // The cutter must clear the inner surface wherever the opening reaches
       // the cavity, and stop before the cavity's far side or any other
       // face's outside. Parts of the opening over solid wall leave a ledge.
       const onFace = (x, y) => [
         cx + x * ux + y * wx, cy + x * uy + y * wy, cz + x * uz + y * wz,
       ];
-      const samples = [onFace(0, 0)];
-      const stride = Math.max(1, Math.floor(M / 32));
-      for (let k = 0; k < M; k += stride) {
-        samples.push(onFace(Px[k], Py[k]), onFace(0.5 * Px[k], 0.5 * Py[k]));
-      }
-      // Each ray caps how deep the cutter may end without coming out
-      // anywhere (`keep`):
-      // - a ray across the cavity at its far side (tOut), so the end stays
-      //   in free space;
-      // - a ray that only grazes the cavity (the rim over an inner edge, a
-      //   sliver of cavity inside a spike) can't hold the end, so the cutter
-      //   may run on into the far wall while half a wall stays before the
-      //   outside;
-      // - a ray through wall only at the neighbour's outside (tExit).
-      // Break out drops the last two (`brk`).
-      const thin = 0.05 * wallMm;
-      const keepMm = 0.5 * wallMm;
+      const samples = throughSamples(Px, Py).map(([x, y]) => onFace(x, y));
       const probe = (only) => {
-        const r = {
-          entries: [], deepest: -Infinity, tExit: Infinity,
-          keep: { stop: Infinity, atExit: false, exitFace: -1 },
-          brk: Infinity,
-        };
+        const r = throughTally();
         for (const p of samples) {
-          const hit = throughDepth(p, frame.normal, innerPolys, outerPolys, fi, only);
-          r.tExit = Math.min(r.tExit, hit.tExit);
-          let cap = hit.tExit;
-          if (hit.tIn < hit.tExit) {
-            const grazes = hit.tOut - hit.tIn < thin;
-            r.entries.push({ t: hit.tIn, own: hit.inFace === fi, grazes });
-            r.deepest = Math.max(r.deepest, hit.tIn);
-            cap = grazes ? hit.tExit - keepMm : hit.tOut;
-            if (!grazes) r.brk = Math.min(r.brk, hit.tOut);
-          }
-          if (cap < r.keep.stop) {
-            r.keep = { stop: cap, atExit: cap !== hit.tOut, exitFace: hit.exitFace };
-          }
+          r.take(throughDepth(p, frame.normal, innerPolys, outerPolys, fi, only), fi);
         }
         return r;
       };
@@ -1093,35 +1371,9 @@ export function buildShell(skeleton, opts) {
       const reach = 4 * (wallMm + roundingMm);
       let pr = probe(polysNear(outerPolys, outerPolys[fi].c, outerPolys[fi].r, reach));
       if (!(pr.deepest + wallMm + roundingMm < reach)) pr = probe();
-      // The cutter ends past every entry it opens. It opens as deep as the
-      // cap leaves room for; rays that reach the cavity only deeper, through
-      // a neighbour's wall, keep a floor, as parts over solid wall do. It
-      // must at least open through the face's own wall.
-      const own = pr.entries.filter((e) => e.own).map((e) => e.t);
-      const lo = own.length ? Math.max(...own) : Math.min(...pr.entries.map((e) => e.t));
-      const levels = [...new Set(pr.entries.map((e) => e.t))]
-        .filter((t) => t >= lo)
-        .sort((a, b) => b - a);
-      /** Deepest level (or shallowest, with `shallow`) that has room before `stop`. */
-      const choose = (stop, shallow = false) => {
-        for (let j = 0; j < levels.length; j++) {
-          const i = shallow ? levels.length - 1 - j : j;
-          const room = Math.min(stop, i > 0 ? levels[i - 1] : Infinity) - levels[i];
-          if (room > thin) return { level: levels[i], room };
-        }
-        return null;
-      };
-      let sel = choose(pr.keep.stop);
-      // Even its own wall can't open without coming out somewhere: break
-      // out, as shallow as opens the hole, past the cavity's far side if
-      // need be. Deeper cuts only notch more of the neighbours.
-      let forced = false;
-      if (!sel && breakOut && levels.length) {
-        sel = choose(pr.brk, true) ?? { level: lo, room: 0 };
-        forced = true;
-      }
-      if (!sel) {
-        const pierces = !breakOut && levels.length > 0 && pr.keep.atExit && pr.keep.exitFace >= 0;
+      const cut = throughSettle(pr, fi);
+      if (!cut.sel) {
+        const pierces = !breakOut && cut.levels.length > 0 && pr.keep.atExit && pr.keep.exitFace >= 0;
         throw validationError(
           "solid",
           pierces ? "openingAxis" : "wallMm",
@@ -1135,37 +1387,20 @@ export function buildShell(skeleton, opts) {
             : { faceIds: [fi] },
         );
       }
-      const opened = pr.entries.filter((e) => e.t <= sel.level);
-      const grazed = opened.some((e) => e.grazes);
-      const spill = opened.some((e) => !e.own);
       // Rounded rim: the Stage-2 strips keep up to 60% of the border band.
-      let lipMm = 0;
-      if (roundingActive) {
-        lipMm = Math.min(roundingMm, 0.95 * (stage2 ? 0.4 : 1) * borderMinMm, 0.9 * wallMm);
-        if (!(lipMm > rEps)) lipMm = 0;
-      }
-      // Cutter ends sit in free space, so each face gets a slightly
-      // different top and depth: coplanar caps on coplanar neighbours
-      // (subdivided faces, symmetric solids) leave slivers in the boolean.
-      const jig = 0.5 + ((fi * 0.6180339887) % 1) * 0.5;
-      // Halfway into the room before the next cap, at most a wall (and
-      // rounding) past the entry. Past a grazed ray, or breaking out, the
-      // end sits in a wall: keep that notch to a quarter wall.
-      const depthMm = sel.level + jig * (sel.room > thin
-        ? Math.min(0.5 * sel.room, wallMm + roundingMm, grazed || forced ? 0.25 * wallMm : Infinity)
-        : 0.25 * wallMm);
-      if (depthMm > pr.tExit) throughBreakOutFaces++;
+      const lipMm = throughLip(borderMinMm);
+      if (cut.depthMm > pr.tExit) throughBreakOutFaces++;
       cutters.push(throughCutter(frame, Px, Py, {
         lipMm,
         segments: roundingSegmentsFor(edgeDiv),
-        topMm: 0.1 * jig * borderMinMm,
-        depthMm,
+        topMm: 0.1 * cut.jig * borderMinMm,
+        depthMm: cut.depthMm,
         faceId: fi,
         // Well above the boolean's merge tolerance (~1e-5 of the size):
         // a nudge near it creates the contacts it should remove.
         jitterMm: 1e-4 * inradius.max,
       }));
-      if (spill) throughSpillFaces++;
+      if (cut.spill) throughSpillFaces++;
       faceMetrics.push({
         faceIndex: fi,
         sides: ring.length,
@@ -1846,6 +2081,12 @@ export function buildShell(skeleton, opts) {
     }
   }
 
+  // Through sides on a form are cut from the shell as it now stands. Where
+  // the form cannot take them, the fillet path builds the shape.
+  if (shaper && throughJobs.length && !throughOnForm()) {
+    return buildShell(skeleton, { ...opts, form: false, formFallback: "through" });
+  }
+
   // Stage-2 rounding orphans the raw corner verts (rings own the surface);
   // compact so the buffers only carry referenced vertices. The r=0 path
   // stays untouched for byte identity.
@@ -1965,6 +2206,9 @@ export function buildShell(skeleton, opts) {
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
+      // Why a shape Smooth would have given a form has the fillet instead
+      // ("through": its Through holes would not fit the form), or null.
+      formFallback: opts.formFallback ?? null,
       volume: inv.volume,
       triangleCount: inv.triangleCount,
       watertight: inv.ok,

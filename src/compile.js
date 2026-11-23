@@ -248,6 +248,15 @@ export function compile(partial = {}) {
           `past that its form takes too long to build`,
       });
     }
+    if (solid.info.formFallback === "through") {
+      validation.warnings.push({
+        stage: "solid",
+        key: "soften",
+        message:
+          "Smooth rounds only the edges at this setting — on the fuller form " +
+          "the Through holes would run into each other or off its side",
+      });
+    }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;
       const cm3 = v < 0.01 ? "< 0.01" : v.toFixed(2);

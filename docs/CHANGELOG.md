@@ -30,8 +30,8 @@ onward every release gets a full entry here, and breaking changes to the
   a rail. Touch targets are at least 44 px.
 
 - **Smooth on a convex, spiked or dimpled shape is a form the shell moves
-  onto**, not a fillet laid over its faces (Subdivide None; Tapered or
-  Straight sides, or no openings).
+  onto**, not a fillet laid over its faces (Subdivide None, with any Sides
+  or no openings).
   Corners where four or five faces meet come out smooth (they folded up to
   36°), Smooth reaches all the way to a ball, and Rounding adds to the form's
   radius instead of competing with it. On spiked shapes the tips and ridges
@@ -51,8 +51,12 @@ onward every release gets a full entry here, and breaking changes to the
   plain faces, and the status says how far. A wall that would lie along the
   smoothed surface turns toward the centre by itself and the rest of its
   face stays straight; where that does not do, the face keeps Tapered sides,
-  with a status line of its own. Through sides, and shapes spiked on some
-  faces and dimpled on others, keep the fillet.
+  with a status line of its own. Through sides are cut from the form as
+  straight holes of the size they have on the plain shape, with rims rounded
+  along the bent surface; at a high Smooth, where the holes would run into
+  each other or off the form's side, the shape keeps the fillet and the
+  status says so. Shapes spiked on some faces and dimpled on others keep the
+  fillet.
 
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on
   every shape**: dragging Smooth when Subdivide is None auto-refines the mesh,

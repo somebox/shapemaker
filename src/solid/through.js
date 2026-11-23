@@ -118,22 +118,14 @@ function rayTri(o, d, a, b, c) {
 }
 
 /**
- * Closed cutter mesh in the face frame: the opening ring extruded from
- * `topMm` above the face to `depthMm` below it. With `lipMm` > 0 the top
- * flares by a quarter circle, so subtracting it leaves a rounded rim of
- * that radius where the hole meets the face.
- *
- * @param {{ origin: number[], u: number[], w: number[], normal: number[] }} frame
- * @param {Float64Array} Px  opening ring in face coordinates
+ * Miter offset directions of a ring in the face frame: moving point k by
+ * δ times its direction moves each ring edge out by exactly δ.
+ * @param {Float64Array} Px
  * @param {Float64Array} Py
- * @param {{ lipMm: number, segments: number, topMm: number, depthMm: number, faceId: number, jitterMm?: number }} opts
- * @returns {{ positions: number[], indices: number[], faceIds: number[] }}
+ * @returns {number[][]}
  */
-export function throughCutter(frame, Px, Py, {
-  lipMm, segments, topMm, depthMm, faceId, jitterMm = 0,
-}) {
+export function ringMiters(Px, Py) {
   const m = Px.length;
-  // Miter offset directions: each ring edge moves out by exactly δ.
   let area2 = 0;
   for (let k = 0; k < m; k++) {
     const k2 = (k + 1) % m;
@@ -156,6 +148,51 @@ export function throughCutter(frame, Px, Py, {
     const cos = Math.max(0.2, mx * b[0] + my * b[1]);
     miter.push([mx / cos, my / cos]);
   }
+  return miter;
+}
+
+/** How far over a bent surface a rounded rim's arc ends, as a share of its radius. */
+const RIM_LIFT = 0.02;
+
+/**
+ * The radius a rounded rim can have where the hole's straight wall meets a
+ * surface that rises by `slope` per unit away from the hole (negative: it
+ * falls away). A surface that falls away steeply leaves a thin edge, and a
+ * full radius would take a long tip off it or reach far out along it.
+ * @param {number} lipMm  the radius asked for
+ * @param {number} slope
+ */
+export function rimRadius(lipMm, slope) {
+  const beta = Math.atan(slope);
+  const sin = Math.sin(beta), cos = Math.cos(beta);
+  // (1 + sin) / cos is the tangent of half the edge's angle.
+  return lipMm * Math.min(1, (2 * (1 + sin)) / cos, 1 / (1 - sin));
+}
+
+/**
+ * Closed cutter mesh in the face frame: the opening ring extruded from
+ * `topMm` above the face to `depthMm` below it. With `lipMm` > 0 the top
+ * flares by a quarter circle, so subtracting it leaves a rounded rim of
+ * that radius where the hole meets the face.
+ *
+ * With `rim`, the surface is not the face's plane (Smooth as a form): under
+ * each ring point it lies at its own height and slopes its own way, and the
+ * flare there is the arc tangent to the hole's wall and to that slope.
+ *
+ * @param {{ origin: number[], u: number[], w: number[], normal: number[] }} frame
+ * @param {Float64Array} Px  opening ring in face coordinates
+ * @param {Float64Array} Py
+ * @param {{ lipMm: number, segments: number, topMm: number, depthMm: number, faceId: number, jitterMm?: number,
+ *   rim?: { h: ArrayLike<number>, slope: ArrayLike<number> } }} opts
+ *   rim.h: the surface's height over the face plane under each ring point;
+ *   rim.slope: its rise per unit of offset along that point's miter
+ * @returns {{ positions: number[], indices: number[], faceIds: number[] }}
+ */
+export function throughCutter(frame, Px, Py, {
+  lipMm, segments, topMm, depthMm, faceId, jitterMm = 0, rim = null,
+}) {
+  const m = Px.length;
+  const miter = ringMiters(Px, Py);
 
   /** [offset δ, height h] per ring, top to bottom. */
   const levels = [];
@@ -169,6 +206,30 @@ export function throughCutter(frame, Px, Py, {
     levels.push([0, topMm]);
   }
   levels.push([0, -depthMm]);
+  /** Level l at ring point k: the same for every point on a flat face. */
+  let levelAt = (l) => levels[l];
+  if (rim && lipMm > 0) {
+    // The arc of radius ρ between the wall (δ = 0) and the surface's
+    // tangent at the ring point: centre (ρ, h − ℓ), from the surface at
+    // angle 90° + β round to the wall at 180°, with ℓ = ρ cos β / (1 + sin β)
+    // its tangent length down the wall.
+    const arcs = [];
+    for (let k = 0; k < m; k++) {
+      const beta = Math.atan(rim.slope[k]);
+      const rho = rimRadius(lipMm, rim.slope[k]);
+      const down = (rho * Math.cos(beta)) / (1 + Math.sin(beta));
+      // (A hair over the surface: an arc that ends exactly on it leaves
+      // the boolean slivers where the two graze.)
+      arcs.push({ beta, rho, mid: rim.h[k] - down + RIM_LIFT * lipMm });
+    }
+    levelAt = (l, k) => {
+      const { beta, rho, mid } = arcs[k];
+      if (l === levels.length - 1) return levels[l];
+      if (l === 0) return [rho * (1 - Math.sin(beta)), topMm];
+      const psi = Math.PI / 2 + beta + (Math.PI / 2 - beta) * ((l - 1) / segments);
+      return [rho * (1 + Math.cos(psi)), mid + rho * Math.sin(psi)];
+    };
+  }
 
   const { origin: o, u, w, normal: n } = frame;
   const at = (x, y, h) => [
@@ -185,8 +246,9 @@ export function throughCutter(frame, Px, Py, {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return (seed / 2147483648 - 0.5) * 2 * jitterMm;
   };
-  for (const [delta, h] of levels) {
+  for (let l = 0; l < levels.length; l++) {
     for (let k = 0; k < m; k++) {
+      const [delta, h] = levelAt(l, k);
       positions.push(...at(
         Px[k] + delta * miter[k][0] + nudge(),
         Py[k] + delta * miter[k][1] + nudge(),

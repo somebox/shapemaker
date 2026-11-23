@@ -8,7 +8,10 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { fixPatch } from "../src/controls.js";
 import { CONTROL_DEFS } from "../src/schema.js";
 import { assertMeshInvariants } from "../src/mesh.js";
-import { throughCutter } from "../src/solid/through.js";
+import { rimRadius, throughCutter } from "../src/solid/through.js";
+import { smoothShaper } from "../src/solid/form.js";
+import { faceFrames } from "../src/faceframe.js";
+import { clearPipelineCache } from "../src/pipeline.js";
 import { loadCsg, subtractAll } from "../src/solid/csg.js";
 import { selfIntersections } from "./self-intersect.js";
 
@@ -144,6 +147,172 @@ describe("Through openings", () => {
     assert.equal(err.key, "openingAxis");
     assert.equal(err.faceIds.length, 2);
     assert.deepEqual(fixPatch(err, CONTROL_DEFS).patch, { openingAxis: "normal" });
+  });
+});
+
+describe("Through openings on a Smooth form", () => {
+  const exact = (r) => ({ positions: r.mesh.positions64, indices: r.mesh.indices });
+
+  for (const state of [
+    { base: "cube", soften: 40 },
+    { base: "cube", soften: 80 },
+    { base: "dodecahedron", soften: 100 },
+    { base: "dodecahedron", soften: 40, roundingMm: 1, wallMm: 2.4 },
+    { base: "icosahedron", soften: 60, wallMode: "scaled" },
+    { base: "cuboctahedron", soften: 30, wallMm: 4 },
+    { base: "random", soften: 30 },
+    // Dimpled.
+    { base: "cube", spike: 0.6, soften: 20 },
+  ]) {
+    it(`one body with a hole per face, on the form: ${JSON.stringify(state)}`, () => {
+      const r = build(state);
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      assert.notEqual(r.metrics.formRadiusMm, null);
+      const { genus, bodies } = topology(r.mesh);
+      assert.equal(bodies, 1);
+      assert.equal(genus, r.skeleton.faces.length - 1);
+      assert.deepEqual(selfIntersections(exact(r), 1), []);
+      assert.deepEqual(selfIntersections(r.mesh, 1), []);
+    });
+  }
+
+  it("cuts each hole the size it has on the plain shape, straight down its face's normal", () => {
+    // The walls of a hole are the cutter's: in the face's frame they stand
+    // where they do with Smooth off, however far the skins have moved in.
+    const footprint = (soften) => {
+      const r = build({ base: "cube", soften });
+      assert.equal(r.validation.ok, true);
+      const f = faceFrames(r.skeleton)[0];
+      const { positions64: P, indices: I, faceId } = r.mesh;
+      let rMin = Infinity, rMax = 0, deepest = 0, walls = 0;
+      for (let t = 0; t < I.length; t += 3) {
+        if (faceId[t / 3] !== 0) continue;
+        const v = [0, 1, 2].map((e) => [P[I[t + e] * 3], P[I[t + e] * 3 + 1], P[I[t + e] * 3 + 2]]);
+        const a = v[1].map((c, k) => c - v[0][k]), b = v[2].map((c, k) => c - v[0][k]);
+        const n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const nl = Math.hypot(n[0], n[1], n[2]);
+        // A triangle of the hole's wall stands on edge in the face's frame.
+        if (!(nl > 1e-9) || Math.abs(n[0] * f.normal[0] + n[1] * f.normal[1] + n[2] * f.normal[2]) / nl > 1e-3) continue;
+        walls++;
+        for (const q of v) {
+          const d = q.map((c, k) => c - f.origin[k]);
+          const x = d[0] * f.u[0] + d[1] * f.u[1] + d[2] * f.u[2], y = d[0] * f.w[0] + d[1] * f.w[1] + d[2] * f.w[2];
+          rMin = Math.min(rMin, Math.hypot(x, y));
+          rMax = Math.max(rMax, Math.hypot(x, y));
+          deepest = Math.max(deepest, -(d[0] * f.normal[0] + d[1] * f.normal[1] + d[2] * f.normal[2]));
+        }
+      }
+      return { r, rMin, rMax, deepest, walls };
+    };
+    const plain = footprint(0), formed = footprint(60);
+    assert.notEqual(formed.r.metrics.formRadiusMm, null);
+    assert.ok(plain.walls > 20 && formed.walls > 20);
+    assert.ok(Math.abs(plain.rMin - formed.rMin) < 0.02, `nearest wall ${plain.rMin} / ${formed.rMin}`);
+    assert.ok(Math.abs(plain.rMax - formed.rMax) < 0.02, `farthest wall ${plain.rMax} / ${formed.rMax}`);
+    // The skins have moved in under the hole's corners: the wall is cut deeper there.
+    assert.ok(formed.deepest > plain.deepest + 1.5, `${plain.deepest} / ${formed.deepest}`);
+  });
+
+  it("finds where a straight line crosses the form's two skins, in order", () => {
+    clearPipelineCache();
+    const { skeleton } = runPipeline({ ...DEFAULT_STATE, base: "dodecahedron" });
+    const frames = faceFrames(skeleton);
+    for (const opts of [
+      { hollow: true, even: true, wallMm: 2, scale: null },
+      { hollow: true, even: false, wallMm: 2, scale: 0.95 },
+    ]) {
+      const shaper = smoothShaper(skeleton, frames, { smoothFrac: 0.6, roundingMm: 0, edgeDiv: 10, ...opts });
+      const p = [4, -3, 80], d = [0, 0, -1];
+      const hits = shaper.crossings(p, d, 160, 0.5);
+      // Into the wall, into the cavity, out of the cavity, out of the part.
+      assert.deepEqual(hits.map((c) => [c.inner, c.down]), [[false, true], [true, true], [true, false], [false, false]]);
+      for (let i = 0; i < hits.length; i++) {
+        if (i) assert.ok(hits[i].t > hits[i - 1].t);
+        const c = hits[i];
+        const q = [p[0] + c.t * d[0], p[1] + c.t * d[1], p[2] + c.t * d[2]];
+        const l = Math.hypot(q[0], q[1], q[2]);
+        const ro = shaper.outer.exit(q[0] / l, q[1] / l, q[2] / l);
+        const want = !c.inner ? ro : opts.even ? shaper.inner.exit(q[0] / l, q[1] / l, q[2] / l) : opts.scale * ro;
+        assert.ok(Math.abs(l - want) < 1e-6, `crossing ${i}: ${l} / ${want}`);
+        // The normal points out of the solid: against the line going in, with it coming out.
+        const along = c.n[0] * d[0] + c.n[1] * d[1] + c.n[2] * d[2];
+        assert.ok(c.down ? along < 0 : along > 0);
+      }
+      // Asked for one, it stops at the first.
+      assert.equal(shaper.crossings(p, d, 160, 0.5, 1).length, 1);
+      // A line that misses the form crosses nothing.
+      assert.deepEqual(shaper.crossings([200, 0, 80], d, 160, 0.5), []);
+    }
+  });
+
+  it("rounds a rim on a sloping skin with the arc between the hole's wall and the slope", () => {
+    assert.equal(rimRadius(1, 0), 1);
+    assert.equal(rimRadius(1, 2), 1);
+    // A skin that falls away steeply leaves a thin edge: a smaller radius.
+    assert.ok(rimRadius(1, -4) < 0.5);
+    const frame = { origin: [0, 0, 0], u: [1, 0, 0], w: [0, 1, 0], normal: [0, 0, 1] };
+    const M = 24, R = 10, lipMm = 1, segments = 4;
+    const Px = Float64Array.from({ length: M }, (_, k) => R * Math.cos((2 * Math.PI * k) / M));
+    const Py = Float64Array.from({ length: M }, (_, k) => R * Math.sin((2 * Math.PI * k) / M));
+    const base = { lipMm, segments, topMm: 2, depthMm: 5, faceId: 0 };
+    // On a level skin at the face's plane it is the plain cutter's quarter circle, a hair higher.
+    const flat = throughCutter(frame, Px, Py, base);
+    const level = throughCutter(frame, Px, Py, { ...base, rim: { h: new Float64Array(M), slope: new Float64Array(M) } });
+    assert.equal(level.positions.length, flat.positions.length);
+    let off = 0;
+    for (let i = 0; i < flat.positions.length; i++) off = Math.max(off, Math.abs(flat.positions[i] - level.positions[i]));
+    assert.ok(off > 0 && off <= 0.021 * lipMm, `differs by ${off}`);
+    // On a skin 3 mm down that rises outward at 45°: every arc ends on the
+    // hole's wall and starts on the slope, square to neither.
+    const h = new Float64Array(M).fill(-3), slope = new Float64Array(M).fill(1);
+    const sloped = throughCutter(frame, Px, Py, { ...base, rim: { h, slope } });
+    const at = (level, k) => sloped.positions.slice((level * M + k) * 3, (level * M + k) * 3 + 3);
+    for (let k = 0; k < M; k += 5) {
+      const first = at(1, k), last = at(1 + segments, k);
+      assert.ok(Math.abs(Math.hypot(last[0], last[1]) - R / Math.cos(Math.PI / M) * Math.cos(Math.PI / M)) < 1e-9);
+      const out = Math.hypot(first[0], first[1]) - R;
+      // On the slope (and the hair over it): height = −3 + rise × offset.
+      assert.ok(out > 0.05 && Math.abs(first[2] - (-3 + out * Math.cos(Math.PI / M))) < 0.03 * lipMm, `${out} ${first[2]}`);
+      assert.ok(last[2] < first[2]);
+    }
+    assertMeshInvariants({ ...sloped, positions: Float64Array.from(sloped.positions), indices: Uint32Array.from(sloped.indices) });
+  });
+
+  it("keeps the fillet where the holes would run together on the form, and says so", () => {
+    // A cube's form at Smooth 100 is a ball: the square holes of three
+    // faces meet on it at every corner.
+    const r = build({ base: "cube", soften: 100 });
+    assert.equal(r.validation.ok, true);
+    assert.equal(r.metrics.formRadiusMm, null);
+    assert.equal(runPipeline({ ...DEFAULT_STATE, openingAxis: "through", base: "cube", soften: 100 }).solid.info.formFallback, "through");
+    assert.match(r.validation.warnings.find((w) => w.key === "soften").message, /Through holes would run into each other/);
+    assert.equal(topology(r.mesh).bodies, 1);
+    // Further down the slider it is on the form, with no remark.
+    const lower = build({ base: "cube", soften: 80 });
+    assert.notEqual(lower.metrics.formRadiusMm, null);
+    assert.equal(lower.validation.warnings.some((w) => w.key === "soften"), false);
+  });
+
+  it("builds shapes whose Through sides the fillet could not", () => {
+    // Each of these failed in the fillet pass (a volume turned inside out).
+    for (const state of [
+      { base: "tetrahedron", soften: 100, wallMm: 0.8, roundingMm: 0.5, borderFraction: 0.6, filletMm: 4.5 },
+      { base: "rhombicdodeca", soften: 100, wallMm: 0.8, roundingMm: 0.5, borderFraction: 0.6, filletMm: 0, openingStyle: "ellipse" },
+    ]) {
+      const r = build(state);
+      assert.equal(r.validation.ok, true, `${JSON.stringify(state)}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null);
+      assert.equal(topology(r.mesh).bodies, 1);
+      assert.deepEqual(selfIntersections(exact(r), 1), []);
+    }
+  });
+
+  it("breaks out on a spiked form as on plain spikes", () => {
+    const r = build({ base: "octahedron", spike: Math.sqrt(3), soften: 30, breakOut: true });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    assert.equal(topology(r.mesh).bodies, 1);
+    assert.deepEqual(selfIntersections(exact(r), 1), []);
   });
 });
 

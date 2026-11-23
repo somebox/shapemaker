@@ -211,7 +211,7 @@ that modifies the geometry of corners, edges, spike tips, and concave inner
 joints without inflating flat face interiors or multiplying openings when
 Subdivide is None:
 - When **Subdivide is None (`subdiv = 0`)** on a **convex, spiked or dimpled
-  shape with Tapered or Straight sides, or no openings**, Smooth is a form the
+  shape**, with any Sides or no openings, Smooth is a form the
   shell moves onto
   (`src/solid/form.js`). The shell is laid out on the plain faces (borders,
   openings, rim roundovers, both skins), then every vertex moves along its ray
@@ -285,8 +285,24 @@ Subdivide is None:
   lies more than 75° off the normal as it is laid out (its roundover is a
   hairpin there, and a neighbour's would pass through it). The status counts
   those faces apart from the ones no straight hole fits.
-- When **Subdivide is None** on such a shape, or with **Through** sides,
-  Smooth runs directly in the
+  **Through sides** are cut from the form. The closed shell is laid out and
+  moved onto it, then each opening's straight cutter is subtracted (Through,
+  below): the outline it has on the plain shape, straight down the face's
+  normal, so a hole keeps its size while the surface moves in under it. The
+  rays that size a cutter are run against the form's two skins
+  (`crossings` in `src/solid/form.js`). With Rounding the flare at the
+  cutter's top follows the outer skin round the rim: at each rim point it is
+  the arc between the hole's wall and the skin's slope there, ending 2% of
+  its radius over the skin, and smaller where the skin falls away steeply.
+  The form brings the outer skin down toward where the holes of neighbouring
+  faces run into each other, so it cannot always take them. The shape keeps
+  the fillet below, and the status says so, where two holes would come
+  within a quarter of the border (0.4 mm at least) of each other on the
+  outer skin, where a rim would leave the form or meet it at under about
+  12°, where the form stands over a face's plane above its opening, or where
+  a hole cannot open without coming out.
+- When **Subdivide is None** on such a shape, or where the form cannot take
+  its **Through** holes, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with
   cylindrical fillet strips, and concave spike valleys with concave circular
@@ -488,7 +504,10 @@ into neighbouring inner faces, and overlapping cutters merge. Two cases are
 validation errors: the face's own wall can't open before a ray comes out
 through another face's outside (sharp ridges; Fix → Straight), or no part of
 the opening reaches the cavity (Wall). Openings under 0.2 mm across stay
-closed, reported as a warning.
+closed, reported as a warning. On a Smooth form (above) the same cutters are
+subtracted once the shell is on the form, with their depth from rays against
+its skins; an opening that would be one of those two errors there sends the
+shape to the fillet path, which decides.
 
 **Break out** (`breakOut`, in Build → Advanced, active under Through only,
 default off) lifts the first error. Such a face cuts as shallow as opens its

@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=144
+EXPECTED=148
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -385,6 +385,21 @@ emitHollowOpen("cube_subdiv1_wall8_axisthrough__hollow_open.stl", {
 });
 emitHollowOpen("globe_axisthrough_wallscaled__hollow_open.stl", {
   base: "globe", openingAxis: "through", wallMode: "scaled",
+});
+// Through sides cut from a Smooth form: a rim rounded along the bent skin,
+// the highest Smooth a cube's holes fit, a ball with holes under Scaled
+// walls, and a dimpled shape.
+emitHollowOpen("dodecahedron_axisthrough_soften40_rounding1__hollow_open.stl", {
+  base: "dodecahedron", openingAxis: "through", soften: 40, roundingMm: 1, wallMm: 2.4,
+});
+emitHollowOpen("cube_axisthrough_soften80__hollow_open.stl", {
+  base: "cube", openingAxis: "through", soften: 80,
+});
+emitHollowOpen("icosahedron_axisthrough_soften100_scaled__hollow_open.stl", {
+  base: "icosahedron", openingAxis: "through", soften: 100, wallMode: "scaled",
+});
+emitHollowOpen("cube_dimple06_axisthrough_soften20__hollow_open.stl", {
+  base: "cube", spike: 0.6, openingAxis: "through", soften: 20,
 });
 // Break out — holes notch neighbouring faces (icosahedron: all 60), cut
 // past thin cavity slivers (dodecahedron), and free loose pieces that are

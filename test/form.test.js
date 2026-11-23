@@ -424,14 +424,11 @@ describe("Smooth as a form (convex shapes)", () => {
     }
   });
 
-  it("part-spiked shapes, Through openings and Subdivide keep the fillet path", async () => {
-    const { loadCsg } = await import("../src/solid/csg.js");
-    await loadCsg();
+  it("part-spiked shapes and Subdivide keep the fillet path", () => {
     for (const patch of [
       // Spike between the squares' distance and the triangles': spikes on one, dimples on the other.
       { base: "cuboctahedron", spike: 0.76, depth: "solid", openings: false },
       { base: "octahedron", spike: Math.sqrt(3), subdiv: 1, depth: "solid", openings: false },
-      { base: "cube", openingAxis: "through" },
       { base: "cube", subdiv: 1 },
     ]) {
       clearPipelineCache();

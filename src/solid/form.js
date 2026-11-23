@@ -2401,6 +2401,84 @@ export function smoothShaper(skeleton, frames, opts) {
     },
 
     /**
+     * Where the line p + t·d crosses the form's skins for t in [0, tMax],
+     * in order along it. A Through opening's cutter is sized by these.
+     * @param {number[]} p
+     * @param {number[]} d  unit direction
+     * @param {number} tMax
+     * @param {number} fine  step while the line is near a skin; two
+     *   crossings of one skin closer together than this can be missed
+     * @param {number} [most]  stop once this many are found
+     * @returns {{ t: number, inner: boolean, down: boolean, n: number[] }[]}
+     *   `inner`: the inner skin's (none where that skin stays plain: the
+     *   caller has its polygons). `down`: the line passes to the centre's
+     *   side of the skin there, into the wall through the outer skin or
+     *   into the cavity through the inner one. `n`: the skin's outward
+     *   normal there.
+     */
+    crossings(p, d, tMax, fine, most = Infinity) {
+      const hasInner = hollow && !(even && !innerEven);
+      const skins = hasInner ? [0, 1] : [0];
+      /** [outer, inner]: distance along the ray from the centre past each skin (negative inside it). */
+      const at = (t) => {
+        const x = p[0] + t * d[0], y = p[1] + t * d[1], z = p[2] + t * d[2];
+        const l = Math.hypot(x, y, z);
+        // (The centre lies inside both.)
+        if (!(l > snap)) return [-Infinity, -Infinity];
+        const dx = x / l, dy = y / l, dz = z / l;
+        const ro = outer.exit(dx, dy, dz, outer.last);
+        if (!hasInner) return [l - ro, NaN];
+        return [l - ro, l - (even ? innerEven.exit(dx, dy, dz, innerEven.last) : scale * ro)];
+      };
+      /** The crossing of skin w between t0 and t1, where its distance changes sign. */
+      const root = (w, t0, g0, t1, g1) => {
+        // False position, halved on the side that stays (bisection where an
+        // end is at the centre and has no finite distance).
+        let lo = t0, glo = g0, hi = t1, ghi = g1, t = 0.5 * (t0 + t1);
+        for (let it = 0; it < 80 && hi - lo > 1e-12 * size; it++) {
+          t = Number.isFinite(glo) && Number.isFinite(ghi)
+            ? lo + ((hi - lo) * glo) / (glo - ghi)
+            : 0.5 * (lo + hi);
+          const g = at(t)[w];
+          if (!(Math.abs(g) > 1e-12 * size)) break;
+          if ((g > 0) === (glo > 0)) {
+            lo = t; glo = g;
+            ghi *= 0.5;
+          } else {
+            hi = t; ghi = g;
+            glo *= 0.5;
+          }
+        }
+        const x = p[0] + t * d[0], y = p[1] + t * d[1], z = p[2] + t * d[2];
+        const l = Math.hypot(x, y, z) || 1;
+        // (A Scaled inner skin is the outer one drawn in: the same normal.)
+        const skin = w === 1 && even ? innerEven : outer;
+        skin.exit(x / l, y / l, z / l, skin.last);
+        return { t, inner: w === 1, down: g0 > 0, n: [skin.nx, skin.ny, skin.nz] };
+      };
+      const out = [];
+      let t = 0, g = at(0);
+      while (t < tMax && out.length < most) {
+        // Far from both skins the line takes longer steps: a skin's
+        // distance along the centre's ray changes less than three times as
+        // fast as the line moves, short of a skin seen nearly edge on.
+        let near = Math.abs(g[0]);
+        if (hasInner) near = Math.min(near, Math.abs(g[1]));
+        const t1 = Math.min(tMax, t + (Number.isFinite(near) ? Math.max(fine, 0.3 * near) : fine));
+        const g1 = at(t1);
+        const found = [];
+        for (const w of skins) {
+          if ((g[w] > 0) !== (g1[w] > 0)) found.push(root(w, t, g[w], t1, g1[w]));
+        }
+        if (found.length > 1 && found[0].t > found[1].t) found.reverse();
+        out.push(...found);
+        t = t1;
+        g = g1;
+      }
+      return out;
+    },
+
+    /**
      * How far the chord between formed vertices i and j of one skin sags
      * from that skin, to second order: an eighth of its length times the
      * turn of the skin's normal along it. Needs the normals `apply` kept.

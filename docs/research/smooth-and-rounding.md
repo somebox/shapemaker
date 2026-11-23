@@ -1427,5 +1427,156 @@ new case with turned walls.
 - **Turned rims that fold** (105 faces): the Tapered rim point of a wall
   beside a tight edge can lie round a corner of the opening from its own
   foot.
-- **Through sides, Subdivide, part-spiked shapes** and the rest of section
-  10.5.
+- **Through sides** (section 12), **Subdivide, part-spiked shapes** and the
+  rest of section 10.5.
+
+---
+
+## 12. Through sides cut from the form (stage 5)
+
+Status: implemented on top of section 11, 2026-11-23. Smooth with Through
+sides at Subdivide None now takes the form path on convex, spiked and
+dimpled shapes where the form can take the holes. Where it cannot, the shape
+keeps the fillet pass and a status line says so. Subdivide, and shapes
+spiked on some faces and dimpled on others, keep the fillet pass.
+
+### 12.1 Why
+
+Through sides are not laid out with the shell. The closed shell is built and
+one straight cutter per face is subtracted from it (SPEC, Through), so they
+cannot ride on the form as a rim does, and they kept the fillet pass. Of the
+320 Through states of the sweep below, the fillet pass built 226 clean; 62
+passed through themselves, one more in float32, and 4 failed to build.
+
+### 12.2 How
+
+- **The closed shell goes onto the form** as a shape with no openings does:
+  faces fanned from their middles, with the rings the bend asks for, then
+  moved.
+- **The cutter is the plain shape's:** the outline the opening has on the
+  plain face, extruded down the face's normal. A hole keeps its size and
+  place as seen down the normal while the surface moves in under it.
+  (Tapered and Straight openings keep theirs as seen from the centre, and
+  get smaller.)
+- **Its depth** follows the rule of the plain faces (rays down through the
+  opening: where they reach the cavity, cross it and leave the part). On the
+  form the rays are run against the form itself (`crossings` in
+  `src/solid/form.js`): along the line, how far the point lies past each
+  skin on the ray from the centre, stepped by a quarter wall near a skin and
+  by 0.3 of that distance far from both, and refined by false position
+  where the sign changes. A ray runs on only as far as a cutter can end: a
+  wall (and rounding) past the deepest way into the cavity, with as much
+  room again. An inner skin that stays plain is met as its polygons.
+- **The rim under Rounding.** On plain faces the cutter flares at its top by
+  a quarter circle in the face's plane. On the form the outer skin under
+  the rim lies lower and slopes. Each rim point is met with a ray, and the
+  flare there is the arc between the hole's wall and the skin's slope at
+  that point. Where the skin falls away steeply the edge is thin, and the
+  radius is cut so the arc takes no more than twice the radius asked for
+  off it. The arc
+  ends 2% of its radius over the skin: ending exactly on it left the
+  boolean slivers that crossed in float32 on two sweep states.
+- **Where the form cannot take the holes** the shape is built on the fillet
+  pass instead, the same bytes as before, with a status line ("Smooth rounds
+  only the edges at this setting …"):
+  - two holes would come within a quarter of the border (0.4 mm at least)
+    of each other on the outer skin. The form brings the skin down toward
+    the line where the cutters of two faces meet: on a cube with the
+    default border from about Smooth 90% on, where three holes meet on the ball
+    at every corner;
+  - a rim point has no skin under it, or the skin's normal there is more
+    than about 78° from the face's (the hole would leave the form by its
+    side, or its rim would be a long sliver);
+  - the form stands over a face's plane above its opening (a valley's fill
+    beside it);
+  - a hole cannot open without coming out through another face, or reaches
+    no cavity. The fillet pass then decides whether that is an error.
+
+### 12.3 Measured (Ø100, Detail Normal, Even walls of 1.4 mm unless noted)
+
+"Fillet pass" is section 11's commit. Crossings are pairs of triangles that
+pass through each other.
+
+| Shape, Smooth | Fillet pass | Form |
+|---|---|---|
+| cube, 40% | 11,684 triangles, 26 crossings | 19,386, clean |
+| cube, 80% | 11,684, 20 crossings | 9,310, clean |
+| cube, 100% | 11,684, 20 crossings | the same (three holes meet at each corner) |
+| dodecahedron, Rounding 1, wall 2.4, 40% | 35,004, clean | 32,408, clean |
+| dodecahedron, 100% | 30,324, 21 crossings | 18,232, clean: a ball with twelve holes |
+| icosahedron, Scaled, 100% | 30,204, 21 crossings | 22,390, clean |
+| cuboctahedron, wall 4, 30% | 11,520, clean | 31,460, clean |
+| random hull, 30% | 30,176, clean | 72,598, clean |
+| cube, Spike 0.6, 20% | 13,736, clean | 59,930, clean |
+| stella octangula, Break out, 30% | 16,872, clean | 56,910, clean |
+| tetrahedron, wall 0.8, Rounding 0.5, border 60%, 100% | fails to build | 7,892, clean |
+| twisted globe, Rounding 1, 20% | 515,102, clean, 1.8 s | 504,956, clean, 2.0 s |
+
+Every row is one body with a hole per face.
+
+Sweeps, every state built on section 11's commit and on this one:
+
+- **The six earlier sets** (2,160 states, none with Through sides): all
+  build byte for byte as before, or are refused the same way. 56 more
+  Through states off the form (Smooth 0, with Rounding, Scaled walls, Break
+  out, Subdivide, spikes, Distort) build the same bytes too.
+- **320 Through states** (13 bases; 223 convex, 41 spiked, 56 dimpled;
+  Smooth 1 to 100%; Distort, Truncate, Dual, both wall modes, Rounding,
+  Detail, Break out). 25 are rejected by validation on both and 2 fail to
+  build on both.
+  - **234 take the form.** Under the fillet pass 185 of those built clean,
+    1 crossed in float32 only, 44 crossed, 2 failed to build and 2 were
+    rejected (the wall called too thick for Through sides). On the form
+    233 build clean. The one that crosses was clean before: a spiked sphere
+    with a face 0.0 mm wide, whose needle triangles on the closed form the
+    boolean's clean-up leaves overlapping (6 pairs, no cutter near them; the
+    closed form alone has none, and none with Rounding off).
+  - **61 keep the fillet pass because the form cannot take the holes:** two
+    holes would run together (29), a rim leaves the form (18) or meets it
+    nearly edge on (8), the form stands over a face's plane (3), a hole
+    cannot open (3). Of the 223
+    convex states 204 take the form and 18 fall back, 14 of them for holes
+    that would run together. The fillet pass builds 54 of the 61 as before
+    and rejects 7 as before.
+  - **5 have no form** (spiked on some faces and dimpled on others, or a
+    form that is refused).
+  - **Triangles** on the 230 that built on both: 1.7 times the fillet
+    pass's at the median, 3.6 times at the 90th percentile; 65,000 on
+    average against 50,000.
+  - **Build time** on those, both commits timed side by side: 1.9 times the
+    fillet pass's at the median, 3.1 times at the 90th percentile; 227 ms
+    on average against 141 ms. Five states take over a second (1.2 to
+    2.1 s; three did before).
+
+`npm test` passes (965), and acceptance passes on 148 STLs, four of them new
+Through cases on a form.
+
+### 12.4 Decisions and their costs
+
+- **A Through hole does not shrink with Smooth.** It is the plain shape's
+  hole. The border between two holes gets narrower on the outer skin as
+  Smooth rises, down to a quarter of the plain border.
+- **Past that the look changes at one setting,** from the form to the
+  fillet pass's rounded edges, with a status line. The fillet pass still
+  passes through itself there on some shapes (the cube at 90 to 100%).
+- **The limits are chosen, not swept:** the quarter border, the 0.4 mm, the
+  78°.
+- **The rim's arc takes the skin as a slope at each rim point.** Where the
+  skin curves under the arc it is a little off the tangent.
+- **Probe rays step along the form.** Two crossings of one skin less than a
+  quarter wall apart can be missed, and where they are found depends a
+  little on where a ray's steps fall (21 of the 320 sweep states changed
+  bytes when rays were made to stop early; all built as clean either way).
+- **Build time** is about twice the fillet pass's, most of it the form's
+  own evaluation on spiked and dimpled shapes with many faces. Stopping
+  rays early and meeting each rim point once took the slowest sweep state
+  from 3.3 s to 1.2 s.
+
+### 12.5 Not done
+
+- **Holding Smooth at the highest setting the holes still fit,** as a
+  dimpled form holds it, in place of the switch to the fillet pass.
+- **The needle faces of a closed form** (the one crossing state).
+- **Inner rims** stay sharp, as on plain Through sides.
+- **Subdivide, shapes spiked on some faces and dimpled on others, slider
+  limits and the size readout:** as before.
