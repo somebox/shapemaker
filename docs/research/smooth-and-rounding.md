@@ -1717,10 +1717,97 @@ held cases.
 
 - **Keeping the tries between builds.** Every setting past the limit runs
   the same tries and ends on the same shell; remembering them would make
-  the slider free there.
+  the slider free there. *Done in section 14.*
 - **A lower setting for shapes that fail the count.**
 - **The needle faces of a closed form** (two crossing states now).
 - **Tunnels on forms taken as asked** under Break out, and where the fillet
   pass cannot build the shape (one sweep state each).
 - **Inner rims, Subdivide, shapes spiked on some faces and dimpled on
   others, slider limits and the size readout:** as before.
+
+## 14. Through sides: remembering what the hold tried
+
+Status: implemented on top of section 13, 2026-11-24. What a build finds
+out about a shape's Through holes on Smooth's form is kept for the next
+build that differs only in Smooth. A Smooth past the limit is answered from
+the shell already built at the held setting.
+
+### 14.1 Why
+
+Section 13's hold tries a handful of forms for every Smooth past the limit
+and then builds the shell at the held setting: the same tries and the same
+shell each time the slider moves on (13.5). Where the time goes, on the
+slowest held state of the sweep (a dimpled icosahedron, 3.7 s): 1.7 s in
+six tries, 0.9 s in the two checks of the build itself (the form asked for,
+then the held one), 0.6 s in the cut. On a cube, tries and checks take 16
+of 55 ms.
+
+### 14.2 How
+
+- **A memory for each shape**, kept by the pipeline beside its caches under
+  the solid's key without Smooth (two slots, as the solids have), and
+  handed to `buildShell` as `throughMemory`. It holds:
+  - whether the holes fit the form, for each Smooth tried or asked for;
+  - the setting each Smooth asked for was held at;
+  - the faces whose openings stood in the way of the last form that failed
+    (the next check looks at those first, as it did within one build);
+  - the shell built at the held setting.
+- **A Smooth asked for before** goes straight to the shell it ended on,
+  before anything is laid out.
+- **A Smooth not asked for before** is laid out and checked as ever. Its
+  check fails early, on the faces remembered; the search reads its tries
+  from the memory and makes only those it lacks; and the shell is the one
+  already built. The check keeps its place after the move onto the form:
+  a form refused there (section 9) sends the shape to the fillet pass
+  whatever its holes do, and a check moved ahead of it would change that.
+- **Nothing kept changes a result.** Each entry is what the same build
+  would work out again: the fit comes of the form and the openings alone,
+  and the held setting of the Smooth asked for (the search's path is fixed,
+  13.2). The shell is shared only where nothing in it came of the Smooth
+  asked for: not where the count sent the shape to the fillet pass, and not
+  where the form's shell stands because the fillet pass could not build it.
+
+### 14.3 Measured
+
+The 320 Through states of section 12, each at up to ten Smooth settings
+(the one asked for, 100%, some round it and round the held setting), built
+cold (caches cleared before each) and warm (one cache, the settings in two
+orders): 4,752 warm builds.
+
+- **Every warm build has the bytes, warnings and metrics of its cold one.**
+- **A held setting not asked for before** (508 builds on 119 states): 37 ms
+  at the median against 648 ms cold, a 5.6% share at the median and 12% at
+  the 90th percentile. The slowest takes 0.66 s (2.0 s cold): what is left
+  is laying the shell out and moving it onto the form asked for.
+- **A held setting asked for before** (209 builds): 0.3 ms at the median,
+  15 ms at most.
+- **Settings whose form takes the holes:** as before (2,402 builds, 0.99 of
+  their cold time at the median).
+- **Cold builds are unchanged.** All seven sets (2,480 states) build the
+  same bytes, warnings and metrics as on section 13's commit, or are
+  refused the same way. So the first Smooth past the limit costs what it
+  did.
+
+In the browser, a cube past its limit: 4 to 6 ms for a setting not asked
+for before, against 51 to 55 ms cold.
+
+`npm test` passes (972), and acceptance passes on 150 STLs.
+
+### 14.4 Decisions and their costs
+
+- **One shell is shared by every Smooth held at the same setting.** It is
+  the object the solids' cache holds too, so it costs no memory while that
+  entry lives, and one shell for each of two shapes after. Solids were
+  already shared between calls, so nothing may change one.
+- **`buildShell` trusts its memory.** One handed over for another shape, or
+  other options, would give a wrong answer. The pipeline is the only place
+  that keeps one.
+- **The first build past the limit is no faster.**
+
+### 14.5 Not done
+
+- **The first build past the limit.** The fitting try's form and plan could
+  serve the build at the held setting (one plan in four or five). The
+  settings the slider passed on its way up are known to fit, but the
+  search's fixed path seldom lands on them.
+- **The rest of 13.5**, as before.

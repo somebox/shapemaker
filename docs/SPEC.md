@@ -307,7 +307,11 @@ Subdivide is None:
   form does take them, and the status says which. The search halves 0 to
   100 the same way whatever was asked, so every setting past the last that
   fits gives the same shape: a cube with the default border holds at 87%
-  from 88% on. Where no setting fits, the shape keeps the fillet below, at
+  from 88% on. What each setting tried came to is kept beside the
+  pipeline's caches, under everything but Smooth, with the shell built at
+  the held setting: a further Smooth past the limit on the same shape is
+  answered from there, and builds nothing that an earlier one built. Where
+  no setting fits, the shape keeps the fillet below, at
   the Smooth asked for, with a status line of its own. It keeps the fillet
   too where the cut shell does not come out as one body with a hole per
   opening (a border cut loose, two holes joined inside the wall): those
@@ -796,7 +800,8 @@ particular polyhedron.
 
 Preview and export may use different quality settings, but they use the same
 solidifier. Pipeline caches are bounded and exclude resting-face selection from
-the mesh key.
+the mesh key. What a solid found out about its Through holes on Smooth's form
+is kept the same way, under the solid's key without Smooth.
 
 Project parsing, migration, and serialization are separate from `compile()`.
 The parser produces canonical state; `compile()` validates and builds it.

@@ -56,7 +56,8 @@ onward every release gets a full entry here, and breaking changes to the
   along the bent surface. Where the holes would run into each other or off
   the form's side at the Smooth asked for, Smooth is held at a setting they
   still fit and the status says which: the shape stops changing there (a
-  cube with the default border holds at 87%). Shapes spiked on some faces
+  cube with the default border holds at 87%), and Smooth moved further past
+  it is answered from the shell already built. Shapes spiked on some faces
   and dimpled on others keep the fillet.
 
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on

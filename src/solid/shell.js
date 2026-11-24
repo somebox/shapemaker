@@ -244,6 +244,27 @@ export const OPENING_GENERATORS = Object.freeze({
 });
 
 /**
+ * What builds of one shape remember about its Through holes on Smooth's
+ * form, for the next build that differs from them only in Smooth
+ * (`opts.throughMemory`). Whoever builds keeps one for each shape and set
+ * of options, Smooth aside. Nothing in it changes what a build returns,
+ * only how soon: a Smooth past the last one whose form takes the holes is
+ * answered from here, with the shell that was built for the first such.
+ */
+export function createThroughMemory() {
+  return {
+    /** Smooth → whether the holes fit the form at that setting. */
+    fits: new Map(),
+    /** Smooth asked for → the setting it is held at (0: no form takes the holes). */
+    holds: new Map(),
+    /** The faces whose openings stood in the way of the last form that failed. */
+    blocked: [],
+    /** The shell built at a held setting: every Smooth held there has it. */
+    held: null,
+  };
+}
+
+/**
  * Build a hollow (or solid) shell mesh from a convex skeleton.
  *
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
@@ -262,6 +283,7 @@ export const OPENING_GENERATORS = Object.freeze({
  *   wallMode?: 'even'|'scaled',
  *   form?: boolean,  // false: never move the shell onto Smooth's form (the fillet path)
  *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
+ *   throughMemory?: ReturnType<typeof createThroughMemory>,  // what earlier builds found, Smooth aside
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -376,9 +398,26 @@ export function buildShell(skeleton, opts) {
     wallMm,
     scale: s,
   };
-  const shaper = opts.form !== false && smoothActive && (!through || depth === "hollow")
-    ? smoothShaper(skeleton, frames, shaperOpts)
-    : null;
+  const formWanted = opts.form !== false && smoothActive && (!through || depth === "hollow");
+  const memory = opts.throughMemory ?? createThroughMemory();
+  /**
+   * The shell for a Smooth whose form does not take the Through holes:
+   * the one built at the setting it is held at, or the fillet path's at
+   * the Smooth asked for where no setting does (`held` 0).
+   */
+  const throughHeld = (held, asked) => {
+    if (!(held > 0)) {
+      return buildShell(skeleton, { ...opts, soften: asked, formHold: undefined, form: false, formFallback: "through" });
+    }
+    if (memory.held?.setting === held) return memory.held.solid;
+    return buildShell(skeleton, { ...opts, soften: held, formHold: { asked } });
+  };
+  // A Smooth an earlier build found the holes not to fit: straight to what
+  // that build ended on, with nothing laid out here.
+  if (formWanted && through && !opts.formHold && memory.holds.has(soften)) {
+    return throughHeld(memory.holds.get(soften), soften);
+  }
+  const shaper = formWanted ? smoothShaper(skeleton, frames, shaperOpts) : null;
   const stage2Active = !shaper && (roundingActive || smoothActive);
   // Even walls under an inner form: the inner skin is laid out on the outer
   // skin's own rays (each face a copy drawn in toward the centre), not by
@@ -907,11 +946,10 @@ export function buildShell(skeleton, opts) {
    * form standing over the face's plane above an opening, or two holes
    * that would run together on the outer skin. Nothing here reads the
    * laid-out shell, so a form for another Smooth can be asked as well
-   * (`throughHold`). The openings that stood in the way are left in
-   * `throughBlocked` and looked at first the next time: a form that fails
-   * on them again is found out without the rest.
+   * (`throughHold`). The openings that stood in the way are remembered
+   * (`memory.blocked`) and looked at first the next time: a form that
+   * fails on them again is found out without the rest.
    */
-  let throughBlocked = [];
   const throughPlan = (form) => {
     const fine = 0.25 * wallMm;
     let far = 0;
@@ -1110,10 +1148,10 @@ export function buildShell(skeleton, opts) {
 
     const made = new Map();
     const blockedBy = (...jobs) => {
-      throughBlocked = jobs;
+      memory.blocked = jobs.map((job) => job.fi);
       return null;
     };
-    const first = throughBlocked;
+    const first = memory.blocked.map((fi) => throughJobs.find((job) => job.fi === fi)).filter(Boolean);
     for (const job of [...first, ...throughJobs]) {
       if (made.has(job)) continue;
       const plan = planOf(job);
@@ -1159,14 +1197,21 @@ export function buildShell(skeleton, opts) {
    * that fits ends on the same shape, and the shape stands still while
    * Smooth is raised further. (Holes can fit again a little past where
    * they first do not, since a cutter's depth goes in steps: the search
-   * may end on such a setting, never over the one asked for.)
+   * may end on such a setting, never over the one asked for.) What each
+   * setting tried came to is remembered, for the next Smooth asked for.
    */
   const throughHold = () => {
+    const fitsAt = (setting) => {
+      if (!memory.fits.has(setting)) {
+        const form = smoothShaper(skeleton, frames, { ...shaperOpts, smoothFrac: setting / 100 });
+        memory.fits.set(setting, Boolean(throughPlan(form)));
+      }
+      return memory.fits.get(setting);
+    };
     let lo = 0, hi = 100;
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
-      const form = mid < soften ? smoothShaper(skeleton, frames, { ...shaperOpts, smoothFrac: mid / 100 }) : null;
-      if (form && throughPlan(form)) lo = mid;
+      if (mid < soften && fitsAt(mid)) lo = mid;
       else hi = mid;
     }
     return lo;
@@ -2200,12 +2245,11 @@ export function buildShell(skeleton, opts) {
   // does the fillet path build it, at the Smooth asked for.
   if (shaper && throughJobs.length) {
     const plans = throughPlan(shaper);
+    memory.fits.set(soften, Boolean(plans));
     if (!plans) {
-      const asked = opts.formHold?.asked ?? soften;
       const held = throughHold();
-      return held > 0
-        ? buildShell(skeleton, { ...opts, soften: held, formHold: { asked } })
-        : buildShell(skeleton, { ...opts, soften: asked, formHold: undefined, form: false, formFallback: "through" });
+      if (!opts.formHold) memory.holds.set(soften, held);
+      return throughHeld(held, opts.formHold?.asked ?? soften);
     }
     throughCut(plans);
   }
@@ -2240,6 +2284,8 @@ export function buildShell(skeleton, opts) {
   let indices = new Uint32Array(outTris);
   let triFaces = new Uint32Array(faceIds);
   let looseDropped = 0, looseVolume = 0;
+  /** The form's shell stands only because the fillet path could not build the Smooth asked for. */
+  let stoodUncounted = false;
   if (through) {
     ({ positions, indices, faceIds: triFaces, dropped: looseDropped, droppedVolume: looseVolume } =
       subtractAll({ positions, indices, faceIds: triFaces }, cutters, { keepLargest: breakOut }));
@@ -2258,6 +2304,7 @@ export function buildShell(skeleton, opts) {
           });
         } catch {
           // It cannot: the form's shell stands.
+          stoodUncounted = true;
         }
       }
     }
@@ -2265,7 +2312,7 @@ export function buildShell(skeleton, opts) {
   const mesh = toMesh(positions, indices, triFaces);
   const inv = assertMeshInvariants(mesh);
 
-  return {
+  const solid = {
     mesh,
     info: {
       inradiusMm: inradius,
@@ -2358,6 +2405,10 @@ export function buildShell(skeleton, opts) {
       watertight: inv.ok,
     },
   };
+  // Held under the Smooth asked for, and nothing in it came of that Smooth:
+  // every Smooth held at this setting has this shell.
+  if (shaper && opts.formHold && !stoodUncounted) memory.held = { setting: soften, solid };
+  return solid;
 }
 
 /** {min,max} over per-face values, or nulls when there are no openings. */

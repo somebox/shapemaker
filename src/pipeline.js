@@ -10,7 +10,7 @@
 import { BASES, isKnownBase } from "./bases.js";
 import { hullToSkeleton, MERGE_POLICY_ID, MERGE_SKIP_ID } from "./hull.js";
 import { edgeList, assertStarShaped } from "./skeleton.js";
-import { buildShell, OPENING_GENERATORS } from "./solid/shell.js";
+import { buildShell, createThroughMemory, OPENING_GENERATORS } from "./solid/shell.js";
 import { validationError } from "./validate.js";
 import { DEFAULT_STATE } from "./schema.js";
 import { jitterPoints } from "./points/jitter.js";
@@ -171,6 +171,10 @@ function createPipeline() {
   const points = new Map();
   const hulls = new Map();
   const solids = new Map();
+  // What the solids of one shape found out about its Through holes on
+  // Smooth's form, kept under the solid's key without Smooth: the next
+  // Smooth on the same shape starts from it (createThroughMemory).
+  const throughMemories = new Map();
 
   // LRU: a hit re-inserts the key so the most-recently-used entry survives
   // eviction (Map preserves insertion order; delete+set refreshes it).
@@ -229,7 +233,7 @@ function createPipeline() {
 
       const roundingMm = state.roundingMm ?? 0;
       const shellSoften = (state.subdiv ?? 0) > 0 ? 0 : (state.soften ?? 0);
-      const solidKey = JSON.stringify({
+      const solidParams = {
         hullKey,
         circumdiameterMm: state.circumdiameterMm,
         wallMm: state.wallMm,
@@ -245,11 +249,17 @@ function createPipeline() {
         breakOut: state.breakOut ?? DEFAULT_STATE.breakOut,
         wallMode: state.wallMode ?? DEFAULT_STATE.wallMode,
         depth: state.depth,
-      });
+      };
+      const solidKey = JSON.stringify(solidParams);
 
       const { skeleton, solid } = remember(solids, solidKey, () => {
         const R = state.circumdiameterMm / 2;
         const skeleton = scaleSkeleton(unitSkeleton, R);
+        const throughMemory = remember(
+          throughMemories,
+          JSON.stringify({ ...solidParams, soften: undefined }),
+          createThroughMemory,
+        );
         const solid = buildShell(skeleton, {
           wallMm: state.wallMm,
           borderMm: state.borderMm,
@@ -265,6 +275,7 @@ function createPipeline() {
           openingAxis: state.openingAxis ?? DEFAULT_STATE.openingAxis,
           breakOut: state.breakOut ?? DEFAULT_STATE.breakOut,
           wallMode: state.wallMode ?? DEFAULT_STATE.wallMode,
+          throughMemory,
         });
         return { skeleton, solid };
       });
@@ -276,6 +287,7 @@ function createPipeline() {
       points.clear();
       hulls.clear();
       solids.clear();
+      throughMemories.clear();
     },
   };
 }

@@ -320,6 +320,52 @@ describe("Through openings on a Smooth form", () => {
     }
   });
 
+  it("answers a Smooth past the limit from what earlier builds of the shape found", () => {
+    // Holding a cube at Smooth 100 tries a handful of forms. The pipeline
+    // keeps what they came to under everything but Smooth.
+    const state = (soften, more = {}) => ({ ...DEFAULT_STATE, openingAxis: "through", base: "cube", soften, ...more });
+    const bytes = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+    const sameBytes = (a, b) => bytes(a).equals(bytes(b));
+    clearPipelineCache();
+    const first = runPipeline(state(100)).solid;
+    const held = first.info.formHoldSmooth;
+    assert.ok(held > 0);
+    // Every Smooth held at that setting has the very shell built for the first:
+    // one never asked for, and one the solids' own two slots have let go of.
+    for (const soften of [95, held + 1, 99, 100]) {
+      assert.equal(runPipeline(state(soften)).solid, first, `Smooth ${soften}`);
+    }
+    // A Smooth that fits is built as ever, and another wall is another shape.
+    assert.equal(runPipeline(state(held - 1)).solid.info.formHoldSmooth, null);
+    assert.notEqual(runPipeline(state(100, { wallMm: DEFAULT_STATE.wallMm + 0.2 })).solid, first);
+
+    // Nothing kept changes a build: each is the one a fresh start gives. So
+    // too where the held form is given up for the fillet (see the count
+    // below), and where the holes fit again past the limit (a tetrahedron).
+    const dimpled = {
+      base: "tetrahedron", spike: 0.6, wallMode: "scaled", wallMm: 0.8, roundingMm: 1.5,
+      borderFraction: 0.2, filletMm: 0, edgeDiv: 4,
+    };
+    for (const [more, settings] of [
+      [{}, [100, 93, held, 50]],
+      [{ base: "tetrahedron" }, [100, 66, 68, 67]],
+      [dimpled, [80, 46, 70]],
+    ]) {
+      clearPipelineCache();
+      const warm = settings.map((soften) => runPipeline(state(soften, more)).solid);
+      settings.forEach((soften, k) => {
+        clearPipelineCache();
+        const cold = runPipeline(state(soften, more)).solid;
+        const what = `${more.base ?? "cube"} at Smooth ${soften}`;
+        assert.ok(sameBytes(warm[k].mesh.positions, cold.mesh.positions), what);
+        assert.ok(sameBytes(warm[k].mesh.indices, cold.mesh.indices), what);
+        assert.equal(warm[k].info.formHoldSmooth, cold.info.formHoldSmooth, what);
+        assert.equal(warm[k].info.formFallback, cold.info.formFallback, what);
+      });
+    }
+    clearPipelineCache();
+  });
+
   it("keeps the fillet where no form takes the holes, and says so", () => {
     // Holes 0.3 mm from a cube's edges are closer to each other than the
     // gap they keep on a form, at any Smooth.
