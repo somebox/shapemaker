@@ -1234,8 +1234,9 @@ export function buildShell(skeleton, opts) {
   const throughHold = () => {
     const fitsAt = (setting) => {
       if (!memory.fits.has(setting)) {
+        // (A setting whose form cannot be built takes no holes either.)
         const form = makeShaper({ ...shaperOpts, smoothFrac: setting / 100 });
-        memory.fits.set(setting, Boolean(throughPlan(form)));
+        memory.fits.set(setting, Boolean(form && throughPlan(form)));
       }
       return memory.fits.get(setting);
     };

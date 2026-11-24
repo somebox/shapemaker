@@ -380,6 +380,21 @@ describe("Through openings on a Smooth form", () => {
     assert.equal(topology(r.mesh).bodies, 1);
   });
 
+  it("passes over a setting whose form cannot be built when it looks for one that takes the holes", () => {
+    // The search for a setting to hold Smooth at builds a form for each
+    // one it tries. On this distorted star some of those cannot be built,
+    // and the build stopped there ("Cannot read properties of null").
+    const state = {
+      base: "icosahedron", seed: 484, spike: Math.sqrt(3), jitter: 8, jitterMode: "surface", soften: 100,
+      wallMode: "scaled", wallMm: 0.8, roundingMm: 0, borderFraction: 0.2, filletMm: 1.5,
+    };
+    const r = build(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.equal(r.metrics.formRadiusMm, null);
+    assert.match(r.validation.warnings.find((w) => w.key === "soften").message, /^Smooth rounds only the edges/);
+    assert.equal(topology(r.mesh).bodies, 1);
+  });
+
   it("keeps the fillet where a form's holes do not come out one to an opening, and says so", () => {
     // The count is the one the tests here make.
     const cube = build({ base: "cube", soften: 40 });

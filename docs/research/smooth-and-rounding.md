@@ -2142,5 +2142,7 @@ sides, where the fan's rule leaves rings out.
   properties of null"): `throughHold` asks `throughPlan` about a setting
   whose form could not be built. An icosahedron, seed 484, Spike √3,
   Distort 8 Surface, Smooth 100, Through sides, Scaled, Wall 0.8, Border
-  20%, Fillet 1.5.
+  20%, Fillet 1.5. *Fixed in the commit after: such a setting takes no
+  holes, and the search passes over it. The shape builds on the fillet
+  pass, as no setting's form takes its holes.*
 - **The crossing of 15.5** is as it was.
