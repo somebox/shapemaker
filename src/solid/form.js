@@ -540,17 +540,43 @@ const SHARP_MAX = 4;
  * A cone's window starts this far (rad) outside its spike's own corners.
  * It is checked on its edge and widened by the factor, plus the pad, until
  * the cone holds no weight there, looking along this many directions round
- * the axis besides those toward the spike's corners and edge middles.
+ * the axis besides those toward the spike's corners and edge middles. An
+ * edge that passes is looked at again along `WINDOW_SPOKES_FINE`
+ * directions: a cone can hold weight on a stretch a degree or two long
+ * (beside a shallow valley, between two of the first directions), and the
+ * surface steps where a window ends on one.
  */
 const WINDOW_PAD = 0.02;
 const WINDOW_MARGIN = 1.05;
 const WINDOW_SPOKES = 48;
+const WINDOW_SPOKES_FINE = 360;
+
+/**
+ * A step in the surface where a cone's window ends that counts as none, as
+ * a share of the solid's size (under 0.1 mm on a 100 mm shape): for a cone
+ * that holds weight on the edge of every window it could have. Past this
+ * the form stands only where it would have stood by the looser check the
+ * windows had before (`windowsOf` in {@link spikedForms}).
+ */
+const WINDOW_STEP_MOST = 2e-3;
 
 /**
  * How far under the body a cone is held away from its spike, as a share of
  * its blend width: just past half, where it drops out of the blend.
  */
 const LOWER = 0.525;
+
+/**
+ * How far under a valley line the body's plane lies where one of the
+ * valley's two spikes has a blend and the other has none, as a share of
+ * that blend's width. The spike with none is as hard as the body, and its
+ * face carried on under the other spike is what the valley is filled from.
+ * The plane that halves the valley stands over that face there, and where
+ * the two meet the surface would crease, under the fill. A quarter of the
+ * width down, they meet where the blending spike has all the weight; a
+ * little more, to be past it.
+ */
+const VALLEY_UNDER = 0.3;
 
 /**
  * A spiked solid read as its spikes: a convex base with a pyramid standing
@@ -1001,8 +1027,18 @@ export function blendedForm(body, cones, radius, field = null) {
  * clears the ball that rounds the cone's tip (a tall spike stands through
  * its neighbours' valley planes, and its cone runs under them unaided).
  * Where the cone would then rise through a neighbour's face, that face
- * bounds it, moved in by the whole blend width. The window is checked on
- * its edge and widened until the cone holds no weight there.
+ * bounds it, moved in by the whole blend width. The windows are checked
+ * on their edges and widened until each cone holds no weight there
+ * (`windowsOf` below).
+ *
+ * A spike with a base edge that is no valley has no blend: it is hard, as
+ * the body is, and hard parts meet in creases where they cross. So they
+ * are kept from crossing. At a valley between a hard spike and one that
+ * blends, the body's plane lies under the valley line ({@link
+ * VALLEY_UNDER}), and so do the planes that bound other cones there. Two
+ * hard cones that share a ridge are bounded by the same faces round its
+ * ends, each by the other's faces along its valleys, and are one surface
+ * over the ridge. (A valley between two hard spikes stays sharp.)
  *
  * @param {NonNullable<ReturnType<typeof spikeParts>>} parts
  * @param {{ normal: number[], inradius: number }[]} frames
@@ -1016,20 +1052,13 @@ export function spikedForms(parts, frames, R, blendR = R) {
   const { spikes, edges } = parts;
   const positions = (v, k) => parts.points[v * 3 + k];
   const flank = (fi, drop = 0) => ({ n: frames[fi].normal, d: frames[fi].inradius - drop });
-  const bodyPlanes = [];
   let nearest = Infinity;
-  for (const e of edges) {
-    if (e.valley) {
-      bodyPlanes.push({ n: e.n, d: e.d });
-      nearest = Math.min(nearest, e.d);
-    } else {
-      bodyPlanes.push(flank(e.faces[0]), flank(e.faces[1]));
-    }
-  }
+  for (const e of edges) if (e.valley) nearest = Math.min(nearest, e.d);
   for (const fr of frames) nearest = Math.min(nearest, fr.inradius);
-  const body = insetBody(bodyPlanes, R);
   // The blend is as wide as each spike's shallowest valley allows: none
-  // where a base edge is no valley at all, so flat faces stay flat.
+  // where a base edge is no valley at all, so flat faces stay flat. Such a
+  // spike's cone is as hard as the body.
+  const hard = spikes.map((s) => s.edges.some((ei) => !edges[ei].valley));
   const kappa = spikes.map((s) => {
     let sharp = Infinity;
     for (const ei of s.edges) sharp = Math.min(sharp, edges[ei].valley ? edges[ei].sharp : 0);
@@ -1044,6 +1073,32 @@ export function spikedForms(parts, frames, R, blendR = R) {
     for (let i = 0; i < kappa.length; i++) kappa[i] *= k;
   }
   const widest = Math.max(0, ...kappa);
+  /** How far under its line the body's plane lies at a valley edge ({@link VALLEY_UNDER}). */
+  let sink = VALLEY_UNDER;
+  const under = (e) => {
+    const [p, q] = e.spikes;
+    return hard[p] === hard[q] ? 0 : sink * kappa[hard[p] ? q : p];
+  };
+  const bodyOf = () => {
+    const planes = [];
+    for (const e of edges) {
+      if (e.valley) planes.push({ n: e.n, d: e.d - under(e) });
+      else planes.push(flank(e.faces[0]), flank(e.faces[1]));
+    }
+    return insetBody(planes, R);
+  };
+  let body;
+  try {
+    body = bodyOf();
+  } catch {
+    // Near the largest radius the inset body is a fraction of a millimetre
+    // across, and the hull behind it can fail on one set of planes and not
+    // on another a hair away (see `smoothShaper`). There the blends have
+    // all but closed and the planes have next to nowhere to sink to: the
+    // body with its planes on the valley lines.
+    sink = 0;
+    body = bodyOf();
+  }
   const slack = 1e-9 * body.size;
   const cones = spikes.map((s, si) => {
     const drop = LOWER * kappa[si];
@@ -1054,9 +1109,32 @@ export function spikedForms(parts, frames, R, blendR = R) {
     /** Base edges whose valley plane bounds this cone. */
     const rimmed = new Set();
     for (const o of s.rims) {
-      if (!clears(o, drop)) continue;
       const e = edges[o.edge];
-      planes.push({ n: e.n, d: e.d - drop });
+      const [p, q] = e.spikes;
+      if (hard[si] && hard[p] !== hard[q]) {
+        // A valley between a spike that blends and a hard one this spike
+        // shares a ridge with. The two hard spikes have no blend, so over
+        // the ridge and round its ends their cones have to be one
+        // surface: bounded there by the same planes. The other cone has
+        // its own face along this valley, carried on under the blending
+        // spike. So that face bounds this cone too, as it stands. (The
+        // plane through the valley line would cut this cone at the
+        // ridge's end and not the other, and at the largest radius, where
+        // the blends close, it stands over that face under the blending
+        // spike.) Not where the face would cut this spike itself.
+        const h = hard[p] ? 0 : 1, fi = e.faces[h];
+        const shares = s.edges.some((ei) => !edges[ei].valley && edges[ei].spikes.includes(e.spikes[h]));
+        const f = shares ? s.others.find((x) => x.face === fi) : null;
+        if (f && clears(f, drop) && s.points.every((pt) => dot(frames[fi].normal, pt) <= frames[fi].inradius + slack)) {
+          planes.push(flank(fi, drop));
+          rimmed.add(o.edge);
+          continue;
+        }
+      }
+      // Otherwise the plane the body has there, moved in.
+      const by = drop + under(e);
+      if (!clears(o, by)) continue;
+      planes.push({ n: e.n, d: e.d - by });
       rimmed.add(o.edge);
     }
     for (const o of s.others) {
@@ -1117,40 +1195,178 @@ export function spikedForms(parts, frames, R, blendR = R) {
       const a = (2 * Math.PI * k) / WINDOW_SPOKES, c = Math.cos(a) / ul, sn = Math.sin(a) / ul;
       spokes.push([0, 1, 2].map((q) => c * u[q] + sn * w[q]));
     }
-    return { K: insetBody(planes, R), kappa: kappa[si], axis: s.axis, near: [...s.near], reach, guess, spokes };
-  });
-  /**
-   * The cone's window among one set of forms: from just outside its own
-   * corners, widened until the cone holds no weight anywhere on the
-   * window's edge. It holds none where
-   * its exit plus half its blend width is no more than the water level of
-   * the blend, and that level is at least the body's exit and at least
-   * any other cone's exit less half that cone's blend width.
-   */
-  const windowOf = (bodyForm, forms, ci) => {
-    const c = cones[ci], coneForm = forms[ci];
-    let angle = c.guess;
-    for (let tries = 0; tries < 48; tries++) {
-      const ca = Math.cos(angle), sa = Math.sin(angle);
-      let clear = true;
-      for (let k = 0; k < c.spokes.length && clear; k++) {
-        const t = c.spokes[k];
-        const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
-        const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * c.kappa;
-        if (brim <= bodyForm.exit(dx, dy, dz, bodyForm.last)) continue;
-        clear = false;
-        for (const g of c.near) {
-          if (brim <= forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * cones[g].kappa) {
-            clear = true;
-            break;
-          }
-        }
-      }
-      if (clear) return angle;
-      if (angle >= c.reach) break;
-      angle = Math.min(c.reach, WINDOW_MARGIN * angle + WINDOW_PAD);
+    const fine = [];
+    for (let k = 0; k < WINDOW_SPOKES_FINE; k++) {
+      const a = (2 * Math.PI * (k + 0.5)) / WINDOW_SPOKES_FINE, c = Math.cos(a) / ul, sn = Math.sin(a) / ul;
+      fine.push([0, 1, 2].map((q) => c * u[q] + sn * w[q]));
     }
-    throw new Error("form: a spike's cone does not drop out of the blend among its neighbours");
+    return {
+      K: insetBody(planes, R), kappa: kappa[si], axis: s.axis, near: [...s.near], reach, guess, spokes, fine,
+      /** The cones whose window can hold a ray this one's window holds, nearest first. */
+      around: [],
+    };
+  });
+  for (let a = 0; a < cones.length; a++) {
+    const list = [];
+    for (let b = 0; b < cones.length; b++) {
+      if (b === a) continue;
+      const apart = Math.acos(Math.max(-1, Math.min(1, dot(cones[a].axis, cones[b].axis))));
+      if (apart <= cones[a].reach + cones[b].reach) list.push({ b, apart });
+    }
+    list.sort((p, q) => p.apart - q.apart || p.b - q.b);
+    cones[a].around = list.map((o) => o.b);
+  }
+  /**
+   * The cones' windows among one set of forms: each from just outside its
+   * spike's own corners, widened until the cone holds no weight anywhere
+   * on the window's edge. It holds none where its exit plus half its blend
+   * width is no more than the water level of the blend, and that level is
+   * at least the body's exit and at least the exit of any other cone that
+   * is asked there, less half that cone's blend width.
+   *
+   * Asked there: a cone outside its own window is not, and holds nothing
+   * up. So the windows are found one after another, each among the others
+   * as they stand so far (every cone is asked over its own spike from the
+   * start). They only widen, and what one cone's window was found to rest
+   * on stays where it was.
+   *
+   * On an irregular solid a cone can hold a little weight on its window's
+   * edge at every size (a wide, flat spike's cone stands a few hundredths
+   * of a millimetre into the blend just outside its own corners, and
+   * further in the wider its window). Such a cone gets the size at which
+   * the surface steps least there.
+   *
+   * Where that step is more than {@link WINDOW_STEP_MOST} the form is
+   * refused, unless the cone passes the check the windows had before: at
+   * some size, along the first directions, under the body or under the
+   * cone of a spike it shares a corner with, asked there or not. A form
+   * that stands by that check alone has a step on a window's edge. It had
+   * it before, unseen, and refused, such a shape goes to the fillet pass,
+   * which crosses on the ones the sweep found.
+   * @returns {{ angles: number[], step: number }} step: the most the
+   *   surface steps on the edge of any window, in mm
+   */
+  const windowsOf = (bodyForm, forms) => {
+    const angles = cones.map((c) => c.guess);
+    const cosOf = angles.map((a) => Math.cos(a));
+    /**
+     * The most the surface would step on the edge of a window of this size
+     * for cone ci, looking along `dirs` (0: the cone holds no weight
+     * there). With `first`, the first step found; with `cap`, the first
+     * one over it.
+     */
+    const stepOn = (ci, angle, dirs, first, cap = Infinity) => {
+      const c = cones[ci], coneForm = forms[ci];
+      const ca = Math.cos(angle), sa = Math.sin(angle);
+      let most = 0;
+      for (let k = 0; k < dirs.length; k++) {
+        const t = dirs[k];
+        const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
+        // (Level with the body or a neighbour counts: hard cones are one
+        // surface with them where the same planes bound both.)
+        const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * c.kappa - slack;
+        let level = bodyForm.exit(dx, dy, dz, bodyForm.last);
+        if (brim <= level) continue;
+        for (let k2 = 0; k2 < c.around.length && brim > level; k2++) {
+          const g = c.around[k2], ax = cones[g].axis;
+          if (dx * ax[0] + dy * ax[1] + dz * ax[2] < cosOf[g]) continue;
+          level = Math.max(level, forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * cones[g].kappa);
+        }
+        if (brim <= level) continue;
+        // A cone whose brim stands e over the level raises the surface by
+        // e²/2κ while it shares the weight, and by e − κ/2 once it has all.
+        const e = brim - level;
+        most = Math.max(most, e < c.kappa ? (e * e) / (2 * c.kappa) : e - 0.5 * c.kappa);
+        if (first || most > cap) return most;
+      }
+      return most;
+    };
+    /**
+     * The window for cone ci among the others as they stand: the first
+     * size from `from` up on whose edge it holds no weight, or the size at
+     * which the surface steps least there.
+     */
+    const fit = (ci, from) => {
+      const c = cones[ci];
+      /** @type {null | { angle: number, step: number }} */
+      let best = null;
+      let angle = from;
+      const sizes = [];
+      for (let tries = 0; tries < 48; tries++) {
+        sizes.push(angle);
+        if (stepOn(ci, angle, c.spokes, true) === 0) {
+          const fine = stepOn(ci, angle, c.fine, false);
+          if (!best || fine < best.step) best = { angle, step: fine };
+          if (fine === 0) break;
+        }
+        if (angle >= c.reach) break;
+        angle = Math.min(c.reach, WINDOW_MARGIN * angle + WINDOW_PAD);
+      }
+      if (best) return best;
+      // No size passes even the first directions: the least step of all
+      // the sizes. Where the cone does not pass the check the windows had
+      // before, only a step that counts as none will do, and a size is
+      // dropped at the first step over that.
+      const most = restsOnNeighbours(ci) ? Infinity : WINDOW_STEP_MOST * body.size;
+      for (const size of sizes) {
+        let step = stepOn(ci, size, c.spokes, false, most);
+        if (step <= most) step = Math.max(step, stepOn(ci, size, c.fine, false, most));
+        if (step <= most && (!best || step < best.step)) best = { angle: size, step };
+      }
+      if (!best) refuse();
+      return best;
+    };
+    const refuse = () => {
+      throw new Error("form: a spike's cone does not drop out of the blend among its neighbours");
+    };
+    /** The check the windows had before (see above), once for each cone. */
+    const rests = new Map();
+    const restsOnNeighbours = (ci) => {
+      if (!rests.has(ci)) rests.set(ci, restsNow(ci));
+      return rests.get(ci);
+    };
+    const restsNow = (ci) => {
+      const c = cones[ci], coneForm = forms[ci];
+      for (let angle = c.guess, tries = 0; tries < 48; tries++) {
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        let clear = true;
+        for (let k = 0; k < c.spokes.length && clear; k++) {
+          const t = c.spokes[k];
+          const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
+          const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * c.kappa - slack;
+          if (brim <= bodyForm.exit(dx, dy, dz, bodyForm.last)) continue;
+          clear = c.near.some((g) => brim <= forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * cones[g].kappa);
+        }
+        if (clear) return true;
+        if (angle >= c.reach) break;
+        angle = Math.min(c.reach, WINDOW_MARGIN * angle + WINDOW_PAD);
+      }
+      return false;
+    };
+    const steps = new Float64Array(cones.length);
+    const set = (ci, { angle, step }) => {
+      const wider = angle > angles[ci];
+      angles[ci] = angle;
+      cosOf[ci] = Math.cos(angle);
+      steps[ci] = step;
+      return wider;
+    };
+    for (let ci = 0; ci < cones.length; ci++) set(ci, fit(ci, cones[ci].guess));
+    // A cone found to step was looked at before the cones after it had
+    // their windows, and may rest on one of those: it is looked at again,
+    // from the size it has (others may rest on it), until none widens.
+    for (let pass = 0, wider = true; wider && pass < 8; pass++) {
+      wider = false;
+      for (let ci = 0; ci < cones.length; ci++) {
+        if (steps[ci] > 0 && set(ci, fit(ci, angles[ci]))) wider = true;
+      }
+    }
+    let step = 0;
+    for (let ci = 0; ci < cones.length; ci++) step = Math.max(step, steps[ci]);
+    for (let ci = 0; ci < cones.length; ci++) {
+      if (steps[ci] > WINDOW_STEP_MOST * body.size && !restsOnNeighbours(ci)) refuse();
+    }
+    return { angles, step };
   };
   return {
     size: body.size,
@@ -1159,14 +1375,18 @@ export function spikedForms(parts, frames, R, blendR = R) {
     form: (r, widen = 1) => {
       const bodyForm = ballForm(body, r);
       const forms = cones.map((c) => ballForm(c.K, r));
-      return blendedForm(
+      const { angles, step } = windowsOf(bodyForm, forms);
+      const form = blendedForm(
         bodyForm,
         cones.map((c, ci) => ({
           form: forms[ci], kappa: c.kappa, axis: c.axis,
-          cosWindow: Math.cos(Math.min(Math.PI, widen * windowOf(bodyForm, forms, ci))),
+          cosWindow: Math.cos(Math.min(Math.PI, widen * angles[ci])),
         })),
         r > 1e-9 * body.size ? r : 0,
       );
+      /** The most the surface steps where a cone's window ends, in mm (diagnostics, tests). */
+      form.windowStep = step;
+      return form;
     },
   };
 }

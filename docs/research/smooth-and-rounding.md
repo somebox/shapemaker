@@ -579,8 +579,8 @@ exactly, so flat faces stay flat and rounded tips keep the ball's radius.
 Where two cross it is a fillet $\tfrac14\bar\kappa$ deep at the crossing. The
 parts are smooth and the blend depends only on their exits, so the result is
 smooth everywhere: there is no crease for a mesh edge to miss. (Not on every
-solid: parts with no blend, and windows that end too soon, leave creases on
-truncated spiked solids. Section 16.)
+solid as first built: parts with no blend, and windows that ended too soon,
+left creases on truncated spiked solids. Sections 16 and 17.)
 
 **Blend width.** $\kappa = 2R\tan^2(\psi/2)$ for a valley whose faces'
 normals are $\psi$ apart, taking each spike's shallowest valley. That makes
@@ -2107,7 +2107,8 @@ sides, where the fan's rule leaves rings out.
 
 ### 16.5 Not done
 
-- **The creases.** Stepping 2·10⁻⁵ rad at random over a form, three
+- **The creases.** *Removed in section 17, but for a valley between two
+  spikes with no blend.* Stepping 2·10⁻⁵ rad at random over a form, three
   million steps:
 
   | Solid (Truncate 40, Spike 1.3) | Smooth | Steps that jump | Most |
@@ -2123,15 +2124,16 @@ sides, where the fan's rule leaves rings out.
   weight where its window ends, so the skin steps there, by up to 0.025
   mm at Smooth 40. Section 8 checks a window's edge along 48 directions
   and toward the spike's corners and edge middles.
-- **Truncated spiked solids at high Smooth.** The cube of 15.5 at Smooth
-  100 crosses in 852 places with Straight sides (1,123 before) and 528
+- **Truncated spiked solids at high Smooth.** *Sound since section 17.*
+  The cube of 15.5 at Smooth 100 crosses in 852 places with Straight sides (1,123 before) and 528
   with Tapered (870). The two sweep states that stopped and now cross are
   truncated spiked solids as well: on a dodecahedron (Truncate 40, Spike
   1.1, Smooth 100, Straight) rim roundovers come through the outer skin.
   At Smooth 40 that shape is sound.
 - **Crossings on spiked and dimpled forms at large:** 22 of the sweep's
   447 builds, 20 of them before.
-- **"degenerate triangle" on the fillet pass,** twice in the sweep: three
+- **"degenerate triangle" on the fillet pass,** twice in the sweep (*the
+  first of the two builds on a form since section 17*): three
   vertices of one triangle on a line, on shapes with no form (an
   octahedron, seed 4483, Truncate 40, Spike 1.3, Distort 20 Surface,
   Smooth 20, Straight, Wall 0.8, Rounding 1.5, Border 20%, Fillet 0,
@@ -2146,3 +2148,208 @@ sides, where the fan's rule leaves rings out.
   holes, and the search passes over it. The shape builds on the fillet
   pass, as no setting's form takes its holes.*
 - **The crossing of 15.5** is as it was.
+
+
+---
+
+## 17. The spiked form on solids whose spikes are of two kinds
+
+Status: implemented on top of section 16, 2026-11-24. The creases of
+section 16.5 are gone from every regular solid tried. Spikes that share a
+ridge are one surface over it, a valley between a spike with no blend and
+one with a blend has no crease under its fill, and a cone's window ends
+where the cone holds no weight. Two things are left on irregular solids
+(17.5).
+
+### 17.1 Why
+
+Section 16 left the creases in the form. A scan of 23 spiked shapes at
+Smooth 40 and 100 (a million steps of 2·10⁻⁵ rad over each form) found
+them on 11 (truncated solids, a distorted one and a random hull), with
+the surface stepping by up to 1.4 mm at Smooth 100. Those steps are what
+the meshes crossed along (16.5). Three things cause them. Call a spike
+hard when one of its base edges is no valley: it gets no blend (section
+8), so its cone is as hard as the body.
+
+1. **Two hard cones that share a ridge were bounded differently round its
+   ends** (16.1): each by the valley planes of the other's neighbours,
+   which pass through the ridge's ends.
+2. **Between a hard spike and one that blends, the body stood over the
+   hard spike's face.** The valley is filled from that face, carried on
+   under the blending spike. The body's plane there halved the valley, so
+   on the far side of the valley line it stood over the face, and the two
+   met in a crease along the line. It showed through the fill at half
+   weight: 10° to 14° on the truncated cube at Smooth 20 to 40, along
+   every edge between an octagon spike and a triangle one.
+3. **A window could end where its cone still held weight.** Its edge was
+   looked at along 48 directions and toward the spike's corners and edge
+   middles, up to 7.5° apart, and a cone counted as resting on a
+   neighbour's cone wherever that stood higher, whether the neighbour was
+   asked there or not. Beside a shallow valley a cone holds weight on a
+   stretch a degree or two long, and where a window ended on one the
+   surface stepped: by 0.03 mm on a truncated dodecahedron (every cone
+   blended) at Smooth 40 and 0.68 mm at 100.
+
+### 17.2 How
+
+All in `spikedForms`.
+
+- **The body's plane at a valley between a hard spike and one that
+  blends** lies 0.3 of the blend's width under the valley line
+  (`VALLEY_UNDER`). The hard face carried under meets the plane where the
+  blending spike stands 0.6 of its width over it: there that spike has
+  all the weight, and the crease is under it. Where the body cannot be
+  built that way, it keeps its planes on the valley lines.
+- **What holds a third cone down at such a valley** is the body's plane
+  there, moved in as before. One kind of cone is bounded by the hard
+  spike's own face instead, as it stands: a hard cone whose spike shares
+  a ridge with that spike (where the face clears the cone's tip and
+  leaves its spike whole). Two cones that share a ridge are then bounded
+  by the same faces round its ends, and the ball rolls along the ridge.
+- **Windows.** They are found one after another. A cone rests on the body
+  or on any cone that is asked there, as the windows stand so far; every
+  cone is asked over its own spike from the start, and windows only widen.
+  An edge that passes the first directions is looked at along 360 more.
+  A cone found to hold weight is looked at again once every cone has a
+  window.
+- **A cone that holds weight at every size** gets the size at which the
+  surface steps least, and the form reports that step (`windowStep`).
+  Past 0.002 of the solid's size the form is refused, unless the cone
+  passes the check the windows had before (17.4).
+
+### 17.3 Measured (Ø100)
+
+**The scan** (creases found in a million steps; in brackets the largest
+jump of the normal, and of the surface where over a micrometre):
+
+| | Smooth 40, before | after | Smooth 100, before | after |
+|---|---|---|---|---|
+| Cube, Truncate 40, Spike 1.3 | 17 (18.1°, 0.17 mm) | 0 | 23 (14.3°, 1.40 mm) | 0 |
+| Cube, Truncate 20, Spike 1.3 | 14 (28.3°) | 0 | 12 (28.3°) | 0 |
+| Cube, Truncate 40, Spike 1.1 | 17 (7.9°, 0.27 mm) | 0 | 23 (6.3°, 0.99 mm) | 0 |
+| Cube, Truncate 40, Spike 2 | 0 | 0 | 2 (21.5°, 0.16 mm) | 0 |
+| Dodecahedron, Truncate 40, Spike 1.3 | 9 (5.6°, 0.02 mm) | 0 | 15 (20.2°, 0.66 mm) | 0 |
+| Dodecahedron, Truncate 40, Spike 1.1 | 41 (14.7°, 0.18 mm) | 0 | 31 (12.0°, 1.20 mm) | 0 |
+| Dodecahedron, Truncate 15, Spike 1.5 | 0 | 0 | 2 (28.3°, 0.06 mm) | 0 |
+| Tetrahedron, Truncate 20, Spike 1.1 | 7 (5.6°, 0.20 mm) | 0 | 0 | 0 |
+| Cuboctahedron, Truncate 20, Spike 1.3 | 0 | 0 | 8 (27.9°, 1.40 mm) | 0 |
+| Random hull, Spike 1.5 | 1 (1.4°, 0.002 mm) | 1 (1.4°, 0.002 mm) | 0 | 0 |
+| Icosahedron, Distort 15 Both, Spike 1.1 | 25 (43.5°) | 21 (43.5°) | 7 (15.3°) | 11 (16.4°) |
+
+The other twelve shapes have none either way (plain stars, a spiked
+globe, a truncated octahedron and icosahedra, and others). The last two
+rows are what 17.5 leaves.
+
+**On the form itself**, at 0.4 and 0.99 of the largest radius:
+
+| | Before | After |
+|---|---|---|
+| Cube, Truncate 40, Spike 1.3: jump across a ridge | 18.4°, 14.3° | under 0.001° |
+| The same: jump across a valley beside a triangle spike | 13.6°, 0° | under 0.002° |
+| The same: step where a window ends | 0.18, 1.42 mm | under 10⁻⁵ mm |
+| The same at 0.4: the middle of a ridge under the solid's | 0.089 mm | 0.029 mm |
+| Dodecahedron, Truncate 40, Spike 1.3: step | 0.03, 0.68 mm | under 10⁻⁵ mm |
+| Dodecahedron, Truncate 40, Spike 1.1: jump across a ridge | 14.7°, 12.0° | under 0.001° |
+| Cuboctahedron, Truncate 20, Spike 1.3: step | 0.005, 1.35 mm | under 10⁻⁵ mm |
+
+0.029 mm is what a ball of 9.7 mm leaves over a ridge whose faces are
+8.8° apart: it rolls along the ridge now.
+
+**The cube of 15.5 at Smooth 100** crossed in 852 places with Straight
+sides and 528 with Tapered. It builds sound with both, and so do its 16
+variants (16.3).
+
+**The sweep of 16.3** (640 random spiked and dimpled states), against the
+commit before:
+
+| | Before | After |
+|---|---|---|
+| Build | 448 | 449 |
+| On a form | 402 | 407 |
+| Stop with "degenerate triangle" | 2 | 1 |
+| Cross | 22 | 19 |
+| Cross in single precision only | 4 | 1 |
+
+93 states differ, none for the worse: 83 are sound both ways, six lose
+their crossings (the two truncated solids of 16.5 among them, 50 pairs
+or more each), one that stopped builds, on a form (the fillet pass's
+first "degenerate triangle" of 16.5), three cross as they did, and none
+gains a crossing or loses its form. Four gain a form. No dimpled state
+changes. Builds take 4% longer (140 ms at the median for 134): the forms
+themselves take 70% longer to build (417 ms for 245 over the scan's 46),
+most of it the 360 directions.
+
+**The 2,480 states of the earlier sweeps** (section 14.3), built cold by
+both trees: 2,385 build the same bytes, warnings and metrics or are
+refused the same way. Of the 95 that differ, 54 are in the spiked set of
+320, 16 each in the Smooth set of 400 and the Straight set of 320, 9 in
+the Through set of 320, and none in the dimpled, general and focus sets.
+One that stopped with "degenerate triangle" builds, sound, on a form; the
+other 94 built before and build now. None loses its form, and three gain
+one. 90 are sound both ways. One loses all 50 of its crossings with the
+form it gains. Two cross as they did, one of them more: a distorted,
+truncated cuboctahedron with Through sides gains a form, is held at
+Smooth 4 by its holes, and crosses 35 times for 11. And one sound shape
+has a pair crossing in single precision: a distorted, truncated
+octahedron at Smooth 1 (not at Smooth 2, nor at Detail 4 or 20).
+
+`npm test` passes (989), and acceptance passes on 150 STLs.
+
+### 17.4 Decisions and their costs
+
+- **The body sinks under such a valley; it does not take the hard face as
+  its plane.** That was built first, and cleared the same creases. But
+  the hard faces of a distorted solid are not in convex position, and the
+  body bounded by them all sank: on a distorted icosahedron at Smooth 100
+  a cone that had rested on it stood 4.8 mm over it, no longer dropped
+  out of the blend, and the shape lost its form. Sunk by 0.3 of a blend,
+  the body is where it was at Smooth 100, where the blends close.
+- **Which cones a hard spike's valley face bounds.** Those of the hard
+  spikes it shares a ridge with. Narrower (only along the valleys that
+  start at an end of the shared ridge), a truncated dodecahedron kept
+  creases of 5° at Smooth 100: there the blends have closed, the body's
+  plane is on the valley line again, and a hard cone bounded by it stands
+  over the face under the blending spike. Wider (every hard cone near
+  the valley), a cone stood proud of the solid on a distorted
+  cuboctahedron with flat spikes, and the shape lost its form. Wider
+  still (all of a ridge neighbour's faces, tried with the first point),
+  the distorted icosahedron lost its form at every Smooth.
+- **Any cone that is asked may hold a window up,** not only the cones of
+  spikes that share a corner. Each cone looks only at those whose windows
+  can reach its own.
+- **The body falls back to its old planes where the hull behind the sunk
+  ones fails.** Near the largest radius the inset body is a fraction of a
+  millimetre across, and the hull can fail on one set of planes and not
+  on another a hair away. A truncated globe with 794 flat spikes failed
+  at all four radii tried and lost its form. The blends have all but
+  closed there, so the planes had under 0.12 mm to sink.
+- **A stepping form still stands where the old check passes it.** Six of
+  the sweep's 341 spiked forms at Subdivide None step where a window
+  ends: by 0.2 to 0.6 mm on five, and by 1.1 mm on one random hull (2.9
+  mm on its inner skin), measured across the edge. All six stepped
+  before, unseen, by as much or more: one by 2.6 mm for 0.5 now, two by
+  3.6 and 4.1 mm on the inner skin for 0.6 and 0.4. Refused, the four of
+  them that had a form go to the fillet pass, where two cross (49 and 50
+  pairs) and two cross in single precision. With their forms, five of
+  the six build sound and one crosses 11 times, as it did. So the check
+  that let them through still does, and the windows only make the step
+  as small as it can be.
+- **Every form with a hard spike changes,** and so does any whose window
+  moved. In the sweep that is 93 of 407.
+
+### 17.5 Not done
+
+- **A valley between two hard spikes stays sharp.** A spike has one blend
+  width, and it is none if any of its base edges is no valley. On a
+  distorted icosahedron (Spike 1.1, Distort 15 Both, seed 3: 6 such
+  valleys of 37) the normal jumps by up to 44° along them. The scan's
+  regular solids have none. A width for each valley would blend them.
+- **The steps of 17.4,** on irregular hulls whose wide, flat spikes
+  never drop out of the blend. Why they do not was not looked into. A
+  likely cause is a bound such a cone does not get: a neighbour's plane
+  counts only where, moved in, it clears the ball that rounds the cone's
+  tip.
+- **Crossings left in the sweep:** 19 of 449 builds, 11 of them on a form
+  (10 with Straight sides, one with Through) and 8 on the fillet pass.
+- **The other "degenerate triangle" on the fillet pass** (16.5), and the
+  crossing of 15.5.

@@ -239,12 +239,20 @@ Subdivide is None:
   way in. An Even wall's inner skin is a form at every setting (the parts
   inset by the wall, sharp, while $R \le \text{wall}$); the wall is never
   thinner than set and is thicker in the valleys, and the readout gives the
-  range. On a truncated solid, whose spikes are of two kinds, the form is
-  not smooth everywhere: it keeps a crease where two spikes meet over a
-  ridge (no valley, so no blend) and where a cone still counts at the edge
-  of the part of the solid it is asked about, and at high Smooth such a
-  shape's shell can cross itself
-  ([research, section 16](research/smooth-and-rounding.md)).
+  range. A spike with a base edge that is no valley gets no blend, so flat
+  faces stay flat: on a truncated solid these are the spikes on the larger
+  faces, which meet over ridges. Such a ridge is rounded by the ball like
+  any edge (the two spikes' cones are bounded by the same faces round its
+  ends, and are one surface there), and a valley between such a spike and
+  one that blends is filled from the first one's face, carried on under the
+  other. Each cone counts only inside a window round its spike, which ends
+  where the cone holds no weight in the blend. Two things are left on
+  irregular solids. A valley between two spikes that both have a ridge
+  elsewhere has no blend and stays sharp. And where a cone holds weight at
+  every size its window could have, the window ends where the surface
+  steps least: by a few tenths of a millimetre on some random hulls, and
+  by over a millimetre on the odd one
+  ([research, section 17](research/smooth-and-rounding.md)).
   A **dimpled** shape (Spike below every face's own distance) is the mirror
   case: its ridges run along the base edges, a valley runs from each base
   corner down into each pit, and every base corner is a peak. Its form is one

@@ -7,7 +7,7 @@ import { BASES } from "../src/bases.js";
 import { hullToSkeleton } from "../src/hull.js";
 import { faceFrames } from "../src/faceframe.js";
 import { compile } from "../src/compile.js";
-import { clearPipelineCache, hullSkeletonForBase, runPipeline } from "../src/pipeline.js";
+import { clearPipelineCache, hullSkeletonForBase, runPipeline, scaleSkeleton } from "../src/pipeline.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
 import {
@@ -666,49 +666,175 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
-  it("asks for one sample at a crease, not a crowd of them", () => {
-    // A truncated cube's octagon spikes meet over a shallow ridge, and
-    // their cones cross along it with no blend between them: the form's
-    // normal jumps across the cube's mirror planes there. (If the form
-    // stops doing that, this test needs another creased shape.)
-    const { skeleton, frames } = spiked({ base: "cube", truncate: 40, spike: 1.3 });
-    const shaper = smoothShaper(skeleton, frames, {
-      smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
-    });
+  /** Base edges by kind (ridge, or a valley between hard and soft spikes), and a look across each. */
+  const acrossEdges = (skeleton, parts, form, each) => {
+    const hard = parts.spikes.map((sp) => sp.edges.some((ei) => !parts.edges[ei].valley));
     const normalAt = (d) => {
-      shaper.outer.exit(...unitOf(d));
-      return [shaper.outer.nx, shaper.outer.ny, shaper.outer.nz];
+      form.exit(...unitOf(d));
+      return [form.nx, form.ny, form.nz];
     };
-    const c = Math.cos((7.5 * Math.PI) / 180) / Math.SQRT2, sn = Math.sin((7.5 * Math.PI) / 180);
-    const p = normalAt([-c - 1e-7, sn, -c + 1e-7]), q = normalAt([-c + 1e-7, sn, -c - 1e-7]);
-    const jump = (Math.acos(Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])) * 180) / Math.PI;
-    assert.ok(jump > 10, `no crease on the mirror plane: the normal turns ${jump}° across it`);
-    // On the crease the normal is either side's from one look to the next.
-    // Read on it, an edge that runs along it got 65 samples for its 27,
-    // the closest two 0.3 µm apart, and a ray that starts on it two rings
-    // in its first hundredth.
-    let most = 0, closest = Infinity, firstRing = Infinity;
-    for (const [a, b] of skeleton.edges) {
-      const pa = at(skeleton, a), pb = at(skeleton, b);
-      const length = Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]);
-      const us = [0, ...shaper.edgeFractions(pa, pb), 1];
-      most = Math.max(most, us.length - 1);
-      for (let i = 1; i < us.length; i++) closest = Math.min(closest, (us[i] - us[i - 1]) * length);
+    for (const e of parts.edges) {
+      const [p, q] = e.spikes;
+      const kind = !e.valley ? "ridge" : hard[p] && hard[q] ? "hard" : hard[p] || hard[q] ? "mixed" : "soft";
+      const a = at(skeleton, e.a), b = at(skeleton, e.b);
+      // Along the edge, and a little past its two ends.
+      for (let k = -1; k <= 9; k++) {
+        const on = [0, 1, 2].map((c) => a[c] + (k / 8) * (b[c] - a[c]));
+        const side = unitOf([
+          (b[1] - a[1]) * on[2] - (b[2] - a[2]) * on[1],
+          (b[2] - a[2]) * on[0] - (b[0] - a[0]) * on[2],
+          (b[0] - a[0]) * on[1] - (b[1] - a[1]) * on[0],
+        ]);
+        const h = 1e-6 * Math.hypot(...on);
+        const one = normalAt(on.map((x, c) => x + h * side[c])), other = normalAt(on.map((x, c) => x - h * side[c]));
+        const turn = Math.acos(Math.min(1, one[0] * other[0] + one[1] * other[1] + one[2] * other[2]));
+        each(kind, (turn * 180) / Math.PI, e, k);
+      }
     }
-    for (let fi = 0; fi < skeleton.faces.length; fi++) {
-      const o = frames[fi].origin;
-      for (const v of skeleton.faces[fi]) {
-        const from = at(skeleton, v);
-        const length = Math.hypot(o[0] - from[0], o[1] - from[1], o[2] - from[2]);
-        for (const innerSkin of [false, true]) {
-          const { n, frac } = shaper.rings([from], [o], innerSkin);
-          if (n > 1) firstRing = Math.min(firstRing, frac[0] * length);
+  };
+  /** The least distance of the planes a spiked form's radius is measured against. */
+  const nearestPlane = (frames, parts) => {
+    let rEnd = Infinity;
+    for (const fr of frames) rEnd = Math.min(rEnd, fr.inradius);
+    for (const e of parts.edges) if (e.valley) rEnd = Math.min(rEnd, e.d);
+    return rEnd;
+  };
+
+  it("leaves no crease on a truncated solid, whose spikes are of two kinds", () => {
+    // The spikes on the larger faces meet over ridges and get no blend;
+    // those on the cut corners stand in valleys. Before, the cones of two
+    // spikes that share a ridge crossed along it (18° on the cube), the
+    // body stood over a hard spike's face along its valleys (18° again,
+    // under the fill), and windows ended where their cones still held
+    // weight (a step of 1.4 mm on the cube at the largest radius).
+    for (const patch of [
+      { base: "cube", truncate: 40, spike: 1.3 }, { base: "dodecahedron", truncate: 40, spike: 1.1 },
+      { base: "dodecahedron", truncate: 40, spike: 1.3 }, { base: "cuboctahedron", truncate: 20, spike: 1.3 },
+    ]) {
+      const { skeleton, frames, parts } = spiked(patch);
+      for (const share of [0.4, 0.99]) {
+        const R = share * nearestPlane(frames, parts);
+        const form = spikedForms(parts, frames, R).form(R);
+        const label = `${JSON.stringify(patch)} at ${share}`;
+        acrossEdges(skeleton, parts, form, (kind, turn) => {
+          assert.ok(turn < 0.1, `${label}: the normal jumps ${turn}° across a ${kind} base edge`);
+        });
+        assert.equal(form.windowStep, 0, label);
+        // The surface either side of every window's edge.
+        for (const c of form.cones) {
+          const u = unitOf(Math.abs(c.axis[0]) < 0.7 ? [0, c.axis[2], -c.axis[1]] : [c.axis[2], 0, -c.axis[0]]);
+          const w = [c.axis[1] * u[2] - c.axis[2] * u[1], c.axis[2] * u[0] - c.axis[0] * u[2], c.axis[0] * u[1] - c.axis[1] * u[0]];
+          const edge = Math.acos(c.cosWindow);
+          for (let k = 0; k < 720; k++) {
+            const az = (2 * Math.PI * k) / 720;
+            const along = (a) => form.exit(...[0, 1, 2].map((q) => Math.cos(a) * c.axis[q] + Math.sin(a) * (Math.cos(az) * u[q] + Math.sin(az) * w[q])));
+            const step = Math.abs(along(edge - 1e-7) - along(edge + 1e-7));
+            assert.ok(step < 1e-4, `${label}: the surface steps ${step} mm where a window ends`);
+          }
         }
       }
     }
-    assert.ok(most <= 30, `an edge gets ${most} samples`);
-    assert.ok(closest > 1e-3, `two samples ${closest} mm apart`);
-    assert.ok(firstRing > 0.1, `a ring ${firstRing} mm from its ray's start`);
+  });
+
+  it("rolls the ball along a ridge two spikes share", () => {
+    // The cube's octagon spikes meet over ridges 10.8 mm long. Each cone
+    // was bounded by valley planes of the other's neighbours through the
+    // ridge's two ends, which kept a ball of 9.7 mm from rolling along it:
+    // the middle of the ridge lay 0.09 mm under the solid's for 0.03.
+    const { skeleton, frames, parts } = spiked({ base: "cube", truncate: 40, spike: 1.3 });
+    const R = 0.4 * nearestPlane(frames, parts);
+    const form = spikedForms(parts, frames, R).form(R);
+    let ridges = 0;
+    for (const e of parts.edges) {
+      if (e.valley) continue;
+      ridges++;
+      const a = at(skeleton, e.a), b = at(skeleton, e.b);
+      const mid = [0, 1, 2].map((k) => 0.5 * (a[k] + b[k]));
+      const n = frames[e.faces[0]].normal, o = frames[e.faces[1]].normal;
+      const half = 0.5 * Math.acos(n[0] * o[0] + n[1] * o[1] + n[2] * o[2]);
+      const under = Math.hypot(...mid) - form.exit(...unitOf(mid));
+      // (Along the ray, which leans from the ridge's own normal by nothing here.)
+      assert.ok(Math.abs(under - R * (1 / Math.cos(half) - 1)) < 1e-3, `the ridge's middle lies ${under} mm under`);
+    }
+    assert.equal(ridges, 12);
+  });
+
+  it("bounds a cone by a hard neighbour's face only where the two share a ridge", () => {
+    // On this distorted cuboctahedron with flat spikes, a hard cone bounded
+    // by the face of every hard spike near it stood proud of the solid,
+    // and the shape lost its form.
+    clearPipelineCache();
+    const r = compile({
+      base: "cuboctahedron", seed: 2287, spike: 1, truncate: 15, jitter: 8, jitterMode: "both", soften: 100,
+      wallMode: "scaled", wallMm: 0.8, openings: false, depth: "solid",
+    });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+  });
+
+  it("keeps the body where its planes sunk under the valleys cannot be hulled", () => {
+    // At the largest radius this globe's inset body is half a millimetre
+    // across. With its planes sunk under the valleys between hard spikes
+    // and blending ones (by next to nothing there) the hull behind it
+    // failed at every radius tried, and the shape lost its form.
+    // (The skeleton alone: the shell of 2,382 faces is not built.)
+    const skeleton = scaleSkeleton(hullSkeletonForBase("globe", { ...DEFAULT_STATE, base: "globe", seed: 2870, spike: 1, truncate: 40 }), 50);
+    const frames = faceFrames(skeleton), parts = spikeParts(skeleton, frames);
+    assert.equal(parts.spikes.length, 794);
+    const R = 0.99 * nearestPlane(frames, parts);
+    const form = spikedForms(parts, frames, R).form(R);
+    assert.ok(form.windowStep < 0.1, `steps ${form.windowStep} mm`);
+  });
+
+  it("says how far the surface steps where an irregular solid's cone cannot drop out", () => {
+    // A wide, flat spike of this hull stands a little into the blend just
+    // outside its own corners at every window size. It keeps the size that
+    // steps least. (The windows were checked along too few directions to
+    // see it, and the step was there unseen.)
+    const { frames, parts } = spiked({ base: "random", spike: 1.5 });
+    for (const share of [0.1, 0.4]) {
+      const R = share * nearestPlane(frames, parts);
+      const { windowStep } = spikedForms(parts, frames, R).form(R);
+      assert.ok(windowStep > 0 && windowStep < 0.05, `steps ${windowStep} mm at ${share}`);
+    }
+  });
+
+  it("asks for one sample at a crease, not a crowd of them", () => {
+    // A valley between two spikes that both have a ridge elsewhere has no
+    // blend at all: the form keeps a crease along it. (If it stops doing
+    // that, this test needs another creased shape.)
+    const { skeleton, frames, parts } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
+    const shaper = smoothShaper(skeleton, frames, {
+      smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
+    });
+    let crease = 0, elsewhere = 0;
+    acrossEdges(skeleton, parts, shaper.outer, (kind, turn, e, k) => {
+      if (kind === "hard" && k === 4) crease = Math.max(crease, turn);
+      if (kind !== "hard" && k === 4) elsewhere = Math.max(elsewhere, turn);
+    });
+    assert.ok(crease > 20, `no crease along a valley between two hard spikes: ${crease}°`);
+    assert.ok(elsewhere < 1, `the normal jumps ${elsewhere}° across another base edge's middle`);
+    // On a crease the normal is either side's from one look to the next.
+    // Read on it, an edge got 73 samples for its 42.
+    let most = 0;
+    for (const [a, b] of skeleton.edges) most = Math.max(most, shaper.edgeFractions(at(skeleton, a), at(skeleton, b)).length + 1);
+    assert.ok(most <= 55, `an edge gets ${most} samples`);
+  });
+
+  it("builds a truncated solid's spikes with no crossings up to the largest radius", () => {
+    // At Smooth 100 this cube crossed itself in 852 places with Straight
+    // sides and 528 with Tapered, along the steps where windows ended.
+    for (const patch of [{ openingAxis: "normal", roundingMm: 1.5 }, { soften: 70 }, {}]) {
+      clearPipelineCache();
+      const state = { base: "cube", truncate: 40, spike: 1.3, soften: 100, wallMm: 0.8, ...patch };
+      const r = compile(state);
+      const label = JSON.stringify(state);
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      assert.equal(selfIntersections(r.mesh, 1).length, 0, `${label} in single precision`);
+    }
   });
 });
 
@@ -1315,9 +1441,9 @@ describe("Smooth as a form (Straight openings)", () => {
     // fans from one point of its outline to several of its opening. Where
     // two of those lay a micrometre apart, the rings on the two spokes to
     // them were one point in the STL's single precision near the point the
-    // spokes share. On the cube, samples crowded at a crease in the form
-    // (see the spiked shapes). The dimpled octahedron has rings in the
-    // first thousandth of a spoke: there the ring is left out.
+    // spokes share. On the cube, samples crowded at a crease its form had
+    // then. The dimpled octahedron has rings in the first thousandth of a
+    // spoke: there the ring is left out.
     const crease = { base: "cube", truncate: 40, spike: 1.3, soften: 40, openingAxis: "normal", wallMm: 0.8, borderFraction: 0.36, filletMm: 0, edgeDiv: 20 };
     const dimpled = { base: "octahedron", spike: 0.6, truncate: 15, soften: 100, openingAxis: "normal", wallMm: 1.4, roundingMm: 1.5, borderFraction: 0.5, filletMm: 1.5 };
     for (const state of [{ ...crease, roundingMm: 1.5 }, { ...crease, roundingMm: 0, truncate: 20 }, dimpled]) {
