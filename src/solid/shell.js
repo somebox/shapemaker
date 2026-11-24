@@ -122,6 +122,15 @@ const STRAIGHT_TURN_LAID_LEAN_MAX_DEG = 75;
 const STRAIGHT_TURN_RAMP_MIN = 0.03;
 
 /**
+ * On a form, a straight face's inner band is cut into triangles with rings
+ * along their sides. Two sides that run to one point from points a hair
+ * apart lie on one another near it: a ring there is left out where the two
+ * are closer than this share of their distance from the centre, which is
+ * eight steps or more of the STL's single precision.
+ */
+const STRAIGHT_SPOKE_APART = 1e-6;
+
+/**
  * Through sides on a form: the least border two neighbouring holes keep
  * between them on the outer skin, as a share of the plain border (and in
  * millimetres at least). The form brings the skin down toward where the
@@ -2052,6 +2061,18 @@ export function buildShell(skeleton, opts) {
       // between the two chains its spokes have become.
       /** @type {Map<number, number[]>} spoke (boundary point a, opening point b) → its vertices, a first */
       const spokes = new Map();
+      // How far a point of a ring is from the nearer of its two neighbours.
+      // The outline's samples can lie micrometres apart (where the form
+      // turns sharply in passing), and the opening's with them.
+      const gapOn = (ring, i) => {
+        const p = verts[ring[i]];
+        let gap = Infinity;
+        for (const j of [(i + 1) % ring.length, (i + ring.length - 1) % ring.length]) {
+          const q = verts[ring[j]];
+          gap = Math.min(gap, Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]));
+        }
+        return gap;
+      };
       const spoke = (a, b) => {
         const key = a * nA + b;
         let chain = spokes.get(key);
@@ -2059,9 +2080,15 @@ export function buildShell(skeleton, opts) {
         chain = [A[a]];
         const pa = verts[A[a]], pb = verts[B[b]];
         const { n, frac } = shaper.rings([pa], [pb], true);
+        // The spokes to the neighbouring points spread from this one's ends
+        // in proportion: a ring stays where they have spread far enough to
+        // be two points in the STL.
+        const gapA = n > 1 ? gapOn(A, a) : 0, gapB = n > 1 ? gapOn(B, b) : 0;
+        const apart = STRAIGHT_SPOKE_APART * Math.hypot(pa[0], pa[1], pa[2]);
         for (let j = 1; j < n; j++) {
           const u = frac[j - 1];
           if (j > 1 && u === frac[j - 2]) continue;
+          if (u * gapB < apart || (1 - u) * gapA < apart) continue;
           chain.push(verts.length);
           tag(1);
           verts.push([pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u, pa[2] + (pb[2] - pa[2]) * u]);

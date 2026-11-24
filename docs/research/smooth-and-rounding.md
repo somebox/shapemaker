@@ -578,7 +578,9 @@ body). Where one part stands clear of the others the result is that part
 exactly, so flat faces stay flat and rounded tips keep the ball's radius.
 Where two cross it is a fillet $\tfrac14\bar\kappa$ deep at the crossing. The
 parts are smooth and the blend depends only on their exits, so the result is
-smooth everywhere: there is no crease for a mesh edge to miss.
+smooth everywhere: there is no crease for a mesh edge to miss. (Not on every
+solid: parts with no blend, and windows that end too soon, leave creases on
+truncated spiked solids. Section 16.)
 
 **Blend width.** $\kappa = 2R\tan^2(\psi/2)$ for a valley whose faces'
 normals are $\psi$ apart, taking each spike's shallowest valley. That makes
@@ -1942,13 +1944,11 @@ The size readout against the shell, resting on its default face:
   read from a skeleton at every Subdivide. At Subdivide None they read the
   plain solid: a cube at Smooth 100 reads 57.7 mm across and its shell is
   48.8, standing 4.5 mm over the plate on the rim of its lowest opening.
-- **A fault found by the sweep, also at Subdivide None.** Straight sides
-  with Rounding on a spiked form can leave the inner band a hundred
-  thousandth of a millimetre wide beside the rim's last ring; its rings
-  land on one point in float32 and the mesh check stops the build
-  ("degenerate triangle"). Shown by a cube with Spike 1.3, Truncate 40,
-  Smooth 40, Straight sides, Wall 0.8, Rounding 1.5, Border 36%, Fillet 0,
-  Detail 20.
+- **A fault found by the sweep, also at Subdivide None.** A cube with
+  Spike 1.3, Truncate 40, Smooth 40, Straight sides, Wall 0.8, Rounding
+  1.5, Border 36%, Fillet 0, Detail 20 stops with "degenerate triangle".
+  *Fixed in section 16, which also corrects the cause given here first (a
+  narrow inner band beside a rounded rim): it is a crease in the form.*
 - **One crossing in the sweep.** Octahedron (seed 2611), Twice, Grid,
   Smooth 20, Straight sides, Wall 1.4, Rounding 1.5, Distort 8 (Both),
   Border 50%, Fillet 1.5, Detail 20: two triangles of one rim's roundover
@@ -1956,3 +1956,191 @@ The size readout against the shell, resting on its default face:
   sides, and did not build at all before.
 - **Part-spiked shapes, inner rims, slider limits**, as in sections 12.5
   and 13.5.
+
+
+---
+
+## 16. Creases in a spiked form, and the samples that crowded on them
+
+Status: implemented on top of section 15, 2026-11-24. The sampler reads
+every form blended from parts the way it read a dimpled one: beside its
+creases, with a crossed crease counted once. A Straight face's inner band
+leaves a ring out where it would land on a neighbouring spoke's in single
+precision. The creases themselves are still in the form (16.5).
+
+### 16.1 Why
+
+Section 15.5 left a fault: a truncated, spiked cube with Straight sides
+stopped with "degenerate triangle". It fails at Rounding 0 too, and three
+things in a row cause it.
+
+1. **The form has creases.** A truncated cube's octagon spikes meet over a
+   ridge 10.8 mm long whose faces are 8.8° apart. That is no valley, so
+   neither cone has a blend, and forms without a blend meet in creases
+   (section 8). Each cone is also bounded by the valley planes of the
+   other octagon's triangle neighbours, and those pass through the ridge's
+   two ends. At Smooth 40 the ball (11.2 mm) cannot roll along the ridge
+   between them: over the ridge each cone is the rounding of its own face
+   and those two planes, and the two cones differ. They cross along the
+   cube's mirror plane. The form's normal jumps there by up to 18.4°, from
+   the middle of the ridge to 6° past its end (up the ridge of the
+   triangle spike), and the skin lies under the ridge by 0.16 mm at its
+   middle and 0.75 mm near its ends.
+2. **On a crease the sampler read the normal of either side.** The two
+   cones tie there and the last bits decide which is taken (section 8), so
+   along an edge that runs in the mirror plane the normal flipped from one
+   look to the next. A sample is spent on every facet's worth of turning:
+   such an edge got 65 samples for its 27, the closest two 0.29 µm apart,
+   and a ray that starts on the crease got two rings in its first 0.4%.
+3. **A Straight face's inner band is a fan.** Its triangles join one
+   point of the outline to several of the opening, and each side (a spoke)
+   carries rings. Two spokes ran from one outline point to opening points
+   0.35 µm apart, each with a ring at 0.17% of its length. The two ring
+   vertices were 0.6 nm apart, one point in the STL's single precision,
+   and the triangle between them had no area.
+
+Tapered faces pair their rays one to one and have no fans, so the same
+shape built with Tapered sides: on 421,590 triangles for the 268,224 it
+needs, three pairs of them crossing in single precision.
+
+### 16.2 How
+
+- **The sampler** (`profile` in `smoothShaper`) reads every form blended
+  from parts as it read a dimpled one (section 9.3): an edge a millionth
+  of its length to one side, a ray from a millionth in, and a turn that
+  six halvings have not spread out counts as one facet. A convex form is
+  one part and is read as before.
+- **The fan** (`zipInner`): a ring is left out of a spoke where the spokes
+  to the neighbouring points are closer to it than a millionth of its
+  distance from the centre (eight steps or more of single precision). The
+  neighbours' rings there are left out by the same rule, so the fan's
+  first triangles reach from the shared point to where the spokes have
+  spread.
+
+### 16.3 Measured (Ø100)
+
+**The shape of 15.5 and sixteen variants** (Rounding 0, 0.5 and 1; Smooth
+20, 50 and 100; Truncate 20; Border 20% and 50%; Tapered; Wall 1.4;
+Detail 10; Scaled; Subdivide Once; Spike 1.1; Truncate 20 at Smooth 70):
+
+| | Before | Sampler only | Fan only | Both |
+|---|---|---|---|---|
+| Build, of 17 | 8 | 17 | 17 | 17 |
+| Cross | 1 | 1 | 1 | 1 |
+| Cross in single precision only | 3 | 0 | 9 | 0 |
+
+The one that crosses is Smooth 100 (16.5). The fan's rule alone builds
+every one, on the crowded samples: the sampler's is what removes them.
+
+**The sampler on that cube at Smooth 40:**
+
+| | Before | After |
+|---|---|---|
+| Samples on an edge, mean / most | 31.6 / 65 | 23.4 / 27 |
+| Closest two samples on an edge | 0.29 µm | 2.9 µm |
+| First ring from a corner into a face | 12.5 µm | 243 µm |
+| Triangles, Tapered sides | 421,590 | 268,224 |
+
+**A sweep of 640 random spiked and dimpled states with Smooth** (13 bases,
+Spike 0.4 to 2.5, Truncate on half, Dual, Distort, Subdivide Once on some,
+every kind of sides, both wall modes, Rounding), against the commit before:
+
+| | Before | After |
+|---|---|---|
+| Build | 441 | 447 |
+| Refused by a limit | 190 | 190 |
+| Stop with "degenerate triangle" | 8 | 2 |
+| Stop with another fault | 1 | 1 |
+| Cross | 20 | 22 |
+| Cross in single precision only | 14 | 4 |
+
+372 states differ: every state on a spiked form but four, and four of the
+dimpled. Of the six that no longer stop, four are sound and two cross
+(16.5). Eleven states lose
+crossings (one of them all of its 6 in double precision), three gain some:
+one sound state crosses once (a distorted octahedron with borders of 0.0
+mm, Through sides; it crosses 65 times at Detail 10 before and 32 after),
+and two that crossed cross more (18 to 40, 1 to 11). Of the 366 that
+differ and build both ways, 236 keep their mesh's structure: their
+vertices move by 0.06 µm at the median, by under 1 µm on 201, and by over
+0.1 mm on 12 (5.1 mm at most). The other 130 change their triangle count, to 0.98 of it at the median and 0.55 at
+the least. Build time is unchanged (117 ms at the median for 121).
+
+**The 2,480 states of the earlier sweeps** (section 14.3), built cold by
+both trees: 2,101 build the same bytes, warnings and metrics or are
+refused the same way. The 379 that differ all built before and build now:
+250 of the 320 in the spiked set, 86 of the Straight set's 320, 24 of the
+Through set's 320, 18 of the Smooth set's 400, 1 of the dimpled set's 320
+and none of the general and focus sets' 800. Of the 379, 369 are sound
+both ways, six lose their crossings (two of them crossings in double
+precision), four cross as they did (one of them 7 times for 6; in single
+precision only, one 5 times for 14 and one twice for once), and none that
+was sound crosses. Fourteen of the 379 are convex shapes with Straight
+sides, where the fan's rule leaves rings out.
+
+`npm test` passes (982), and acceptance passes on 150 STLs.
+
+### 16.4 Decisions and their costs
+
+- **The sampler's rule goes to every spiked form,** not only to those
+  with a cone that has no blend: a truncated dodecahedron whose cones all
+  have one has creases too (16.5). The cost is that every spiked shape's
+  bytes change, most by a hair (above).
+- **A crease is worth one facet,** and so is a real bend tighter than a
+  facet's worth of turning within a sixty-fourth of the stretch between
+  two looks.
+- **Rings are left out, not shared.** Spokes that shared their first
+  rings would keep them, with vertices owned by whichever spoke the walk
+  round the band reached first. Left out, the band is flat from a spoke's
+  end to its first ring left in: the first hundredths of a spoke where
+  two opening points lie a micrometre apart. On the shape of 15.5 the
+  sampler's rule leaves nothing for the fan's to do. In the sweep it acts
+  on 19 of the 234 states with Straight faces on a form (13 spiked, 6
+  dimpled), on 4% of a state's rings at most; the stretch left flat is
+  under 0.3 mm on 14 of them and 2.2 mm at most (half a spoke, on a shape
+  with outline points 0.03 µm apart).
+- **Nothing is repaired afterwards.** Collapsing the edges whose ends are
+  one point in the STL would cover every such case at once. Meshes here
+  are right as built (`src/mesh.js`), and a fault that stops the build is
+  how this one was found.
+- **The form is as it was.**
+
+### 16.5 Not done
+
+- **The creases.** Stepping 2·10⁻⁵ rad at random over a form, three
+  million steps:
+
+  | Solid (Truncate 40, Spike 1.3) | Smooth | Steps that jump | Most |
+  |---|---|---|---|
+  | Cube | 40 | 53 | 18.4° |
+  | Dodecahedron | 40 | 16 | 5.6° |
+  | Dodecahedron | 100 | 35 | 20.2° |
+  | Icosahedron, Spike 2, no Truncate | 40 and 100 | 0 | |
+
+  They are of two kinds. The cube's: cones with no blend that cross over
+  the ridge they share (16.1). The dodecahedron's, where every cone has a
+  blend (0.39 mm wide on the decagon spikes): a cone that still holds
+  weight where its window ends, so the skin steps there, by up to 0.025
+  mm at Smooth 40. Section 8 checks a window's edge along 48 directions
+  and toward the spike's corners and edge middles.
+- **Truncated spiked solids at high Smooth.** The cube of 15.5 at Smooth
+  100 crosses in 852 places with Straight sides (1,123 before) and 528
+  with Tapered (870). The two sweep states that stopped and now cross are
+  truncated spiked solids as well: on a dodecahedron (Truncate 40, Spike
+  1.1, Smooth 100, Straight) rim roundovers come through the outer skin.
+  At Smooth 40 that shape is sound.
+- **Crossings on spiked and dimpled forms at large:** 22 of the sweep's
+  447 builds, 20 of them before.
+- **"degenerate triangle" on the fillet pass,** twice in the sweep: three
+  vertices of one triangle on a line, on shapes with no form (an
+  octahedron, seed 4483, Truncate 40, Spike 1.3, Distort 20 Surface,
+  Smooth 20, Straight, Wall 0.8, Rounding 1.5, Border 20%, Fillet 0,
+  Detail 20) or built there after its form was given up (a cuboctahedron,
+  seed 2190, Truncate 20, Spike 1.3, Distort 20 Both, Smooth 100,
+  Straight, Wall 0.8, Rounding 1.5, Fillet 4.5).
+- **A fault in the Through hold,** once in the sweep ("Cannot read
+  properties of null"): `throughHold` asks `throughPlan` about a setting
+  whose form could not be built. An icosahedron, seed 484, Spike √3,
+  Distort 8 Surface, Smooth 100, Through sides, Scaled, Wall 0.8, Border
+  20%, Fillet 1.5.
+- **The crossing of 15.5** is as it was.

@@ -38,8 +38,8 @@ const SAG = 0.01;
 const STEP_MAX = Math.PI / 6;
 
 /**
- * How far off a segment a dimpled form's normal is read, as a share of the
- * segment's length (see `profile` in {@link smoothShaper}).
+ * How far off a segment the normal of a form blended from parts is read, as
+ * a share of the segment's length (see `profile` in {@link smoothShaper}).
  */
 const OFF_CREASE = 1e-6;
 
@@ -2137,12 +2137,16 @@ export function smoothShaper(skeleton, frames, opts) {
   const profile = (form, a, b, base, beside = null) => {
     const us = [base[0]], ts = [0];
     let cum = 0;
-    // A dimpled form keeps some of its valleys sharp, and on a crease the
-    // normal is that of either side. So its segments are read a hair off:
-    // an edge to one side of itself (`beside`), a ray into a face from
-    // just inside its start.
+    // A form blended from parts can have creases. A dimpled one keeps some
+    // of its valleys sharp. A spiked one has them where two cones with no
+    // blend cross over a ridge their spikes share, and where a cone still
+    // holds weight at the edge of its window (both found on truncated
+    // solids). On a crease the normal is that of either side, and which
+    // one can change from one look to the next. So such a form's segments
+    // are read a hair off: an edge to one side of itself (`beside`), a ray
+    // into a face from just inside its start.
     const sx = beside ? beside[0] : 0, sy = beside ? beside[1] : 0, sz = beside ? beside[2] : 0;
-    const from = dimples && !beside ? OFF_CREASE : 0;
+    const from = parts && !beside ? OFF_CREASE : 0;
     const at = (v) => {
       const u = v < from ? from : v;
       const x = a[0] + (b[0] - a[0]) * u + sx, y = a[1] + (b[1] - a[1]) * u + sy, z = a[2] + (b[2] - a[2]) * u + sz;
@@ -2159,10 +2163,10 @@ export function smoothShaper(skeleton, frames, opts) {
         walk(um, nm, u1, n1, depth + 1);
       } else {
         // A turn that six halvings have not spread out is a crease the
-        // segment crosses (a dimpled form has some that follow no mesh
-        // line). It is worth one facet's step, not a ring for every step
-        // of its angle, all within a hair of one another.
-        cum += dimples && depth >= 6 && ang > step ? step : ang;
+        // segment crosses (some follow no mesh line). It is worth one
+        // facet's step, not a ring for every step of its angle, all
+        // within a hair of one another.
+        cum += parts && depth >= 6 && ang > step ? step : ang;
         us.push(u1);
         ts.push(cum);
       }
@@ -2237,7 +2241,7 @@ export function smoothShaper(skeleton, frames, opts) {
      */
     edgeFractions(a, b) {
       let beside = null;
-      if (dimples) {
+      if (parts) {
         const ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2];
         const mx = a[0] + b[0], my = a[1] + b[1], mz = a[2] + b[2];
         const cx = ey * mz - ez * my, cy = ez * mx - ex * mz, cz = ex * my - ey * mx;

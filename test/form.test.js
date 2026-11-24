@@ -665,6 +665,51 @@ describe("Smooth as a form (spiked shapes)", () => {
       assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
     }
   });
+
+  it("asks for one sample at a crease, not a crowd of them", () => {
+    // A truncated cube's octagon spikes meet over a shallow ridge, and
+    // their cones cross along it with no blend between them: the form's
+    // normal jumps across the cube's mirror planes there. (If the form
+    // stops doing that, this test needs another creased shape.)
+    const { skeleton, frames } = spiked({ base: "cube", truncate: 40, spike: 1.3 });
+    const shaper = smoothShaper(skeleton, frames, {
+      smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
+    });
+    const normalAt = (d) => {
+      shaper.outer.exit(...unitOf(d));
+      return [shaper.outer.nx, shaper.outer.ny, shaper.outer.nz];
+    };
+    const c = Math.cos((7.5 * Math.PI) / 180) / Math.SQRT2, sn = Math.sin((7.5 * Math.PI) / 180);
+    const p = normalAt([-c - 1e-7, sn, -c + 1e-7]), q = normalAt([-c + 1e-7, sn, -c - 1e-7]);
+    const jump = (Math.acos(Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])) * 180) / Math.PI;
+    assert.ok(jump > 10, `no crease on the mirror plane: the normal turns ${jump}° across it`);
+    // On the crease the normal is either side's from one look to the next.
+    // Read on it, an edge that runs along it got 65 samples for its 27,
+    // the closest two 0.3 µm apart, and a ray that starts on it two rings
+    // in its first hundredth.
+    let most = 0, closest = Infinity, firstRing = Infinity;
+    for (const [a, b] of skeleton.edges) {
+      const pa = at(skeleton, a), pb = at(skeleton, b);
+      const length = Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]);
+      const us = [0, ...shaper.edgeFractions(pa, pb), 1];
+      most = Math.max(most, us.length - 1);
+      for (let i = 1; i < us.length; i++) closest = Math.min(closest, (us[i] - us[i - 1]) * length);
+    }
+    for (let fi = 0; fi < skeleton.faces.length; fi++) {
+      const o = frames[fi].origin;
+      for (const v of skeleton.faces[fi]) {
+        const from = at(skeleton, v);
+        const length = Math.hypot(o[0] - from[0], o[1] - from[1], o[2] - from[2]);
+        for (const innerSkin of [false, true]) {
+          const { n, frac } = shaper.rings([from], [o], innerSkin);
+          if (n > 1) firstRing = Math.min(firstRing, frac[0] * length);
+        }
+      }
+    }
+    assert.ok(most <= 30, `an edge gets ${most} samples`);
+    assert.ok(closest > 1e-3, `two samples ${closest} mm apart`);
+    assert.ok(firstRing > 0.1, `a ring ${firstRing} mm from its ray's start`);
+  });
 });
 
 describe("Smooth as a form (dimpled shapes)", () => {
@@ -1262,6 +1307,28 @@ describe("Smooth as a form (Straight openings)", () => {
         assert.equal(r.metrics.watertight, true, label);
         assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
       }
+    }
+  });
+
+  it("builds a band whose spokes run together, as the printer will read it", () => {
+    // These failed with "degenerate triangle". A Straight face's inner band
+    // fans from one point of its outline to several of its opening. Where
+    // two of those lay a micrometre apart, the rings on the two spokes to
+    // them were one point in the STL's single precision near the point the
+    // spokes share. On the cube, samples crowded at a crease in the form
+    // (see the spiked shapes). The dimpled octahedron has rings in the
+    // first thousandth of a spoke: there the ring is left out.
+    const crease = { base: "cube", truncate: 40, spike: 1.3, soften: 40, openingAxis: "normal", wallMm: 0.8, borderFraction: 0.36, filletMm: 0, edgeDiv: 20 };
+    const dimpled = { base: "octahedron", spike: 0.6, truncate: 15, soften: 100, openingAxis: "normal", wallMm: 1.4, roundingMm: 1.5, borderFraction: 0.5, filletMm: 1.5 };
+    for (const state of [{ ...crease, roundingMm: 1.5 }, { ...crease, roundingMm: 0, truncate: 20 }, dimpled]) {
+      clearPipelineCache();
+      const r = compile(state);
+      const label = JSON.stringify(state);
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.equal(r.metrics.watertight, true, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      assert.equal(selfIntersections(r.mesh, 1).length, 0, `${label} in single precision`);
     }
   });
 });
