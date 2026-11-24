@@ -2313,6 +2313,13 @@ export function smoothShaper(skeleton, frames, opts) {
     /** A plain outer-surface point on the form. */
     outerPoint: (p) => onto(outer, p, 1),
 
+    /** The outer skin's outward normal where the ray through a plain point leaves it. */
+    outerNormal(p) {
+      const l = Math.hypot(p[0], p[1], p[2]);
+      outer.exit(p[0] / l, p[1] / l, p[2] / l, outer.last);
+      return [outer.nx, outer.ny, outer.nz];
+    },
+
     /** A plain inner-surface point where it lands (itself, where the inner skin stays plain). */
     innerPoint: (p) => (!even ? onto(outer, p, scale) : innerEven ? onto(innerEven, p, 1) : p),
 
@@ -2501,8 +2508,10 @@ export function smoothShaper(skeleton, frames, opts) {
      * @param {ArrayLike<number>} kinds  0 outer skin, 1 inner skin, 2 inside the wall (rim roundovers)
      * @param {ArrayLike<number>} faceOf  the face a kind-2 vertex belongs to
      * @param {ArrayLike<number>} wallOf  the plain wall's depth below that face under a kind-2 vertex
+     * @param {{ normal: number[], inradius: number }[]} [laidOut]  the frames of the faces the
+     *   vertices were laid out on, where those are not the form's own (a subdivided layout)
      */
-    apply(verts, kinds, faceOf, wallOf) {
+    apply(verts, kinds, faceOf, wallOf, laidOut = frames) {
       // A spiked form keeps each skin vertex's normal, for chordGap.
       if (parts) normals = new Float64Array(verts.length * 3);
       let sampled = 0, wallMax = 0;
@@ -2552,7 +2561,7 @@ export function smoothShaper(skeleton, frames, opts) {
           // toward the inner one as it was below the face, as a share of
           // the plain wall there. That keeps a roundover tangent to both
           // skins and never lets it through either.
-          const fr = frames[faceOf[i]];
+          const fr = laidOut[faceOf[i]];
           const n = fr.normal, d = fr.inradius;
           const wall = wallOf[i];
           const depth = d - (n[0] * p[0] + n[1] * p[1] + n[2] * p[2]);

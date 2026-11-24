@@ -332,6 +332,25 @@ Subdivide is None:
   inset by $R = s \cdot r_{\text{in}}$ and expanded by $R$, with Grid quads
   split along their canonical $(F_f, V'_a)$ diagonal when `soften > 0`),
   keeping flat face interiors in plane while rounding corners and edges inward.
+  The sub-faces stay flat between their moved corners. That skeleton is the
+  shape: sheets are cut from it, and face numbers, the size readout and the
+  print-risk marks are read from it.
+  The **printed shell** of such a shape is curved, as at Subdivide None. It
+  is laid out on the same faces with their corners where they were before
+  Smooth moved them, so every sub-face lies flat in the face it was cut
+  from, and each vertex then moves along its ray onto the form of the solid
+  the shape was subdivided from. The surface is the one Subdivide None has
+  at that Smooth, carrying the sub-faces' borders and openings; the seams
+  between sub-faces are no edges of it. The shell rests on the plane its
+  resting sub-face was cut from (a facet of the smoothed skeleton cuts under
+  the form), and Wall and Border limits are read from the flat layout.
+  **Straight sides** run down the form's own normal at the middle of each
+  sub-face, not down the normal of the plane it was cut from, which the skin
+  can lie far off (up to 55° at the corner of a cube smoothed to a ball).
+  **Through sides** are cut from the flat facets still: the shell is built
+  on the smoothed skeleton as before, and a status line says so. So is the
+  shell of a shape no form holds on (spiked on some faces and dimpled on
+  others).
 
 Operation order is fixed and load-bearing: **jitter → dual → truncate →
 spike → subdivide → smooth**.

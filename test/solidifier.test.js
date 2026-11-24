@@ -428,19 +428,24 @@ describe("edge rounding with subdivision", () => {
       assert.equal(topo.edges.length, soften === 0 ? 30 : 60, `soften ${soften}: edges`);
       assert.equal(topo.internalKeys.size, 120, `soften ${soften}: seams`);
     }
-    // And the rounded mesh under Smooth carries caps only at true corners:
-    // its triangle count stays within 1.3× of the unsmoothed rounded mesh.
-    clearPipelineCache();
-    const flat = compile({ base: "dodecahedron", subdiv: 1, roundingMm: 1 });
-    clearPipelineCache();
-    const bent = compile({ base: "dodecahedron", subdiv: 1, soften: 50, roundingMm: 1 });
-    assert.equal(bent.validation.ok, true, bent.validation.errors[0]?.message);
+    // And the rounded mesh on a smoothed skeleton carries caps only at true
+    // corners: its triangle count stays within 1.3× of the unsmoothed
+    // rounded mesh. (The shell on the skeleton itself, as Through sides and
+    // sheets have it; a print with other sides is curved onto a form.)
+    const shellOn = (soften) => {
+      clearPipelineCache();
+      const state = { base: "dodecahedron", subdiv: 1, soften, circumdiameterMm: 100 };
+      return buildShell(scaleSkeleton(hullSkeletonForBase("dodecahedron", state), 50), {
+        wallMm: 1.4, borderFraction: 0.36, filletMm: 4.5, roundingMm: 1, edgeDiv: 10, wallMode: "even",
+      });
+    };
+    const flat = shellOn(0), bent = shellOn(50);
     assertMeshInvariants(bent.mesh);
     assert.ok(
-      bent.metrics.triangleCount < 1.3 * flat.metrics.triangleCount,
-      `${bent.metrics.triangleCount} vs ${flat.metrics.triangleCount}`,
+      bent.info.triangleCount < 1.3 * flat.info.triangleCount,
+      `${bent.info.triangleCount} vs ${flat.info.triangleCount}`,
     );
-    assert.ok(Math.abs(bent.metrics.roundingMm.max - 1) < 1e-6);
+    assert.ok(Math.abs(bent.info.roundingMm.max - 1) < 1e-6);
   });
 
   it("bent macro edges (smooth 50) round on mixed-face solids", () => {

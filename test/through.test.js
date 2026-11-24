@@ -439,6 +439,26 @@ describe("Through openings on a Smooth form", () => {
     }
   });
 
+  it("cuts a subdivided shape's holes from its flat facets still, and says so", () => {
+    for (const patch of [{ base: "cube", subdiv: 1 }, { base: "icosahedron", subdiv: 1, subdivStyle: "grid", roundingMm: 0.5 }]) {
+      clearPipelineCache();
+      const state = { ...patch, soften: 60, openingAxis: "through" };
+      const r = compile(state);
+      const label = JSON.stringify(state);
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      // No form, and no setting held: the skeleton has its Smooth, and the shell is built on it.
+      assert.equal(r.metrics.formRadiusMm, null, label);
+      assert.equal(r.restSkeleton, r.skeleton, label);
+      assert.match(r.validation.warnings.find((w) => w.key === "soften").message, /flat facets/, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      // Other sides curve the same shape onto a form, and say nothing.
+      clearPipelineCache();
+      const tapered = compile({ ...state, openingAxis: "center" });
+      assert.notEqual(tapered.metrics.formRadiusMm, null, label);
+      assert.equal(tapered.validation.warnings.some((w) => w.key === "soften"), false, label);
+    }
+  });
+
   it("breaks out on a spiked form as on plain spikes", () => {
     const r = build({ base: "octahedron", spike: Math.sqrt(3), soften: 30, breakOut: true });
     assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);

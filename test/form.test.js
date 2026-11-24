@@ -424,18 +424,12 @@ describe("Smooth as a form (convex shapes)", () => {
     }
   });
 
-  it("part-spiked shapes and Subdivide keep the fillet path", () => {
-    for (const patch of [
-      // Spike between the squares' distance and the triangles': spikes on one, dimples on the other.
-      { base: "cuboctahedron", spike: 0.76, depth: "solid", openings: false },
-      { base: "octahedron", spike: Math.sqrt(3), subdiv: 1, depth: "solid", openings: false },
-      { base: "cube", subdiv: 1 },
-    ]) {
-      clearPipelineCache();
-      const r = compile({ ...patch, soften: 40 });
-      assert.equal(r.validation.ok, true, `${JSON.stringify(patch)}: ${r.validation.errors[0]?.message}`);
-      assert.equal(r.metrics.formRadiusMm, null, JSON.stringify(patch));
-    }
+  it("a part-spiked shape keeps the fillet path", () => {
+    // Spike between the squares' distance and the triangles': spikes on one, dimples on the other.
+    clearPipelineCache();
+    const r = compile({ base: "cuboctahedron", spike: 0.76, depth: "solid", openings: false, soften: 40 });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.equal(r.metrics.formRadiusMm, null);
   });
 });
 
@@ -1264,6 +1258,161 @@ describe("Smooth as a form (Straight openings)", () => {
         const r = compile(state);
         const label = JSON.stringify(state);
         assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+        assert.notEqual(r.metrics.formRadiusMm, null, label);
+        assert.equal(r.metrics.watertight, true, label);
+        assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      }
+    }
+  });
+});
+
+describe("Smooth as a form (subdivided shapes)", () => {
+  /** A state built from nothing kept, with its parent solid's form as Subdivide None has it. */
+  const built = (state) => {
+    clearPipelineCache();
+    const r = compile(state);
+    assert.equal(r.validation.ok, true, `${JSON.stringify(state)}: ${r.validation.errors[0]?.message}`);
+    return r;
+  };
+  const formOf = (state) => {
+    const parent = runPipeline({ ...DEFAULT_STATE, ...state, subdiv: 0, soften: 0 }).skeleton;
+    return smoothShaper(parent, faceFrames(parent), {
+      smoothFrac: state.soften / 100, roundingMm: 0, edgeDiv: state.edgeDiv ?? 10, hollow: false, even: false, wallMm: 1.4, scale: null,
+    });
+  };
+
+  it("leaves the shape's skeleton alone and lays the shell out on the same faces, flat", () => {
+    for (const patch of [{ base: "cube" }, { base: "cube", subdivStyle: "grid" }, { base: "icosahedron", subdiv: 2 },
+      { base: "octahedron", spike: Math.sqrt(3) }]) {
+      const state = { subdiv: 1, ...patch, soften: 40 };
+      const r = built(state);
+      const label = JSON.stringify(state);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      // The shape is the one Smooth has always made of a subdivided solid: sheets are cut from it.
+      const shape = hullSkeletonForBase(state.base, { ...DEFAULT_STATE, ...state });
+      assert.deepEqual(r.skeleton.faces, shape.faces, label);
+      assert.deepEqual(Array.from(r.skeleton.positions), Array.from(shape.positions, (x) => x * 50), label);
+      // The shell's layout: those faces, each flat in the face it was cut from.
+      assert.deepEqual(r.restSkeleton.faces, r.skeleton.faces, label);
+      const parent = faceFrames(runPipeline({ ...DEFAULT_STATE, ...state, subdiv: 0, soften: 0 }).skeleton);
+      const laid = faceFrames(r.restSkeleton);
+      laid.forEach((f, i) => {
+        const n = parent[r.restSkeleton.macroFaceId[i]];
+        assert.ok(f.normal[0] * n.normal[0] + f.normal[1] * n.normal[1] + f.normal[2] * n.normal[2] > 1 - 1e-12, label);
+        assert.ok(Math.abs(f.inradius - n.inradius) < 1e-9, label);
+      });
+      // Without Smooth there is one skeleton.
+      const plain = built({ ...state, soften: 0 });
+      assert.equal(plain.restSkeleton, plain.skeleton, label);
+    }
+  });
+
+  it("moves the shell onto the form of the solid it was cut from: the surface Subdivide None has", () => {
+    for (const patch of [{ base: "cube" }, { base: "cube", subdiv: 2, subdivStyle: "grid" },
+      { base: "octahedron", spike: Math.sqrt(3) }, { base: "cube", spike: 0.3 }]) {
+      for (const soften of [10, 100]) {
+        const state = { subdiv: 1, ...patch, soften, depth: "solid", openings: false, edgeDiv: 4 };
+        const r = built(state);
+        const label = JSON.stringify(state);
+        const shaper = formOf(state);
+        assert.ok(Math.abs(r.metrics.formRadiusMm - shaper.radiusMm) < 1e-9, label);
+        const P = r.mesh.positions64;
+        let off = 0;
+        for (let i = 0; i < P.length; i += 3) {
+          const l = Math.hypot(P[i], P[i + 1], P[i + 2]);
+          off = Math.max(off, Math.abs(l - shaper.outer.exit(P[i] / l, P[i + 1] / l, P[i + 2] / l, shaper.outer.last)));
+        }
+        // (A blended form finds its surface by search: to a millionth of a millimetre.)
+        assert.ok(off < 1e-6, `${label}: ${off} mm off the form`);
+        assert.equal(r.metrics.watertight, true, label);
+      }
+    }
+    // At 100 an icosahedron cut twice is a ball, with no facet left to see.
+    const ball = built({ base: "icosahedron", subdiv: 2, soften: 100, depth: "solid", openings: false, edgeDiv: 4 });
+    const P = ball.mesh.positions64;
+    let lo = Infinity, hi = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      const l = Math.hypot(P[i], P[i + 1], P[i + 2]);
+      lo = Math.min(lo, l);
+      hi = Math.max(hi, l);
+    }
+    // (The form stops at 99% of the way: a hundredth of the icosahedron is left in it.)
+    assert.ok(hi - lo < 0.005 * hi, `radii ${lo} to ${hi}`);
+  });
+
+  it("rests on the face a sub-face was cut from", () => {
+    for (const state of [{ base: "cube", subdiv: 1, soften: 60 }, { base: "dodecahedron", subdiv: 1, soften: 30, faceIndex: 7, edgeDiv: 4 }]) {
+      const r = built(state);
+      const M = r.orientation.matrix, P = r.mesh.positions64;
+      let low = Infinity;
+      for (let i = 0; i < P.length; i += 3) low = Math.min(low, M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]);
+      // (A facet of the smoothed skeleton cuts under the form: resting on one would sink the shell.)
+      assert.ok(Math.abs(low) < 1e-9, `${JSON.stringify(state)}: lowest point at ${low}`);
+    }
+  });
+
+  it("says which way the outer skin faces", () => {
+    const shaper = formOf({ base: "cube", soften: 40 });
+    const h = 50 / Math.sqrt(3);
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-9;
+    // The middle of a face, an edge and a corner of a cube.
+    assert.ok(near(shaper.outerNormal([h, 2, -3]), [1, 0, 0]));
+    assert.ok(near(shaper.outerNormal([h, h, 0]), [Math.SQRT1_2, Math.SQRT1_2, 0]));
+    assert.ok(near(shaper.outerNormal([h, h, h]), [1, 1, 1].map((x) => x / Math.sqrt(3))));
+  });
+
+  it("runs Straight walls down the form's own normal at the middle of each sub-face", () => {
+    for (const state of [{ base: "cube", subdiv: 1, subdivStyle: "grid", soften: 100 }, { base: "icosahedron", subdiv: 1, soften: 100 },
+      { base: "cube", subdiv: 1, soften: 30 }]) {
+      const r = built({ ...state, openingAxis: "normal" });
+      const label = JSON.stringify(state);
+      const shaper = formOf(state);
+      const laid = faceFrames(r.restSkeleton);
+      const axes = laid.map((f) => shaper.outerNormal(f.origin));
+      const { positions64: P, indices: I, faceId } = r.mesh;
+      const count = new Array(laid.length).fill(0);
+      for (let t = 0; t < I.length; t += 3) {
+        const n = axes[faceId[t / 3]];
+        for (let e = 0; e < 3; e++) {
+          const a = I[t + e], b = I[t + ((e + 1) % 3)];
+          const d = [P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]];
+          const l = Math.hypot(d[0], d[1], d[2]);
+          if (l > 0.3 && 1 - Math.abs(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / l < 1e-9) count[faceId[t / 3]]++;
+        }
+      }
+      // A wall under every point of every rim (each belongs to two triangles of its face).
+      assert.ok(Math.min(...count) / 2 >= 20, `${label}: straight walls per face ${count.map((c) => c / 2)}`);
+      assert.equal(r.validation.warnings.some((w) => w.key === "openingAxis"), false, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      // On a ball those normals lie far off the plane a sub-face was cut from.
+      const tilt = Math.max(...laid.map((f, i) => Math.acos(Math.min(1, f.normal[0] * axes[i][0] + f.normal[1] * axes[i][1] + f.normal[2] * axes[i][2]))));
+      if (state.soften === 100) assert.ok(tilt > 0.3, `${label}: axes within ${tilt} of their planes`);
+    }
+  });
+
+  it("keeps flat facets where the solid has no form", () => {
+    // Spiked on its triangles and dimpled on its squares.
+    const r = built({ base: "cuboctahedron", spike: 0.76, subdiv: 1, soften: 40, depth: "solid", openings: false });
+    assert.equal(r.metrics.formRadiusMm, null);
+    assert.equal(r.restSkeleton, r.skeleton);
+    assert.equal(r.validation.warnings.some((w) => w.key === "soften"), false);
+  });
+
+  it("builds closed with no crossings: both patterns and levels, spikes and dimples, both wall modes, with Rounding", () => {
+    const shapes = [
+      { base: "cube", subdiv: 2, subdivStyle: "grid" }, { base: "cuboctahedron", subdiv: 1 },
+      { base: "octahedron", spike: Math.sqrt(3), subdiv: 1 }, { base: "cube", spike: 0.3, subdiv: 1, subdivStyle: "grid" },
+    ];
+    const builds = [
+      { soften: 3, edgeDiv: 4 },
+      { soften: 40, roundingMm: 1, openingAxis: "normal", edgeDiv: 4 },
+      { soften: 90, wallMode: "scaled", roundingMm: 1.5, edgeDiv: 4 },
+    ];
+    for (const shape of shapes) {
+      for (const build of builds) {
+        const state = { ...shape, ...build };
+        const r = built(state);
+        const label = JSON.stringify(state);
         assert.notEqual(r.metrics.formRadiusMm, null, label);
         assert.equal(r.metrics.watertight, true, label);
         assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);

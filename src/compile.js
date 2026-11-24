@@ -1,8 +1,13 @@
 /**
  * THE regeneration entrypoint.
- * compile(state) → { skeleton, mesh, metrics, validation, orientation }
+ * compile(state) → { skeleton, restSkeleton, mesh, metrics, validation, orientation }
  * compileShape(state) → { skeleton, validation, state }, the same shape with
  * no printed shell, for production steps that don't need one.
+ *
+ * `restSkeleton` is the skeleton whose faces the printed shell rests on:
+ * the shape's own, except for a subdivided shape under Smooth, whose shell
+ * is laid out on the same faces before Smooth moved their corners (each
+ * sub-face flat in the face it was cut from) and then curved onto a form.
  *
  * UI, hash parsing, export buttons, and tests all call these. They never throw
  * for bad input: every user-reachable failure comes back as `validation`, so a
@@ -10,7 +15,7 @@
  */
 
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
-import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
+import { runPipeline, hullSkeletonForBase, shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeOrientation, defaultRestingFace } from "./orient.js";
 import { computeMetrics } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning } from "./limits.js";
@@ -81,7 +86,7 @@ export function limitsForState(state) {
   // Best effort on an already-failing state: any skeleton failure here is
   // reported by the compile that called it, so it only means "no limits".
   try {
-    const unit = hullSkeletonForBase(s.base, s);
+    const unit = shellSkeletonForBase(s.base, s);
     return limitsFor(scaleSkeleton(unit, s.circumdiameterMm / 2), s);
   } catch {
     return null;
@@ -199,22 +204,23 @@ export function compile(partial = {}) {
 
   // 2. Geometry. Stages throw validationError() for constraints that need a
   //    skeleton to evaluate (border vs apothem, wall vs inradius).
-  let skeleton, solid;
+  let skeleton, solid, layout;
   try {
-    ({ skeleton, solid } = runPipeline(state));
+    ({ skeleton, solid, layout } = runPipeline(state));
   } catch (err) {
     if (!err?.validation) throw err; // internal invariant — a bug, not bad input
     validation.ok = false;
     validation.errors.push(asValidationEntry(err, "pipeline"));
     return emptyResult(state, validation);
   }
-  // 3. Resting face.
+  // 3. Resting face. The shell rests on the faces it was laid out on.
   const faceIndex = resolveFace(skeleton, state.faceIndex, validation);
+  const restSkeleton = layout ?? skeleton;
 
   let orientation, metrics;
   try {
-    orientation = computeOrientation(skeleton, faceIndex);
-    const limits = limitsFor(skeleton, state);
+    orientation = computeOrientation(restSkeleton, faceIndex);
+    const limits = limitsFor(restSkeleton, state);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
     const guidance = borderPrintabilityWarning(state, limits, solid.info.borderMm);
@@ -269,6 +275,15 @@ export function compile(partial = {}) {
           "would run into each other or off the side of any fuller form",
       });
     }
+    if (solid.info.formFallback === "facets-through") {
+      validation.warnings.push({
+        stage: "solid",
+        key: "soften",
+        message:
+          "Smooth leaves flat facets on this shape — Through sides on a " +
+          "subdivided shape are cut from the facets, not from a curved form",
+      });
+    }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;
       const cm3 = v < 0.01 ? "< 0.01" : v.toFixed(2);
@@ -297,6 +312,7 @@ export function compile(partial = {}) {
 
   return {
     skeleton,
+    restSkeleton,
     mesh: solid.mesh,
     metrics,
     validation,

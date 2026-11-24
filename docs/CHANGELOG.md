@@ -60,6 +60,17 @@ onward every release gets a full entry here, and breaking changes to the
   it is answered from the shell already built. Shapes spiked on some faces
   and dimpled on others keep the fillet.
 
+- **Smooth curves the print of a subdivided shape too.** With Subdivide
+  Once or Twice, Smooth moved the corners and left flat facets between them.
+  A print now lies on the same form as with Subdivide None, with the
+  sub-faces' borders and openings on it: an icosahedron cut twice is a ball
+  at Smooth 100, not a faceted one. Straight sides run down the form's own
+  normal at each opening. The shape itself has not changed: sheets are cut
+  from the faceted skeleton as before, and face numbers, saved designs and
+  links keep their meaning. Through sides on a subdivided shape keep the
+  flat facets, and the status says so. Such a print has about three times
+  the triangles it had.
+
 - **Smooth (`soften`) is polygonal subdivision fairing and works directly on
   every shape**: dragging Smooth when Subdivide is None auto-refines the mesh,
   and Smooth is unlocked under Grid and Spike (softening star spikes into

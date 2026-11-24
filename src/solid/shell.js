@@ -282,6 +282,7 @@ export function createThroughMemory() {
  *   breakOut?: boolean,
  *   wallMode?: 'even'|'scaled',
  *   form?: boolean,  // false: never move the shell onto Smooth's form (the fillet path)
+ *   formSkeleton?: object,  // for a subdivided skeleton laid out flat: the solid it was cut from, whose form Smooth is
  *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
  *   throughMemory?: ReturnType<typeof createThroughMemory>,  // what earlier builds found, Smooth aside
  * }} opts
@@ -383,7 +384,27 @@ export function buildShell(skeleton, opts) {
   const rEps = Math.max(1e-7, 1e-6 * inradius.min);
   const roundingActive = roundingMm > rEps;
   const smoothFrac = Math.min(1, Math.max(0, (soften ?? 0) / 100));
-  const smoothActive = smoothFrac > 1e-6 && !skeleton.macroFaceId;
+  // A subdivided shape's faces lie in the faces of the solid it was cut
+  // from (`opts.formSkeleton`), and Smooth's form is that solid's: the
+  // seams between sub-faces are no edges of it. Without that solid a
+  // subdivided shape has no Smooth here (whoever calls smooths its
+  // skeleton instead, subdivide.js).
+  const formSkeleton = skeleton.macroFaceId ? opts.formSkeleton ?? null : null;
+  const smoothActive = smoothFrac > 1e-6 && (!skeleton.macroFaceId || formSkeleton !== null);
+  // The fillet path cannot smooth sub-faces (their borders are too thin
+  // for its strips). Where a subdivided shape gets no form, the caller
+  // hears of it and builds it from a smoothed skeleton. Through sides get
+  // none yet: a cutter runs down its face's plane normal, and a sub-face's
+  // plane is its parent's, which the form's skin can lie far off.
+  const noForm = () => {
+    const err = new Error("form: this subdivided shape gets none");
+    err.formUnavailable = true;
+    throw err;
+  };
+  if (smoothActive && formSkeleton && (opts.form === false || through)) noForm();
+  const formFrames = formSkeleton ? faceFrames(formSkeleton) : frames;
+  /** Smooth's form for this shape (null: it has none). */
+  const makeShaper = (o) => smoothShaper(formSkeleton ?? skeleton, formFrames, o);
   // Smooth on a convex, spiked or dimpled shape is a form: the shell is
   // laid out below on the plain faces and every vertex then moves onto the
   // form (solid/form.js). A shape the form does not hold on keeps the
@@ -417,7 +438,8 @@ export function buildShell(skeleton, opts) {
   if (formWanted && through && !opts.formHold && memory.holds.has(soften)) {
     return throughHeld(memory.holds.get(soften), soften);
   }
-  const shaper = formWanted ? smoothShaper(skeleton, frames, shaperOpts) : null;
+  const shaper = formWanted ? makeShaper(shaperOpts) : null;
+  if (formWanted && formSkeleton && !shaper) noForm();
   const stage2Active = !shaper && (roundingActive || smoothActive);
   // Even walls under an inner form: the inner skin is laid out on the outer
   // skin's own rays (each face a copy drawn in toward the centre), not by
@@ -1203,7 +1225,7 @@ export function buildShell(skeleton, opts) {
   const throughHold = () => {
     const fitsAt = (setting) => {
       if (!memory.fits.has(setting)) {
-        const form = smoothShaper(skeleton, frames, { ...shaperOpts, smoothFrac: setting / 100 });
+        const form = makeShaper({ ...shaperOpts, smoothFrac: setting / 100 });
         memory.fits.set(setting, Boolean(throughPlan(form)));
       }
       return memory.fits.get(setting);
@@ -1623,6 +1645,16 @@ export function buildShell(skeleton, opts) {
       let Tx = Px, Ty = Py, reaches = true;
       /** On a form: where each outer rim point lands. */
       let landed = null;
+      // The way the walls run: down the face's normal. A sub-face on a form
+      // is no longer flat where the form bends under it, and its plane is
+      // its parent's, which the skin there can lie far off: its walls run
+      // down the form's own normal at the middle of the face.
+      let ax = nx, ay = ny, az = nz;
+      if (shaper && formSkeleton) {
+        const a = shaper.outerNormal(frame.origin);
+        if (a[0] * nx + a[1] * ny + a[2] * nz < 1 - 1e-12) [ax, ay, az] = a;
+      }
+      const axis = [ax, ay, az];
       if (shaper) {
         Tx = new Float64Array(m);
         Ty = new Float64Array(m);
@@ -1635,8 +1667,8 @@ export function buildShell(skeleton, opts) {
         if (rayed) {
           for (let k = 0; k < m; k++) {
             const q = landed[k];
-            const at = shaper.below(q, frame.normal, STRAIGHT_REACH * wall);
-            down[k] = at ? (q[0] - at[0]) * nx + (q[1] - at[1]) * ny + (q[2] - at[2]) * nz : -1;
+            const at = shaper.below(q, axis, STRAIGHT_REACH * wall);
+            down[k] = at ? (q[0] - at[0]) * ax + (q[1] - at[1]) * ay + (q[2] - at[2]) * az : -1;
           }
           // A wall that misses goes as deep as the nearest one round the
           // rim that does not (the plain wall if none does). That puts its
@@ -1661,9 +1693,15 @@ export function buildShell(skeleton, opts) {
           let q = landed[k];
           if (rayed) {
             const t = down[k] >= 0 ? down[k] : -1 - down[k];
-            const at = [q[0] - t * nx, q[1] - t * ny, q[2] - t * nz];
+            const at = [q[0] - t * ax, q[1] - t * ay, q[2] - t * az];
             // (Above the centre, or its ray turns over.)
             if (nx * at[0] + ny * at[1] + nz * at[2] > 0.25 * innerD) q = onInner(at);
+            else reaches = false;
+          } else if (ax !== nx || ay !== ny || az !== nz) {
+            // Down the axis to the plain inner face.
+            const slope = ax * nx + ay * ny + az * nz;
+            const t = (q[0] * nx + q[1] * ny + q[2] * nz - innerD) / slope;
+            if (slope > 0.2 && t > 0) q = [q[0] - t * ax, q[1] - t * ay, q[2] - t * az];
             else reaches = false;
           }
           const dx = q[0] - cx, dy = q[1] - cy, dz = q[2] - cz;
@@ -1843,7 +1881,7 @@ export function buildShell(skeleton, opts) {
               // where its two ends land.
               const o = landed[k], i = rayed ? shaper.innerPoint(oi) : oi;
               const wx2 = o[0] - i[0], wy2 = o[1] - i[1], wz2 = o[2] - i[2];
-              const along = (wx2 * nx + wy2 * ny + wz2 * nz) / (Math.hypot(wx2, wy2, wz2) || 1);
+              const along = (wx2 * ax + wy2 * ay + wz2 * az) / (Math.hypot(wx2, wy2, wz2) || 1);
               axisTiltDeg = Math.max(axisTiltDeg, (Math.acos(Math.max(-1, Math.min(1, along))) * 180) / Math.PI);
               continue;
             }
@@ -2187,7 +2225,7 @@ export function buildShell(skeleton, opts) {
       if (kinds[i] === undefined) throw new Error(`form: vertex ${i} was never classified`);
     }
     try {
-      shaper.apply(verts, kinds, kindFace, kindWall);
+      shaper.apply(verts, kinds, kindFace, kindWall, frames);
     } catch (err) {
       // A spiked or dimpled shape whose form does not hold: the fillet path
       // instead (at the Smooth asked for, where this one was held under it).

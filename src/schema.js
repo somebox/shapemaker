@@ -273,8 +273,8 @@ export const CONTROL_DEFS = [
     // Polygon split pattern: Radial fans 2k triangles per k-gon from the
     // centroid (8 openings per cube side at Once); Grid cuts k corner
     // quads (4 per cube side at Once, 16 at Twice). Triangles split 4:1
-    // either way. Smooth needs Radial — its sphere clip would bend the
-    // flat quads out of plane, so it is inert (and ignored) under Grid.
+    // either way. Under Smooth a Grid quad would bend out of plane, so
+    // each is cut in two along its diagonal (subdivide.js).
     key: "subdivStyle",
     group: "shape",
     label: "Pattern",
@@ -286,13 +286,15 @@ export const CONTROL_DEFS = [
     inertWhen: (s) => !(s.subdiv > 0),
   },
   {
-    // Rounds the overall form. Convex, spiked and dimpled shapes with
-    // Subdivide None move onto a rolling-ball form (solid/form.js): flat
+    // Rounds the overall form. The printed shell of a convex, spiked or
+    // dimpled shape moves onto a rolling-ball form (solid/form.js): flat
     // faces stay, edges, corners, spike tips and a dimpled shape's ridges
     // and peaks round and valleys fill, up to a ball at 100. Through
     // holes are cut from the form, which is held at a setting that still
-    // takes them; subdivided shapes project onto the rounded parent
-    // (subdivide.js).
+    // takes them. A subdivided shape's skeleton has its corners moved
+    // onto the rounded parent and flat facets between them (subdivide.js:
+    // what sheets are cut from); its printed shell is curved onto the
+    // parent's form like any other, except with Through sides.
     key: "soften",
     group: "shape",
     label: "Smooth",

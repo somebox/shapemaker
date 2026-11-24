@@ -21,7 +21,7 @@ import {
 } from "./session.js";
 import { adaptStateForBase } from "./adapt-base.js";
 import { isKnownBase } from "./bases.js";
-import { hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
+import { shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
@@ -582,7 +582,7 @@ function applyEdit(patchIn, commit) {
   if (reshapes || brokenBorder) {
     const nextBase = normalized.base ?? draft.base;
     // Guard against a draft carrying an unknown base (e.g. a corrupt URL
-    // hash): hullSkeletonForBase would throw a validationError with no
+    // hash): shellSkeletonForBase would throw a validationError with no
     // catch here. Skip adaptation — the draft is already failing compile.
     if (isKnownBase(nextBase)) {
       const probe = { ...draft, ...normalized, faceIndex: -1 };
@@ -591,7 +591,7 @@ function applyEdit(patchIn, commit) {
       // adaptation and let compile() report it against the control.
       let unit = null;
       try {
-        unit = hullSkeletonForBase(nextBase, probe);
+        unit = shellSkeletonForBase(nextBase, probe);
       } catch (err) {
         if (!err?.validation) throw err;
       }
@@ -774,10 +774,11 @@ function regenerate({
     last.state.faceIndex >= 0 &&
     last.state.faceIndex < last.skeleton.faces.length
   ) {
-    const prevN = toFaceFrame(last.skeleton, last.state.faceIndex).normal;
-    const mapped = nearestFaceByNormal(next.skeleton, prevN);
+    // (The faces the shell rests on: `restSkeleton` in compile.js.)
+    const prevN = toFaceFrame(last.restSkeleton ?? last.skeleton, last.state.faceIndex).normal;
+    const mapped = nearestFaceByNormal(next.restSkeleton ?? next.skeleton, prevN);
     if (mapped !== next.state.faceIndex) {
-      const orientation = computeOrientation(next.skeleton, mapped);
+      const orientation = computeOrientation(next.restSkeleton ?? next.skeleton, mapped);
       // Limits and orientation-dependent metrics deliberately stay from compile.
       stable = {
         ...next,

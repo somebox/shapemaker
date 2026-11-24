@@ -531,6 +531,7 @@ If no form is found the build keeps the fillet pass.
 - **Straight and Through openings** keep the fillet pass.
 - **Subdivide Once / Twice** still projects the skeleton
   (`subdivideSkeleton`). The same form could replace that projection.
+  *Done for the printed shell in section 15.*
 - **Thin sliver triangles** remain beside sharp face corners on irregular
   hulls (rays crowd there). They are under 0.2 mm deep.
 - **Limits** (`roundingMmMax`) are still sized for the fillet pass.
@@ -1811,3 +1812,147 @@ for before, against 51 to 55 ms cold.
   settings the slider passed on its way up are known to fit, but the
   search's fixed path seldom lands on them.
 - **The rest of 13.5**, as before.
+
+
+---
+
+## 15. Subdivided shapes: the printed shell on the form (stage 6)
+
+Status: implemented on top of section 14, 2026-11-24. With Subdivide Once
+or Twice and Smooth, the printed shell is laid out on the shape's faces as
+they were before Smooth and moved onto the form of the solid they were cut
+from. The skeleton keeps its facets, and Through sides keep them too.
+
+### 15.1 Why
+
+Smooth on a subdivided shape moved the skeleton's corners onto the rounded
+parent and left each sub-face flat between them (section 2.2). At Once an
+edge was a chamfer of one ring, and the surface of a subdivided shape was
+not the surface Subdivide None had at the same Smooth. On spiked shapes
+the corners moved by a rule of their own (a radius of 0.45 of the form's,
+then two rounds of relaxing the valleys), so a subdivided star and a plain
+one differed in size as well.
+
+### 15.2 How
+
+**Two skeletons, one list of faces.** The shape's skeleton is not touched:
+`subdivideSkeleton` still moves its corners, and sheets, face numbers,
+saved links and the readouts use it as before. The pipeline gives the
+shell a second one, the layout: the same faces (same rings, same order)
+with the corners of the skeleton subdivided without Smooth. Smooth moves
+corners and adds none, so the two share their vertex numbers. `buildShell`
+gets the layout and, as `formSkeleton`, the solid before Subdivide; the
+shaper is built from that solid and everything else in the form path runs
+as it does at Subdivide None. A face of the mesh, a face's metrics and a
+face named in a warning carry the same number in both skeletons.
+
+**Rest.** `compile` returns the layout as `restSkeleton` and orients by
+it. A facet of the smoothed skeleton is a chord of the form: resting on
+one would put the shell up to the chord's sag under the plate.
+
+**Straight sides.** A wall ran down its face's normal, and a sub-face's
+plane is its parent's. On a form the skin under a sub-face can lie far off
+that plane, so the first build had every hole of a parent face drilled
+parallel, at up to 70° to the skin on a dimpled icosahedron. The walls of
+a sub-face now run down the form's normal at the middle of the face
+(`outerNormal`); the lean in the status is measured against that. On the
+same dimpled icosahedron the worst lean is 8.7°, as on the facets (8.1°).
+
+**Through sides** keep the facets: section 15.4.
+
+**Caches.** A build reads three skeletons (the shape, the same before
+Smooth, the solid before Subdivide), so points and hulls keep four slots.
+
+### 15.3 Measured (Ø100, Detail Normal unless swept)
+
+A sweep of 320 random subdivided states with Smooth (13 bases, Once and
+Twice, Radial and Grid, spikes and dimples on four in ten, all three kinds
+of sides and closed, both wall modes, Rounding, Distort, Truncate, Dual,
+Detail 4, 10 and 20), each built cold on this commit and on the one
+before:
+
+| | Before | Now |
+|---|---|---|
+| States that build | 279 | 280 |
+| On the form | 0 | 204 |
+| Of those 204: closed, no crossings (double and float32) | 184 | 203 |
+| Of those 204: cross themselves | 16 | 1 |
+| Of those 204: no mesh | 4 | 0 |
+| Not on the form (69 Through, 7 with no form) | | 76, the bytes they had |
+| Build time on the form, median / 90th / slowest | 28 / 115 / 739 ms | 94 / 351 / 857 ms |
+| Triangles on the form, median / 90th / most | 50 k / 280 k / 1.92 M | 151 k / 512 k / 2.76 M |
+
+Three states built before and do not now. Two have an Even wall thicker
+than the flat layout's inner edges take (2.4 mm against 2.31, 1.4 against
+0.02): the plain layout is checked before the form exists, as at Subdivide
+None. One is the fault in 15.5. Four build now that did not.
+
+Of the earlier sweeps' 2,480 states (Through 320, general 400, focus 400,
+smooth 400, spiked 320, dimpled 320, straight 320), 36 are subdivided with
+Smooth and other than Through sides, and all 36 changed. The other 2,444,
+built cold on both commits, give the same mesh, warnings and metrics.
+`npm test` passes (980), and acceptance passes on 150 STLs.
+
+The size readout against the shell, resting on its default face:
+
+| Shape | Readout (skeleton) | Shell |
+|---|---|---|
+| Icosahedron, Twice, Smooth 100 | 78.7 × 78.5 × 78.1 | 79.6 × 79.6 × 79.4 |
+| Cube, Once, Smooth 30 | 57.7 × 57.7 × 57.7 | 57.7 × 57.7 × 57.7 |
+| Dodecahedron, Once, Smooth 80 | 82.3 × 82.1 × 79.5 | 82.3 × 83.2 × 79.5 |
+| Stella octangula, Once, Smooth 40 | 79.4 × 79.4 × 87.1 | 67.9 × 67.9 × 73.3 |
+
+### 15.4 Decisions and their costs
+
+- **The shape stays faceted, the print is curved.** Sheets cannot bend, and
+  the app cuts them from the skeleton `compile` returns. A first version
+  laid the shell out on the skeleton subdivided without Smooth and returned
+  that one: sheets of a smoothed subdivided shape would have lost their
+  Smooth, and every saved face number its meaning. The cost of keeping the
+  skeleton is that the readouts measure facets, not the shell. On a convex
+  shape the two stay close (table above). On a spiked one the skeleton's
+  own rule makes them differ by a sixth.
+- **Grid squares stay cut in two.** The skeleton cuts each bent square
+  along its diagonal, and the print keeps that face list. Built on whole
+  squares the print looks better (four curved squares to a cube's side at
+  Once, not eight triangles), and it was built that way first; it needs
+  print faces that are not the sheets' faces, with every count, face number
+  and face metric mapped between them.
+- **Through sides keep the facets.** A cutter runs down its face's plane
+  normal. Tried on the form with the parent's normal, Smooth was held on 20
+  of the sweep's Through states, often near nothing (at 3% for 20 asked, 4%
+  for 5, 15% for 100), and no setting fitted 10 more: the holes of
+  sub-faces either side of a parent edge run toward each other as the edge
+  comes down. On the facets every hole runs down its own facet and Smooth
+  goes as far as asked. The status says the facets are kept, since changing
+  Sides changes the surface.
+- **About three times the triangles and the build time** of the faceted
+  shell. The curved skin needs rings where it bends, on every sub-face.
+- **The Even wall's limit is the flat layout's.** It is checked before the
+  form exists, though an inner form does not use the corner offsets it
+  checks (section 6.2).
+
+### 15.5 Not done
+
+- **Through sides on a subdivided form.** Each cutter would run down the
+  form's normal at its sub-face, with the outline its rim has where it
+  lands.
+- **Grid squares in the print** (15.4).
+- **Readouts from the shell.** Size, resting height and print risk are
+  read from a skeleton at every Subdivide. At Subdivide None they read the
+  plain solid: a cube at Smooth 100 reads 57.7 mm across and its shell is
+  48.8, standing 4.5 mm over the plate on the rim of its lowest opening.
+- **A fault found by the sweep, also at Subdivide None.** Straight sides
+  with Rounding on a spiked form can leave the inner band a hundred
+  thousandth of a millimetre wide beside the rim's last ring; its rings
+  land on one point in float32 and the mesh check stops the build
+  ("degenerate triangle"). Shown by a cube with Spike 1.3, Truncate 40,
+  Smooth 40, Straight sides, Wall 0.8, Rounding 1.5, Border 36%, Fillet 0,
+  Detail 20.
+- **One crossing in the sweep.** Octahedron (seed 2611), Twice, Grid,
+  Smooth 20, Straight sides, Wall 1.4, Rounding 1.5, Distort 8 (Both),
+  Border 50%, Fillet 1.5, Detail 20: two triangles of one rim's roundover
+  cross. It builds clean at Detail 10, with Rounding 0.5 or with Tapered
+  sides, and did not build at all before.
+- **Part-spiked shapes, inner rims, slider limits**, as in sections 12.5
+  and 13.5.
