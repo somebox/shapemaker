@@ -239,22 +239,29 @@ Subdivide is None:
   way in. An Even wall's inner skin is a form at every setting (the parts
   inset by the wall, sharp, while $R \le \text{wall}$); the wall is never
   thinner than set and is thicker in the valleys, and the readout gives the
-  range. A spike with a base edge that is no valley gets no blend, so flat
-  faces stay flat: on a truncated solid these are the spikes on the larger
-  faces, which meet over ridges. Such a ridge is rounded by the ball like
-  any edge (the two spikes' cones are bounded by the same faces round its
-  ends, and are one surface there), and a valley between such a spike and
-  one that blends is filled from the first one's face, carried on under the
-  other. Each cone counts only inside a window round its spike, which ends
-  where the cone holds no weight in the blend. A valley between two spikes
-  that both have a ridge elsewhere (on distorted solids with low spikes)
-  has a blend of its own, as wide as that valley alone allows, in a band
-  along its line. It is off round each end, as far as the rounding of the
-  spikes' ridges covers the line there, and fades in from there over four
-  widths or more: the fill swells toward the middle of the valley
-  ([research, section 19](research/smooth-and-rounding.md)). Two things are
-  left on irregular solids. Round a corner where such spikes meet, their
-  cones still cross in creases a few millimetres long. And where a cone
+  range. Spikes that meet over a ridge (a base edge that is no valley: on a
+  truncated solid, the spikes on the larger faces) are one part of the
+  blend, a cluster. Such a ridge is rounded by the ball like any edge (the
+  two spikes' cones are bounded by the same faces round its ends, and are
+  one surface there), and the cluster blends with its other neighbours as
+  one, as wide as the shallowest valley round it allows, nearly flat ones
+  aside. A small spike between a cluster's spikes that the radius has
+  swallowed leaves their faces carried on over it. Each cone counts only
+  inside a window round its spike, which ends where the cone holds no
+  weight in the blend. A valley between two spikes of one cluster (on
+  distorted solids with low spikes) has a blend of its own, as wide as that
+  valley alone allows, in a band along its line. It is off round each end,
+  as far as the rounding of the spikes' ridges covers the line there, and
+  fades in from there over four widths or more: the fill swells toward the
+  middle of the valley
+  ([research, section 19](research/smooth-and-rounding.md)). Where a form
+  does not stand with clusters that blend (spikes a millimetre or two
+  high, on some distorted solids), its clusters have no blend, and the
+  corners where their spikes meet keep creases a few millimetres long
+  ([research, section 20](research/smooth-and-rounding.md)). Two things
+  are left on irregular solids. Beside some corners of low, distorted
+  spikes a cluster's cone gives way early, and the form lies up to a
+  millimetre under the spike's face there. And where a cone
   holds weight at every size its window could have, the window ends where
   the surface steps least: by a few tenths of a millimetre on some random
   hulls, and by over a millimetre on the odd one

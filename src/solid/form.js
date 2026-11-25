@@ -567,20 +567,8 @@ const WINDOW_STEP_MOST = 2e-3;
 const LOWER = 0.525;
 
 /**
- * How far under a valley line the body's plane lies where one of the
- * valley's two spikes has a blend and the other has none, as a share of
- * that blend's width. The spike with none is as hard as the body, and its
- * face carried on under the other spike is what the valley is filled from.
- * The plane that halves the valley stands over that face there, and where
- * the two meet the surface would crease, under the fill. A quarter of the
- * width down, they meet where the blending spike has all the weight; a
- * little more, to be past it.
- */
-const VALLEY_UNDER = 0.3;
-
-/**
- * A valley between two hard spikes has a blend of its own, in a band along
- * the valley ({@link spikedForms}). Each of the two cones holds weight out
+ * A valley between two spikes of one cluster has a blend of its own, in a
+ * band along the valley ({@link spikedForms}). Each of the two cones holds weight out
  * to where it lies half the blend's width under the body. Its width is
  * whole to this many times that far from the valley line (`FILL_WHOLE`),
  * and none from `FILL_OUT` times that far on.
@@ -600,6 +588,29 @@ const FILL_FADE = 4;
 
 /** How far past the strip a ridge's rounding takes from a face the blend of a valley on that face stays off (a factor). */
 const FILL_PAST_ROUNDING = 1.1;
+
+/**
+ * A spike's blend is as wide as its shallowest valley allows. For a spike
+ * of a cluster, not counting a valley that would allow this share of what
+ * its sharpest does, or less ({@link spikedForms}).
+ */
+const FLAT_SHARE = 0.1;
+
+/**
+ * A valley whose two faces are this near to one plane (tan² of half the
+ * angle between their normals: about a degree) joins its spikes as a ridge
+ * does. A blend across it would never end: each cone, carried on, lies
+ * within the blend's reach of the other's face all the way over it.
+ */
+const LEVEL_SHARP = 1e-4;
+
+/**
+ * Round a small spike that the radius has swallowed, the body's planes lie
+ * this share of the spike's blend width under its valley lines. (On the
+ * lines they meet in a peak over the spike, higher than the faces of the
+ * spikes round it carried on under it, and the peak shows as a bump.)
+ */
+const VALLEY_UNDER = 0.3;
 
 /**
  * A spiked solid read as its spikes: a convex base with a pyramid standing
@@ -803,14 +814,34 @@ export function spikeParts(skeleton, frames) {
  * @param {ReturnType<typeof ballForm> | null} body
  * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number }[]} cones
  * @param {number} radius  ball radius of the parts (0: sharp)
+ * With `clusters`, cones are grouped: the cones of one cluster are one part
+ * of the blend. Along a ray they are first made one among themselves, each
+ * with the width `inner` gives it there. With no width that is the highest
+ * of them: cones of one cluster lie on one another over the ridges their
+ * spikes share, and are the surface once there, not twice. Where two have
+ * a width they blend as above (a valley inside the cluster). The result
+ * then blends with the body and the other parts, with the cluster's own
+ * width (every cone of a cluster carries the same `kappa`).
+ *
  * @param {null | {
  *   at: (dx: number, dy: number, dz: number) => void,
  *   kappa: (cone: number) => number,
  *   slope: (cone: number, weight: number, sum: Float64Array) => void,
  *   near?: () => Int32Array,
  * }} [field]  `near`, if given, names the cones whose window can hold the ray
+ * @param {null | {
+ *   of: ArrayLike<number>,
+ *   inner: null | {
+ *     at: (dx: number, dy: number, dz: number) => void,
+ *     width: (cone: number) => number,
+ *     slope: (cone: number, weight: number, sum: Float64Array) => void,
+ *   },
+ *   innerMost: ArrayLike<number>,
+ * }} [clusters]  `of`: the cluster each cone belongs to (itself, for a cone
+ *   on its own); `innerMost`: the widest width `inner` can give a cone of
+ *   that cluster. Not with `field`.
  */
-export function blendedForm(body, cones, radius, field = null) {
+export function blendedForm(body, cones, radius, field = null, clusters = null) {
   const N = cones.length + 1;
   const val = new Float64Array(N), kap = new Float64Array(N), lam = new Float64Array(N);
   const nX = new Float64Array(N), nY = new Float64Array(N), nZ = new Float64Array(N);
@@ -855,6 +886,11 @@ export function blendedForm(body, cones, radius, field = null) {
   let anchor = -1;
   /** Σ weight · ∇κ over the blended parts (a field's widths only). */
   const drift = new Float64Array(3);
+  // Clusters. Per asked form: its width inside its cluster, its weight
+  // there, and the part it went into. Per part: exit, width and weight.
+  const inn = new Float64Array(N), lamIn = new Float64Array(N);
+  const partOf = new Int32Array(N), taken = new Uint8Array(N), members = new Int32Array(N);
+  const pVal = new Float64Array(N), pKap = new Float64Array(N), pLam = new Float64Array(N);
   const form = {
     radius,
     nx: 0, ny: 0, nz: 1,
@@ -866,8 +902,8 @@ export function blendedForm(body, cones, radius, field = null) {
     /** The parts, for tests. */
     body,
     cones,
-    exit,
-    search: exit,
+    exit: clusters ? exitClustered : exit,
+    search: clusters ? exitClustered : exit,
   };
 
   function exit(dx, dy, dz) {
@@ -1028,6 +1064,189 @@ export function blendedForm(body, cones, radius, field = null) {
     return out;
   }
 
+  /**
+   * The water level among forms `list[0 … count)` (indices into `a`, `k`):
+   * each with a width holds weight (aᵢ + ½kᵢ − τ)/kᵢ where that is
+   * positive, and the highest with no width holds the rest. Writes the
+   * weights to `w` and returns Σ wᵢaᵢ + Σ ½kᵢ wᵢ(1 − wᵢ).
+   */
+  function share(list, count, a, k, w) {
+    let hard = -1;
+    for (let q = 0; q < count; q++) {
+      const i = list[q];
+      w[i] = 0;
+      if (!(k[i] > 0) && (hard < 0 || a[i] > a[hard])) hard = i;
+    }
+    const floor = hard < 0 ? -Infinity : a[hard];
+    let m = 0;
+    for (let q = 0; q < count; q++) {
+      const i = list[q];
+      if (k[i] > 0 && a[i] + 0.5 * k[i] > floor) order[m++] = i;
+    }
+    if (m === 0) {
+      w[hard] = 1;
+      return floor;
+    }
+    // By brim aᵢ + ½kᵢ, highest first.
+    for (let x = 1; x < m; x++) {
+      const i = order[x], bi = a[i] + 0.5 * k[i];
+      let y = x - 1;
+      while (y >= 0 && a[order[y]] + 0.5 * k[order[y]] < bi) {
+        order[y + 1] = order[y];
+        y--;
+      }
+      order[y + 1] = i;
+    }
+    let tau = floor, sumB = 0, sumInv = 0, used = 0;
+    for (let x = 0; x < m; x++) {
+      const i = order[x];
+      sumB += (a[i] + 0.5 * k[i]) / k[i];
+      sumInv += 1 / k[i];
+      const t = (sumB - 1) / sumInv;
+      used = x + 1;
+      const next = x + 1 < m ? a[order[x + 1]] + 0.5 * k[order[x + 1]] : -Infinity;
+      if (t >= next) {
+        tau = Math.max(floor, t);
+        break;
+      }
+    }
+    let total = 0, out = 0;
+    for (let x = 0; x < used; x++) {
+      const i = order[x];
+      const l = Math.max(0, (a[i] + 0.5 * k[i] - tau) / k[i]);
+      w[i] = l;
+      total += l;
+      out += l * a[i] + 0.5 * k[i] * l * (1 - l);
+    }
+    if (hard >= 0 && total < 1) {
+      w[hard] = 1 - total;
+      out += w[hard] * a[hard];
+    }
+    return out;
+  }
+
+  /** As `exit`, with the cones of a cluster made one part first. */
+  function exitClustered(dx, dy, dz) {
+    form.rays++;
+    const { of, inner, innerMost } = clusters;
+    if (inner) inner.at(dx, dy, dz);
+    let n = 0;
+    let level = -Infinity;
+    if (body) {
+      val[0] = body.exit(dx, dy, dz, body.last);
+      nX[0] = body.nx; nY[0] = body.ny; nZ[0] = body.nz;
+      kap[0] = 0;
+      inn[0] = 0;
+      which[0] = -1;
+      level = val[0];
+      n = 1;
+    }
+    let ids = everyCone, near = null, toAxis = 0;
+    const by = lead >= 0 ? lead : anchor;
+    anchor = -1;
+    if (by >= 0) {
+      toAxis = dx * aX[by] + dy * aY[by] + dz * aZ[by];
+      if (toAxis >= cosW[by]) {
+        ({ ids, near } = beside[by]);
+        anchor = by;
+      }
+    }
+    for (let q = 0; q < ids.length; q++) {
+      if (near && near[q] < toAxis) break;
+      const c = ids[q];
+      if (dx * aX[c] + dy * aY[c] + dz * aZ[c] < cosW[c]) continue;
+      if (anchor < 0) anchor = c;
+      const f = parts[c];
+      // A cone holds no weight where it lies half its cluster's width
+      // under the level, and the widest it blends inside the cluster
+      // besides (a cone can hold weight inside a cluster that is itself
+      // just at the level).
+      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + half[c] + 2 * innerMost[c] < level) {
+        form.ruled++;
+        continue;
+      }
+      form.asked++;
+      const a = f.exit(dx, dy, dz, f.last);
+      let at = n;
+      while (at > 0 && which[at - 1] > c) {
+        val[at] = val[at - 1];
+        nX[at] = nX[at - 1]; nY[at] = nY[at - 1]; nZ[at] = nZ[at - 1];
+        kap[at] = kap[at - 1];
+        inn[at] = inn[at - 1];
+        which[at] = which[at - 1];
+        at--;
+      }
+      val[at] = a;
+      nX[at] = f.nx; nY[at] = f.ny; nZ[at] = f.nz;
+      kap[at] = 2 * half[c];
+      inn[at] = inner ? inner.width(c) : 0;
+      which[at] = c;
+      if (f.last < f.flats) rule[c] = f.last;
+      if (a - half[c] > level) level = a - half[c];
+      n++;
+    }
+    if (n === 0) throw new Error("form: a ray from the centre meets no part of the form");
+    // The cones of each cluster as one part.
+    let count = 0;
+    for (let i = 0; i < n; i++) taken[i] = 0;
+    for (let i = 0; i < n; i++) {
+      if (taken[i]) continue;
+      let m = 0;
+      if (which[i] < 0) members[m++] = i;
+      else {
+        const g = of[which[i]];
+        for (let j = i; j < n; j++) {
+          if (which[j] >= 0 && of[which[j]] === g) {
+            members[m++] = j;
+            taken[j] = 1;
+          }
+        }
+      }
+      for (let q = 0; q < m; q++) partOf[members[q]] = count;
+      if (m === 1) {
+        lamIn[i] = 1;
+        pVal[count] = val[i];
+      } else pVal[count] = share(members, m, val, inn, lamIn);
+      // (The cones of a cluster all have one width.)
+      pKap[count] = kap[i];
+      count++;
+    }
+    // The parts among one another.
+    for (let e = 0; e < count; e++) members[e] = e;
+    const out = share(members, count, pVal, pKap, pLam);
+    // The normal, from the forms' normals: ∇ρ = Σ wᵢ∇ρᵢ with each form's
+    // weight its part's times its own inside the part. (Widths inside a
+    // cluster change across rays, and tilt the surface as `field` widths do.)
+    let gx = 0, gy = 0, gz = 0, top = 0, most = -1;
+    if (inner) {
+      drift[0] = 0; drift[1] = 0; drift[2] = 0;
+    }
+    for (let i = 0; i < n; i++) {
+      const whole = pLam[partOf[i]];
+      const l = whole * lamIn[i];
+      if (!(l > 0)) continue;
+      if (l > most) {
+        most = l;
+        top = i;
+      }
+      const nd = nX[i] * dx + nY[i] * dy + nZ[i] * dz;
+      const k = (l * val[i]) / (nd * out);
+      gx += k * (nX[i] - nd * dx);
+      gy += k * (nY[i] - nd * dy);
+      gz += k * (nZ[i] - nd * dz);
+      if (inner && inn[i] > 0 && lamIn[i] < 1) inner.slope(which[i], whole * 0.5 * lamIn[i] * (1 - lamIn[i]), drift);
+    }
+    if (inner) {
+      gx -= drift[0] / out; gy -= drift[1] / out; gz -= drift[2] / out;
+    }
+    const mx = dx + gx, my = dy + gy, mz = dz + gz;
+    const ml = Math.hypot(mx, my, mz);
+    form.nx = mx / ml; form.ny = my / ml; form.nz = mz / ml;
+    form.last = top;
+    lead = which[top];
+    return out;
+  }
+
   return form;
 }
 
@@ -1054,54 +1273,145 @@ export function blendedForm(body, cones, radius, field = null) {
  * on their edges and widened until each cone holds no weight there
  * (`windowsOf` below).
  *
- * A spike with a base edge that is no valley has no blend: it is hard, as
- * the body is, and hard parts meet in creases where they cross. So they
- * are kept from crossing. At a valley between a hard spike and one that
- * blends, the body's plane lies under the valley line ({@link
- * VALLEY_UNDER}), and so do the planes that bound other cones there. Two
- * hard cones that share a ridge are bounded by the same faces round its
- * ends, each by the other's faces along its valleys, and are one surface
- * over the ridge.
+ * Spikes that meet over a ridge (a base edge that is no valley) are one
+ * part of the blend, a cluster. Their cones lie on one another over the
+ * ridge, and two parts that each had a blend would raise the surface
+ * where they lie level. So inside a cluster the highest cone is the
+ * surface, and the cluster as a whole blends with the body and with every
+ * other part, as wide as the shallowest valley its spikes have with spikes
+ * outside it ({@link FLAT_SHARE}). A valley all but flat joins its two
+ * spikes as a ridge does ({@link LEVEL_SHARP}).
  *
- * A valley between two hard spikes has a blend of its own, as wide as that
- * valley alone allows. Both cones have it, and only in a band along the
- * valley: everywhere else a hard cone lies level with the body or with
- * another hard cone, where a blend would raise the surface. Round each end
- * of the valley the blend is off. That is as far as the rounding of the
- * spikes' own ridges covers the valley's line (it is a line between two
- * flat faces only past that), and as far as the band would reach the
- * spikes' other base edges, which the planes that bound a hard cone pass
- * through. From there the blend fades in along the valley, as a dimpled
- * form's does from a peak. The creases round a corner where hard spikes
- * meet are not its business, and stay.
+ * Cones of one cluster crease where they cross, so they are kept from
+ * crossing where the cluster holds weight. Two that share a ridge are
+ * bounded by the same faces round its ends: each by the other's own faces
+ * along that one's valleys, as they stand. Three that ring a corner are
+ * each bounded by the faces of all three ridges. Under a ridge the body
+ * lies more than half the blend width down, where it shares no weight
+ * with the cones over it. Round a small spike that the radius has
+ * swallowed it lies under the valley lines ({@link VALLEY_UNDER}).
+ *
+ * A valley between two spikes of one cluster has a blend of its own, as
+ * wide as that valley alone allows. Both cones have it, and only in a band
+ * along the valley. Round each end of the valley the blend is off. That is
+ * as far as the rounding of the spikes' own ridges covers the valley's
+ * line (it is a line between two flat faces only past that), and as far as
+ * the band would reach the spikes' other base edges, which the planes that
+ * bound the two cones pass through. From there the blend fades in along
+ * the valley, as a dimpled form's does from a peak.
  *
  * @param {NonNullable<ReturnType<typeof spikeParts>>} parts
  * @param {{ normal: number[], inradius: number }[]} frames
  * @param {number} R  how far the parts are inset
  * @param {number} [blendR]  the radius the blend widths are sized for
  *   (an inner skin's parts are inset by the wall but blend like the outer)
- * @param {boolean} [valleyBlends]  false: the valleys between two hard
- *   spikes stay sharp (a form that does not stand with their blends is
- *   tried without)
- * @returns {{ size: number, widest: number, fills: object[], fillRise: number,
+ * @param {boolean} [valleyBlends]  false: the valleys inside a cluster stay
+ *   sharp (a form that does not stand with their blends is tried without)
+ * @param {boolean} [blendClusters]  false: a cluster has no blend, and its
+ *   cones are as hard as the body (a form that does not stand with blending
+ *   clusters is tried so: on a solid of low spikes the planes that hold a
+ *   blending cluster's cones down reach across the spikes themselves)
+ * @returns {{ size: number, widest: number, fills: object[], fillRise: number, clustered: boolean,
  *   form: (r: number, widen?: number) => ReturnType<typeof blendedForm> }}
  *   `widen` scales every window (tests)
  */
-export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
+export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, blendClusters = true) {
   const { spikes, edges } = parts;
   const positions = (v, k) => parts.points[v * 3 + k];
   const flank = (fi, drop = 0) => ({ n: frames[fi].normal, d: frames[fi].inradius - drop });
   let nearest = Infinity;
   for (const e of edges) if (e.valley) nearest = Math.min(nearest, e.d);
   for (const fr of frames) nearest = Math.min(nearest, fr.inradius);
-  // The blend is as wide as each spike's shallowest valley allows: none
-  // where a base edge is no valley at all, so flat faces stay flat. Such a
-  // spike's cone is as hard as the body.
-  const hard = spikes.map((s) => s.edges.some((ei) => !edges[ei].valley));
-  const kappa = spikes.map((s) => {
+  // Spikes that meet over a ridge (a base edge that is no valley) are one
+  // part of the form, a cluster: where two of their cones lie on each
+  // other the surface is theirs once, not twice. Per spike, the cluster it
+  // belongs to (the least of its spikes; itself, for a spike on its own).
+  /**
+   * True for a base edge over which its two spikes are one surface: a
+   * ridge, or a valley all but flat. (Only a ridge where clusters do not
+   * blend: that form is the one of sections 17 to 19 of the research note,
+   * as it was.)
+   */
+  const level = (e) => !e.valley || (blendClusters && e.sharp <= LEVEL_SHARP);
+  const cluster = spikes.map((_, i) => i);
+  const clusterOf = (i) => {
+    while (cluster[i] !== i) i = cluster[i] = cluster[cluster[i]];
+    return i;
+  };
+  for (const e of edges) {
+    if (!level(e)) continue;
+    const a = clusterOf(e.spikes[0]), b = clusterOf(e.spikes[1]);
+    if (a !== b) cluster[Math.max(a, b)] = Math.min(a, b);
+  }
+  /** Per cluster: true when it has more than one spike. */
+  const many = spikes.map(() => false);
+  const settle = () => {
+    for (let i = 0; i < cluster.length; i++) cluster[i] = clusterOf(i);
+    cluster.forEach((c, i) => {
+      if (c !== i) many[c] = true;
+    });
+  };
+  settle();
+  // Each valley blends as wide as it alone allows. Not an edge inside a
+  // cluster (a ridge, or a valley between two of its spikes: the cluster
+  // does not blend with itself there, and such a valley has a blend of its
+  // own, below).
+  const open = (e) => e.valley && cluster[e.spikes[0]] !== cluster[e.spikes[1]];
+  /** Per spike: tan² for its sharpest open valley (0: it has none). */
+  const sharpMost = spikes.map(() => 0);
+  const sharpest = () => {
+    sharpMost.fill(0);
+    for (const e of edges) {
+      if (!open(e)) continue;
+      for (const si of e.spikes) sharpMost[si] = Math.max(sharpMost[si], e.sharp);
+    }
+  };
+  sharpest();
+  // Two clusters with a nearly flat valley between them are one: each
+  // would blend across it far wider than it allows (see the widths, below),
+  // and neither cone would ever drop out of the other's blend. As one, the
+  // valley has the blend it alone allows.
+  // (Clusters with no blend are all one: none blends across any valley,
+  // and each valley between two of them has its own.)
+  const flat = (e, si) => !blendClusters || e.sharp < FLAT_SHARE * sharpMost[si];
+  const joins = edges.filter((e) => open(e) && many[cluster[e.spikes[0]]] && many[cluster[e.spikes[1]]] && (flat(e, e.spikes[0]) || flat(e, e.spikes[1])));
+  for (const e of joins) {
+    const a = clusterOf(e.spikes[0]), b = clusterOf(e.spikes[1]);
+    if (a !== b) cluster[Math.max(a, b)] = Math.min(a, b);
+  }
+  if (joins.length) {
+    settle();
+    sharpest();
+  }
+  const clustered = cluster.some((c, i) => c !== i);
+  // A spike has one width: as wide as its shallowest valley allows. In a
+  // cluster, not counting a valley that would allow a tenth of what the
+  // spike's sharpest does, or less: one nearly flat valley among those of
+  // all its spikes would leave the whole cluster all but unblended, and
+  // the corners where its cones meet creased. (Such a valley gets the
+  // wider blend, a low swell along it. A spike on its own keeps to its
+  // shallowest: wider, the planes that hold its cone under a nearly flat
+  // valley reach far across its own faces.)
+  const sharpOf = spikes.map((s, si) => {
+    const least = s.edges.some((ei) => level(edges[ei])) ? FLAT_SHARE * sharpMost[si] : 0;
     let sharp = Infinity;
-    for (const ei of s.edges) sharp = Math.min(sharp, edges[ei].valley ? edges[ei].sharp : 0);
-    return Number.isFinite(sharp) ? BLEND * blendR * sharp : 0;
+    for (const ei of s.edges) {
+      const e = edges[ei];
+      if (open(e) && e.sharp >= least) sharp = Math.min(sharp, e.sharp);
+    }
+    return sharp;
+  });
+  // The spikes of a cluster all have the narrowest of theirs: they lie on
+  // one another over their ridges, and are one part of one width there.
+  const clusterLeast = spikes.map(() => Infinity);
+  sharpOf.forEach((sharp, si) => {
+    clusterLeast[cluster[si]] = Math.min(clusterLeast[cluster[si]], sharp);
+  });
+  const kappa = spikes.map((_, si) => {
+    const sharp = clusterLeast[cluster[si]];
+    // (Without `blendClusters` a cluster has no blend: its cones are as
+    // hard as the body, and only a spike on its own blends.)
+    return Number.isFinite(sharp) && (blendClusters || !many[cluster[si]]) ? BLEND * blendR * sharp : 0;
   });
   // Moved-in planes must stay clear of the inset body's centre, so the
   // blend narrows as the form's radius nears the nearest plane.
@@ -1115,7 +1425,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
   }
   const widest = Math.max(0, ...kappa);
   /**
-   * The blends of the valleys between two hard spikes. Per valley: its
+   * The blends of the valleys inside a cluster. Per valley: its
    * width `w`, the unit normal `m` of the plane through the centre and the
    * valley line, the band's two bounds as sines of the angle from that
    * plane (`v1` whole, `v2` none), and per end the unit direction to the
@@ -1133,7 +1443,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
   const tiny = 1e-9 * (nearest || 1);
   edges.forEach((e, ei) => {
     const [p, q] = e.spikes;
-    if (!valleyBlends || !e.valley || !hard[p] || !hard[q]) return;
+    if (!valleyBlends || level(e) || cluster[p] !== cluster[q]) return;
     const A = [0, 1, 2].map((k) => positions(e.a, k)), B = [0, 1, 2].map((k) => positions(e.b, k));
     const la = Math.hypot(A[0], A[1], A[2]), lb = Math.hypot(B[0], B[1], B[2]);
     const a = A.map((x) => x / la), b = B.map((x) => x / lb);
@@ -1189,7 +1499,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
       return most;
     };
     const roundA = rounded(e.a, a, la, B), roundB = rounded(e.b, b, lb, A);
-    // The planes that bound a hard cone pass through the spikes' other
+    // The planes that bound the two cones pass through the spikes' other
     // base edges, and the band must not reach one: round each end the
     // blend is off as far out as those edges lie inside the band, too.
     // The widest blend whose two ends leave some of the valley between
@@ -1249,17 +1559,27 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
     if (cb > f.cosOutB) g *= ease((Math.acos(cb) - f.inB) / f.rampB);
     return g;
   };
-  /** A cone's blend width along a ray. */
-  const kappaAt = (si, dx, dy, dz) => {
-    let k = kappa[si];
+  /**
+   * How wide a cone blends along a ray with the other cones of its cluster:
+   * the blends of its valleys inside the cluster, none anywhere else.
+   */
+  const innerAt = (si, dx, dy, dz) => {
+    let k = 0;
     for (const fi of fillsOf[si]) k += fills[fi].w * fillAt(fills[fi], dx, dy, dz);
     return k > tiny ? k : 0;
   };
+  /** Per spike: the widest such blend any cone of its cluster has. */
+  const innerMost = spikes.map(() => 0);
+  fills.forEach((f, fi) => {
+    spikes.forEach((_, si) => {
+      if (fillsOf[si].includes(fi)) innerMost[cluster[si]] = Math.max(innerMost[cluster[si]], f.w);
+    });
+  });
+  for (let si = 0; si < spikes.length; si++) innerMost[si] = innerMost[cluster[si]];
   /**
-   * The widths as {@link blendedForm} reads them (its `field`), where any
-   * valley has a blend of its own.
+   * Those widths as {@link blendedForm} reads them (its `clusters.inner`).
    */
-  const fieldOf = () => {
+  const innerOf = () => {
     let dX = 0, dY = 0, dZ = 1;
     /** Adds k times the share of ∇g / g that the fade round one end of a valley has. */
     const fadeSlope = (k, dir, cosOut, from, ramp, sum) => {
@@ -1276,7 +1596,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
       at(dx, dy, dz) {
         dX = dx; dY = dy; dZ = dz;
       },
-      kappa: (si) => (fillsOf[si].length ? kappaAt(si, dX, dY, dZ) : kappa[si]),
+      width: (si) => (fillsOf[si].length ? innerAt(si, dX, dY, dZ) : 0),
       slope(si, weight, sum) {
         for (const fi of fillsOf[si]) {
           const f = fills[fi];
@@ -1296,17 +1616,58 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
       },
     };
   };
-  /** How far under its line the body's plane lies at a valley edge ({@link VALLEY_UNDER}). */
+  /**
+   * Per spike: how far the radius has swallowed it, 0 to 1. A spike on its
+   * own whose base edges are all valleys with spikes of clusters, and whose
+   * rounded tip lies under those spikes' faces, carried on over its axis:
+   * by half its blend width or more (1), where its cone holds no weight
+   * there, or by a share of that.
+   */
+  const swallowed = spikes.map((s, si) => {
+    if (many[cluster[si]] || !(kappa[si] > 0)) return 0;
+    let over = Infinity;
+    for (let k = 0; k < s.edges.length; k++) {
+      const e = edges[s.edges[k]];
+      const at = e.spikes[0] === si ? 1 : 0;
+      if (!e.valley || !many[cluster[e.spikes[at]]]) return 0;
+      const f = frames[e.faces[at]], along = dot(f.normal, s.axis);
+      if (!(along > 0)) return 0;
+      over = Math.min(over, f.inradius / along);
+    }
+    const tip = Math.hypot(s.points[0][0], s.points[0][1], s.points[0][2]) - R / s.slope + R;
+    return Math.max(0, Math.min(1, (over - tip) / (0.5 * kappa[si])));
+  });
+  /**
+   * How far under a base edge the body's planes lie. On a valley's line,
+   * but round a spike the radius has swallowed ({@link VALLEY_UNDER}).
+   * Under a ridge, or a valley all but flat, by more than half the blend
+   * width of either spike: the two are one part over it, on both their
+   * faces, and a body level with them there would share their weight. (A
+   * valley inside a cluster keeps the body on its line: the cones round
+   * about are held under it there, and where the valley's own blend is off
+   * the body fills it a little.)
+   */
   let sink = VALLEY_UNDER;
   const under = (e) => {
     const [p, q] = e.spikes;
-    return hard[p] === hard[q] ? 0 : sink * kappa[hard[p] ? q : p];
+    if (level(e)) return LOWER * Math.max(kappa[p], kappa[q]);
+    // (Beside a cluster with no blend, under every valley it has with a
+    // spike that blends: the cluster's face, carried on under that spike,
+    // is hard, and would meet the body's plane in a crease along the
+    // valley's line, where the blend still shows it.)
+    if (!blendClusters) return beside(e);
+    return sink * Math.max(kappa[p] * swallowed[p], kappa[q] * swallowed[q]);
+  };
+  /** That share of its width, for a valley between a cluster's spike and a spike on its own (0 for any other). */
+  const beside = (e) => {
+    const [p, q] = e.spikes;
+    return many[cluster[p]] === many[cluster[q]] ? 0 : sink * kappa[many[cluster[p]] ? q : p];
   };
   const bodyOf = () => {
     const planes = [];
     for (const e of edges) {
-      if (e.valley) planes.push({ n: e.n, d: e.d - under(e) });
-      else planes.push(flank(e.faces[0]), flank(e.faces[1]));
+      if (level(e)) planes.push(flank(e.faces[0], under(e)), flank(e.faces[1], under(e)));
+      else planes.push({ n: e.n, d: e.d - under(e) });
     }
     return insetBody(planes, R);
   };
@@ -1318,7 +1679,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
     // across, and the hull behind it can fail on one set of planes and not
     // on another a hair away (see `smoothShaper`). There the blends have
     // all but closed and the planes have next to nowhere to sink to: the
-    // body with its planes on the valley lines.
+    // body with its planes on those valley lines.
     sink = 0;
     body = bodyOf();
   }
@@ -1328,34 +1689,46 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
     // The ball that rounds the tip sits this far down the axis.
     const depth = R / s.slope;
     const clears = (o, by) => o.top + depth * o.lean - by - R > slack;
+    /** True when spike x shares a ridge with this one. */
+    const ridged = (x) => s.edges.some((ei) => !edges[ei].valley && edges[ei].spikes.includes(x));
+    /** True when face fi, as it stands, cuts nothing off this spike. */
+    const whole = (fi) => s.points.every((pt) => dot(frames[fi].normal, pt) <= frames[fi].inradius + slack);
     const planes = s.faces.map((fi) => flank(fi));
     /** Base edges whose valley plane bounds this cone. */
     const rimmed = new Set();
     for (const o of s.rims) {
       const e = edges[o.edge];
-      const [p, q] = e.spikes;
-      if (hard[si] && hard[p] !== hard[q]) {
-        // A valley between a spike that blends and a hard one this spike
-        // shares a ridge with. The two hard spikes have no blend, so over
-        // the ridge and round its ends their cones have to be one
-        // surface: bounded there by the same planes. The other cone has
-        // its own face along this valley, carried on under the blending
-        // spike. So that face bounds this cone too, as it stands. (The
-        // plane through the valley line would cut this cone at the
-        // ridge's end and not the other, and at the largest radius, where
-        // the blends close, it stands over that face under the blending
-        // spike.) Not where the face would cut this spike itself.
-        const h = hard[p] ? 0 : 1, fi = e.faces[h];
-        const shares = s.edges.some((ei) => !edges[ei].valley && edges[ei].spikes.includes(e.spikes[h]));
-        const f = shares ? s.others.find((x) => x.face === fi) : null;
-        if (f && clears(f, drop) && s.points.every((pt) => dot(frames[fi].normal, pt) <= frames[fi].inradius + slack)) {
-          planes.push(flank(fi, drop));
-          rimmed.add(o.edge);
-          continue;
+      // A valley of a spike this one shares a ridge with. Over the ridge
+      // and round its ends the two cones are to be one surface, bounded
+      // by the same planes: the other cone has its own face along this
+      // valley, so that face bounds this cone too, as it stands. (The
+      // valley's plane, moved in, would cut this cone at the ridge's end
+      // and not the other, and where the two notches met the cluster
+      // would crease, at the corner, where it still holds weight.) Not
+      // where the face would cut this spike itself.
+      // (A valley inside the cluster has a blend of its own, between its
+      // two cones alone: a third lying on one of them there would be a
+      // floor under it.)
+      let faced = false;
+      e.spikes.forEach((x, k) => {
+        if (!open(e) || !ridged(x)) return;
+        const fi = e.faces[k];
+        const f = s.others.find((other) => other.face === fi);
+        if (f && clears(f, 0) && whole(fi)) {
+          planes.push(flank(fi));
+          faced = true;
         }
+      });
+      if (faced) {
+        rimmed.add(o.edge);
+        continue;
       }
-      // Otherwise the plane the body has there, moved in.
-      const by = drop + under(e);
+      // Otherwise the plane the body has there, moved in. (A spike on its
+      // own has the plane where it was while no cluster blended, under
+      // every valley beside a cluster: nearer the line, a plane that was
+      // left out for cutting into the tip of a tall spike clears it, and
+      // cuts the spike's face a little way down instead.)
+      const by = drop + (many[cluster[si]] || level(e) ? under(e) : beside(e));
       if (!clears(o, by)) continue;
       planes.push({ n: e.n, d: e.d - by });
       rimmed.add(o.edge);
@@ -1372,6 +1745,17 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
       // No valley plane under this face. A face on a base edge that is
       // no valley bounds the solid itself; one the cone would rise
       // through must hold it down.
+      // A face on a ridge between two spikes that each share a ridge with
+      // this one bounds the cone as it stands. Three such spikes ring a
+      // corner (or a spike too small to show), and their cones do not
+      // blend with each other: bounded by the faces of all three ridges,
+      // the three are one surface there. (Moved in, each cone would be
+      // cut by the one ridge it has no part in, and the three would cross
+      // over the corner.)
+      if (blendClusters && !edges[o.edge].valley && edges[o.edge].spikes.every(ridged) && clears(o, 0) && whole(o.face)) {
+        planes.push(flank(o.face));
+        continue;
+      }
       const hold = LOWER * (kappa[si] + widest);
       if ((o.crosses || !edges[o.edge].valley) && clears(o, hold)) planes.push(flank(o.face, hold));
     }
@@ -1440,6 +1824,17 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
     cones[a].around = list.map((o) => o.b);
   }
   /**
+   * Per spike, the planes through the centre and each of its base edges,
+   * facing its apex: a ray leaves the solid through the spike when it lies
+   * on the apex's side of them all.
+   */
+  const footprints = spikes.map((s) => s.edges.map((ei) => {
+    const e = edges[ei];
+    const a = [0, 1, 2].map((k) => positions(e.a, k)), b = [0, 1, 2].map((k) => positions(e.b, k));
+    const m = cross(a, b);
+    return dot(m, s.points[0]) < 0 ? [-m[0], -m[1], -m[2]] : m;
+  }));
+  /**
    * The cones' windows among one set of forms: each from just outside its
    * spike's own corners, widened until the cone holds no weight anywhere
    * on the window's edge. It holds none where its exit plus half its blend
@@ -1472,36 +1867,72 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
   const windowsOf = (bodyForm, forms) => {
     const angles = cones.map((c) => c.guess);
     const cosOf = angles.map((a) => Math.cos(a));
-    /** A cone's blend width along a ray: the same everywhere, but for a hard cone with a valley's blend. */
-    const widthAt = fills.length ? kappaAt : (ci) => cones[ci].kappa;
+    /** How wide a cone blends inside its cluster along a ray. */
+    const insideAt = fills.length ? innerAt : () => 0;
+    /**
+     * What another cone that is asked along a ray holds a cone up with: one
+     * of its own cluster, its exit (the higher of the two is the surface;
+     * less what the two blend over inside the cluster); any other, its exit
+     * less half its blend width. As the level `brim` is held against.
+     */
+    const heldBy = (ci, g, dx, dy, dz) => {
+      const exit = forms[g].exit(dx, dy, dz, forms[g].last);
+      return cluster[g] === cluster[ci]
+        ? exit + 0.5 * cones[ci].kappa - 0.5 * insideAt(g, dx, dy, dz)
+        : exit - 0.5 * cones[g].kappa;
+    };
+    /**
+     * True when a cone that holds all the weight along a ray has strayed
+     * there: the ray leaves the solid through a spike the cone's own
+     * shares no corner with. Only the spikes it shares a corner with give
+     * a cone the planes that hold it down (their valleys, their faces), so
+     * on any other ground nothing keeps it under the surface. (Over a
+     * neighbour it may hold all the weight in earnest: a small spike a
+     * large radius has swallowed lies under its neighbours' cones.) Not
+     * where a cone of its own cluster stands as high, asked there yet or
+     * not: the two are one surface, and that one's window will come.
+     */
+    const strays = (ci, dx, dy, dz, brim, kc, level) => {
+      for (const g of cones[ci].around) {
+        if (cluster[g] !== cluster[ci]) continue;
+        level = Math.max(level, heldBy(ci, g, dx, dy, dz));
+        if (brim - level < kc) return false;
+      }
+      const x = footprints.findIndex((sides) => sides.every((m) => m[0] * dx + m[1] * dy + m[2] * dz >= 0));
+      return x >= 0 && x !== ci && !spikes[ci].near.has(x);
+    };
     /**
      * The most the surface would step on the edge of a window of this size
      * for cone ci, looking along `dirs` (0: the cone holds no weight
      * there). With `first`, the first step found; with `cap`, the first
-     * one over it.
+     * one over it. Leaves in `astray` whether the cone was seen to hold all
+     * the weight over a spike it shares no corner with.
      */
+    let astray = false;
     const stepOn = (ci, angle, dirs, first, cap = Infinity) => {
       const c = cones[ci], coneForm = forms[ci];
       const ca = Math.cos(angle), sa = Math.sin(angle);
       let most = 0;
+      astray = false;
       for (let k = 0; k < dirs.length; k++) {
         const t = dirs[k];
         const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
-        // (Level with the body or a neighbour counts: hard cones are one
-        // surface with them where the same planes bound both.)
-        const kc = widthAt(ci, dx, dy, dz);
+        // (Level with the body or a neighbour counts: a cone with no blend
+        // is one surface with them where the same planes bound both.)
+        const kc = c.kappa + insideAt(ci, dx, dy, dz);
         const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * kc - slack;
         let level = bodyForm.exit(dx, dy, dz, bodyForm.last);
         if (brim <= level) continue;
         for (let k2 = 0; k2 < c.around.length && brim > level; k2++) {
           const g = c.around[k2], ax = cones[g].axis;
           if (dx * ax[0] + dy * ax[1] + dz * ax[2] < cosOf[g]) continue;
-          level = Math.max(level, forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * widthAt(g, dx, dy, dz));
+          level = Math.max(level, heldBy(ci, g, dx, dy, dz));
         }
         if (brim <= level) continue;
         // A cone whose brim stands e over the level raises the surface by
         // e²/2κ while it shares the weight, and by e − κ/2 once it has all.
         const e = brim - level;
+        if (blendClusters && kc > 0 && e >= kc && !astray) astray = strays(ci, dx, dy, dz, brim, kc, level);
         most = Math.max(most, e < kc ? (e * e) / (2 * kc) : e - 0.5 * kc);
         if (first || most > cap) return most;
       }
@@ -1524,7 +1955,11 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
           const fine = stepOn(ci, angle, c.fine, false);
           if (!best || fine < best.step) best = { angle, step: fine };
           if (fine === 0) break;
-        }
+        } else stepOn(ci, angle, c.spokes, false);
+        // A window wide enough to end beyond ground the cone has strayed
+        // onto would have it stand proud there, inside the window: the
+        // window stays short of that.
+        if (astray) break;
         if (angle >= c.reach) break;
         angle = Math.min(c.reach, WINDOW_MARGIN * angle + WINDOW_PAD);
       }
@@ -1559,9 +1994,9 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
         for (let k = 0; k < c.spokes.length && clear; k++) {
           const t = c.spokes[k];
           const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
-          const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * widthAt(ci, dx, dy, dz) - slack;
+          const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * (c.kappa + insideAt(ci, dx, dy, dz)) - slack;
           if (brim <= bodyForm.exit(dx, dy, dz, bodyForm.last)) continue;
-          clear = c.near.some((g) => brim <= forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * widthAt(g, dx, dy, dz));
+          clear = c.near.some((g) => brim <= heldBy(ci, g, dx, dy, dz));
         }
         if (clear) return true;
         if (angle >= c.reach) break;
@@ -1598,7 +2033,9 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
     size: body.size,
     /** The widest blend among the cones. */
     widest,
-    /** The valleys between two hard spikes that have a blend of their own (tests). */
+    /** True when some spikes are a cluster. */
+    clustered,
+    /** The valleys inside a cluster that have a blend of their own (tests). */
     fills,
     /** The most such a valley's blend can raise the surface: half its width (a quarter along the valley's own line). */
     fillRise: fills.reduce((most, f) => Math.max(most, 0.5 * f.w), 0),
@@ -1613,7 +2050,8 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
           cosWindow: Math.cos(Math.min(Math.PI, widen * angles[ci])),
         })),
         r > 1e-9 * body.size ? r : 0,
-        fills.length ? fieldOf() : null,
+        null,
+        clustered ? { of: cluster, inner: fills.length ? innerOf() : null, innerMost } : null,
       );
       /** The most the surface steps where a cone's window ends, in mm (diagnostics, tests). */
       form.windowStep = step;
@@ -2500,7 +2938,7 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
  *   be built (the caller keeps the fillet path)
  */
 export function smoothShaper(skeleton, frames, opts) {
-  const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale, valleyBlends = true } = opts;
+  const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale, valleyBlends = true, blendClusters = true } = opts;
   // A convex solid is one inset body. A spiked one is a body and a cone
   // per spike, blended; a dimpled one a piece per ridge, blended. Anything
   // else keeps the fillet path.
@@ -2518,8 +2956,10 @@ export function smoothShaper(skeleton, frames, opts) {
   // neighbours (see dualHullTriangles): step down by up to half a percent.
   /** @type {null | { size: number, outer: any, innerEven: any, widest: number, fillRise: number }} */
   let made = null;
-  /** A spiked form's valleys between two hard spikes have blends of their own, and the faces those lie on. */
+  /** A spiked form's valleys inside a cluster have blends of their own, and the faces those lie on. */
   let filled = false;
+  /** Some of a spiked form's spikes are a cluster. */
+  let clustered = false;
   const blendFaces = new Set();
   let R = asked;
   // A dimpled form can cost too much at a large radius (`dimpledForms`).
@@ -2534,9 +2974,10 @@ export function smoothShaper(skeleton, frames, opts) {
       const r = asked * k;
       let size, form, made0 = null;
       if (parts) {
-        made0 = spikes ? spikedForms(spikes, frames, r, r, valleyBlends) : dimpledForms(dimples, frames, r);
+        made0 = spikes ? spikedForms(spikes, frames, r, r, valleyBlends, blendClusters) : dimpledForms(dimples, frames, r);
         ({ size, form } = made0);
         if (spikes && made0.fills.length) filled = true;
+        if (spikes && made0.clustered) clustered = true;
         if (spikes) for (const f of made0.fills) for (const fi of f.faces) blendFaces.add(fi);
       } else {
         const K = insetBody(planes, r);
@@ -2556,7 +2997,7 @@ export function smoothShaper(skeleton, frames, opts) {
       if (hollow && even) {
         if (r > wallMm) innerEven = form(r - wallMm);
         else if (spikes) {
-          const inner = spikedForms(spikes, frames, wallMm, r, valleyBlends);
+          const inner = spikedForms(spikes, frames, wallMm, r, valleyBlends, blendClusters);
           if (inner.fills.length) filled = true;
           for (const f of inner.fills) for (const fi of f.faces) blendFaces.add(fi);
           innerEven = inner.form(0);
@@ -2578,8 +3019,11 @@ export function smoothShaper(skeleton, frames, opts) {
       // Otherwise try the next radius.
     }
   }
-  // A form that cannot be made with the blends of the valleys between hard
-  // spikes is made without them, as it was before they had any.
+  // A form that cannot be made with the blends of the valleys inside a
+  // cluster is made without them.
+  // First, though, one whose clusters blend is made with clusters that do
+  // not.
+  if (!made && clustered && blendClusters) return smoothShaper(skeleton, frames, { ...opts, blendClusters: false });
   if (!made) return filled ? smoothShaper(skeleton, frames, { ...opts, valleyBlends: false }) : null;
   const { outer, innerEven } = made;
   const size = made.size;
@@ -2699,8 +3143,10 @@ export function smoothShaper(skeleton, frames, opts) {
     spiked: parts !== null,
     /** True when it is a dimpled solid's (a piece per ridge). */
     dimpled: dimples !== null,
-    /** True when a valley between two hard spikes has a blend of its own in it. */
+    /** True when a valley inside a cluster has a blend of its own in it. */
     valleyBlends: filled,
+    /** True when the form has clusters of spikes, and they blend. */
+    blendClusters: clustered && blendClusters,
     /** The faces such valleys lie between. */
     blendFaces,
     /**
@@ -3011,8 +3457,8 @@ export function smoothShaper(skeleton, frames, opts) {
       // its width. Where spikes lean over one another a cone can have
       // nothing to hold it under its neighbour, and the form would stand
       // proud of the solid there. Such a shape cannot use this form.
-      // (A valley between two hard spikes has a blend of its own, which
-      // adds at most half its width in turn.)
+      // (A valley inside a cluster has a blend of its own, which adds at
+      // most half its width in turn.)
       const proud = parts ? 0.75 * made.widest + made.fillRise + 1e-6 * size : Infinity;
       const refuse = () => {
         const err = new Error("form: a part stands proud of the solid");

@@ -2710,3 +2710,229 @@ new: the icosahedron above.
   by direction. The inner valley's line is a little to one side of it
   (the wall times the sine of the valley plane's tilt from the ray: a
   few tenths of a millimetre, against a band of several).
+
+---
+
+## 20. Corners where spikes that share a ridge meet
+
+Status: implemented on top of section 19, 2026-11-25. Spikes that share a
+ridge are one part of the blend, and that part blends with the body and
+with its other neighbours as any spike does. The creases round the corners
+where such spikes meet (19.5) are gone from the distorted icosahedron at
+Smooth 40 and up; three small ones are left at Smooth 20. A form that does
+not stand that way is built as it was (20.2). On low, distorted spikes the
+form lies up to a millimetre lower beside some corners than it did (20.4).
+
+### 20.1 Why
+
+Section 19.5 left the creases round the corners where hard spikes meet.
+On the icosahedron of 17.5 at Smooth 40 a scan of a million steps met 18,
+up to 28°, each a few millimetres long. By the parts on top either side:
+
+- **14 where the body and a hard cone swap the lead** (9 bare, 5 under a
+  soft cone's blend).
+- **4 where two hard cones do** (3 under a soft cone's blend, 1 bare).
+
+A hard part has no width, so wherever two of them cross, the crossing is a
+crease, and a soft neighbour's blend shows it at part weight. Section 17
+kept hard parts from crossing along a shared ridge and round its ends. On
+an irregular solid they still cross a little further out.
+
+A hard cone cannot be given a width of its own (19.1): level with another
+hard part, a width w raises the surface by w/8.
+
+### 20.2 How
+
+In `spikedForms` and `blendedForm`.
+
+- **Clusters.** Spikes joined by ridges are one part of the blend, a
+  cluster. Along a ray its cones are made one first: the highest of them,
+  or, where two have a valley's own blend between them (section 19),
+  blended over that width. The result then blends with the body and the
+  other parts, with one width for the whole cluster.
+- **The cluster's width** is what the shallowest valley between one of
+  its spikes and a spike outside it allows. Per spike, a valley that
+  would allow a tenth of what the spike's sharpest does, or less, is not
+  counted (`FLAT_SHARE`): on the icosahedron 5 of the cluster's 28 such
+  valleys are under a twentieth as sharp as the next, and with them the
+  cluster's blend would be a hundredth of a millimetre wide. A spike on
+  its own keeps the width it had, its shallowest valley's.
+- **The body lies under a ridge** by 0.525 of the width, as a cone lies
+  under a neighbour's valley: over the ridge the cluster is the surface
+  alone.
+- **Cones of one cluster are kept from crossing.** Two that share a ridge
+  are bounded by each other's faces along the other's valleys, as they
+  stand (as hard cones were, section 17). Three that ring a corner, or a
+  small spike, are each bounded by the faces of all three ridges as they
+  stand, where a cone was bounded by the third ridge's faces moved in.
+- **The blends of section 19** are those of the valleys inside a cluster.
+  A valley between a cluster's spike and a spike outside blends with the
+  two parts' widths, like any valley.
+- **A valley all but flat joins its spikes as a ridge does**: two faces
+  within about a degree of one plane (`LEVEL_SHARP`). A blend across it
+  would never end. And **two clusters with a nearly flat valley between
+  them** (one that either spike's width leaves out) are one cluster, so
+  that the valley has the blend it alone allows.
+- **Round a small spike the radius has swallowed** (every base edge a
+  valley with a cluster's spike, its rounded tip under those spikes'
+  faces carried on over its axis) the body's planes lie 0.3 of its width
+  under its valley lines (`VALLEY_UNDER`), by how far it is swallowed. On
+  the lines they meet in a peak over the spike.
+- **A window stops short of ground its cone has strayed onto.** Where a
+  cone holds all the weight on the edge of a window, over a spike its own
+  shares no corner with, and no cone of its own cluster stands as high,
+  the window is not widened past that size. Only the spikes a cone
+  shares a corner with give it the planes that hold it down.
+- **A form that does not stand with clusters that blend is built with
+  clusters that do not** (`blendClusters`). That is the form of section
+  19: the cones of spikes with a ridge hard, every valley between two of
+  them with its own blend, the body under every valley beside a spike
+  that blends, and none of the rules above. It is tried before the one
+  without valley blends (19), from the shaper where the windows refuse a
+  form and from the shell where it stands proud or the inner skin comes
+  through.
+- **A spike on its own is bounded as it was.** The planes that hold its
+  cone under the valleys beside a cluster are moved in as far as they
+  were while that cluster was hard.
+
+### 20.3 Measured (Ø100)
+
+**The icosahedron** (11 of 20 spikes in one cluster). Creases a scan
+meets in a million steps (worst jump of the normal), and the share of
+random 0.1 mm steps over which the surface bends tighter than a tenth of
+the radius:
+
+| | Smooth 20 | Smooth 40 | Smooth 70 | Smooth 100 |
+|---|---|---|---|---|
+| Creases, before | 10 (28.7°) | 18 (28.1°) | 19 (27.5°) | 11 (16.4°) |
+| Creases, after | 3 (2.2°) | 0 | 0 | 0 |
+| Tighter than R/10, before | 0.23% | 0.37% | 0.46% | 0.12% |
+| Tighter than R/10, after | 0.11% | 0.16% | 0.15% | 0.18% |
+
+Of its 162 edges, 83 met a jump of over 10° in a thousandth of their
+length; 7 do, at tight bends. A ray costs 1.45 µs for 1.24 at Smooth 40.
+
+**A cube with Truncate 20 and Spike 1.3,** Smooth 40 (radius 6.3 mm): the
+three octagon cones round each swallowed triangle spike stand at 38.379
+mm over its axis, all three, and the form 0.21 mm over them: what is left
+of the triangle spike in the wider blend, gone by Smooth 70. Before the
+body went under those valley lines the form stood 0.9 mm over the cones
+there, a bump at every corner of the cube.
+
+**The scan of 17.3** (23 shapes at Smooth 40 and 100): the icosahedron as
+above; the other 22 as they were (the random hull keeps its crease of
+1.4°).
+
+**The sweep of 640**, against the commit before:
+
+| | Before | After |
+|---|---|---|
+| Build | 449 | 449 |
+| On a form | 407 | 407 |
+| Cross | 9 | 8 |
+| Cross in single precision only | 1 | 1 |
+
+43 states change: 42 sound both ways, and one that crossed is sound. 34
+of the 288 spiked states on a form at Subdivide None have a cluster, and
+in 5 of them the clusters do not blend. On 30 of the changed states the
+two forms were compared along 60,000 rays: they differ by 0.02 mm at the
+mean; on 21 the new one is nowhere more than 0.05 mm lower, on 5 it is
+over 0.5 mm lower somewhere (20.4), and on 7 over 0.5 mm higher
+somewhere (on the one looked at, a valley's blend 7 mm wide on a form
+that had stood only without it).
+
+**The 350 distorted, low-spiked states of 19.3** (every one has spikes
+joined by ridges), built by the commit before and by this one:
+
+| | Before | After |
+|---|---|---|
+| Build | 239 | 241 |
+| On a form | 208 | 213 |
+| Sound | 196 | 200 |
+| Cross | 36 | 35 |
+| Cross in single precision only | 7 | 6 |
+
+Six that crossed or failed are sound: four that crossed (8 to 50 pairs or
+more; three of them gain a form), one with pairs in single precision
+only, and one that stopped with "degenerate triangle". Two that were
+sound cross, both with Through sides, in 4 places and in 2. One that
+stopped on a repeated vertex builds on a form and crosses in 50 places or
+more. None loses its form, and five gain one.
+
+**The 2,480 states of the earlier sweeps** (section 14.3), built cold by
+both trees: 2,434 build the same bytes, warnings and metrics or are
+refused the same way. The 46 that differ: 25 of the spiked set, 12 of the
+Smooth set, 6 of the Straight set, 2 of the Through set and one of the
+dimpled set. 41 are sound both ways. Three that crossed are sound (one
+pair in single precision; 50 pairs or more on two, each with a form it
+gains), and one that stopped with a manifold failure builds, sound, on a
+form. One with Through sides crosses as it did, in 39 places for 35. None
+loses its form, and four gain one.
+
+**Build time,** each tree in turn in one process, best of three. The
+sweep's 43 states that change: 22% more in all, 1.19 times at the median,
+1.46 times at the 90th percentile, 1.79 at most. Every fourth of the 364
+on a form that do not change: 1% more in all; the odd one takes up to 1.3
+times as long (a form with blending clusters is tried, and the one
+without is built). The 208 of the 350 on a form both ways: 10% more in
+all, 1.06 times at the median.
+
+`npm test` passes (996), and acceptance passes on 153 STLs, one of them
+new: the cube above.
+
+### 20.4 Decisions and their costs
+
+- **One width for a cluster.** Its cones lie on one another and cannot
+  blend at two widths where they do.
+- **A cluster's cone drops out earlier than a hard one did.** It lies
+  0.525 of the width under its neighbours' valleys, where a hard cone
+  lay on them. On low spikes those planes are nearly level with the
+  spike's own faces, and moved in they reach across them: beside some
+  corners the form is up to a millimetre lower than it was (0.5 to 1.0
+  mm somewhere on 4 of 30 changed sweep states, distorted solids with
+  Spike 1.1 or 1.3; on a fifth, a random hull, the body under a ridge
+  lies 1.5 mm lower where the form was already 1.2 mm under the solid).
+- **Flat valleys are left out of a cluster's width only.** For a spike
+  on its own the same rule was tried and dropped: on a cube with
+  Truncate 20 and Spike 1.5 (octagons that meet in valleys a thirtieth
+  as sharp as the triangles') every octagon blended 3 mm wide, its cone
+  was cut 1.2 mm under its own face near each corner, and two sweep
+  states lost their form.
+- **Tried and dropped:**
+  - A width per spike of a cluster. The windows refused the form, or the
+    surface stepped where the leading cone changed.
+  - A width per valley, as a field over the sphere. Dented corners.
+  - The body under the valleys inside a cluster. A cone from outside
+    could not get under it.
+  - The faces of every ridge inside a cluster as they stand. Two creases
+    on the icosahedron (8°): a cone came up level with its neighbour
+    where only some of that one's faces bound it.
+  - Stopping a window wherever its cone holds all the weight. Over a
+    swallowed neighbour a cone does so in earnest: a truncated
+    dodecahedron at Smooth 100 stepped by 1.9 mm.
+  - The body under every valley between a cluster and a spike on its
+    own. Four creases on the icosahedron (up to 15°): the body had been
+    covering crossings of the cluster's cones near those corners.
+  - A cluster's valley planes for a spike on its own, nearer the line
+    than they were. A plane that had been left out for cutting into a
+    tall spike's tip cleared it and cut the face 3.6 mm lower instead.
+- **Every form with a cluster changes,** and so does its build time.
+
+### 20.5 Not done
+
+- **Three creases at Smooth 20** on the icosahedron (up to 2.2°): two
+  cones that share a ridge cross near its end, where the other's face
+  cannot bound one of them (it would cut that spike itself).
+- **Tight bends beside a spike on its own.** One with a nearly flat
+  valley beside sharp ones has a narrow blend, and the surface bends
+  tightly along its sharp valleys.
+- **The planes that hold a cone down, on low spikes** (20.4). A plane is
+  left out only where it would cut the ball that rounds the tip. A test
+  of how far it reaches across the spike's faces would keep the form up.
+- **Forms whose clusters do not blend** (5 of the sweep's 34 with a
+  cluster) keep the creases of 19.5.
+- **A low swell along a nearly flat valley** between a cluster and a
+  spike on its own: the cluster's blend is wider than that valley
+  allows.
+- **The half-angle crease at a blended valley's ends, and the slivers
+  where a blend starts** (19.5).

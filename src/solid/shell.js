@@ -307,7 +307,8 @@ export function createThroughMemory() {
  *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
  *   throughMemory?: ReturnType<typeof createThroughMemory>,  // what earlier builds found, Smooth aside
  *   straightTurn?: Map<number, Set<number>|true>,  // set by buildShell itself: Straight faces that crossed on the form as built, and what each does about it
- *   valleyBlends?: boolean,  // false, set by buildShell itself: the form without the blends of the valleys between hard spikes (it did not hold with them)
+ *   valleyBlends?: boolean,  // false, set by buildShell itself: the form without the blends of the valleys inside its clusters of spikes (it did not hold with them)
+ *   blendClusters?: boolean,  // false, set by buildShell itself: the form with clusters of spikes that do not blend (it did not hold with ones that do)
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -442,6 +443,7 @@ export function buildShell(skeleton, opts) {
     wallMm,
     scale: s,
     valleyBlends: opts.valleyBlends !== false,
+    blendClusters: opts.blendClusters !== false,
   };
   const formWanted = opts.form !== false && smoothActive && (!through || depth === "hollow");
   const memory = opts.throughMemory ?? createThroughMemory();
@@ -2339,8 +2341,9 @@ export function buildShell(skeleton, opts) {
     } catch (err) {
       // A spiked or dimpled shape whose form does not hold: the fillet path
       // instead (at the Smooth asked for, where this one was held under it).
-      // First, though, the form without the blends of the valleys between
-      // its hard spikes, where it has any: it held before they had them.
+      // First, though, the form whose clusters of spikes do not blend, and
+      // then the one without the blends of the valleys inside them.
+      if (err?.formRefused && shaper.blendClusters) return buildShell(skeleton, { ...opts, blendClusters: false });
       if (err?.formRefused && shaper.valleyBlends) return buildShell(skeleton, { ...opts, valleyBlends: false });
       if (err?.formRefused) {
         return buildShell(skeleton, opts.formHold

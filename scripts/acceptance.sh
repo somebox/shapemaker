@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=152
+EXPECTED=153
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -321,9 +321,16 @@ emitHollowOpen("cuboctahedron_spike2_axisnormal_soften70_scaled_wall08__hollow_o
   borderFraction: 0.2, filletMm: 1.5,
 });
 // A distorted solid whose low spikes meet over ridges here and in valleys
-// there: the valleys between two such spikes have blends of their own.
+// there: the spikes joined by ridges blend with the rest as one part, and
+// the valleys between two of them have blends of their own.
 emitHollowOpen("icosahedron_spike11_j15both_s3_soften40__hollow_open.stl", {
   base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3, soften: 40, borderFraction: 0.36,
+});
+// Thin triangle spikes between octagon spikes that meet over ridges: at this
+// radius the triangles are rounded away, and the octagons' faces carry on
+// over them as one surface.
+emitHollowOpen("cube_trunc20_spike13_soften40__hollow_open.stl", {
+  base: "cube", truncate: 20, spike: 1.3, soften: 40,
 });
 
 // Dual + ellipse openings — the ring-ball family.

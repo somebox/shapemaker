@@ -800,11 +800,11 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
-  it("fills a valley between two hard spikes along its line", () => {
-    // A spike with a ridge elsewhere has no blend of its own, and a valley
+  it("fills a valley between two spikes of one cluster along its line", () => {
+    // Spikes that share a ridge do not blend with each other, and a valley
     // between two such spikes was a crease from one corner's rounding to
     // the other's (43.5° on this solid, over half the valley's length). The
-    // valley has a blend of its own now, in a band along its line.
+    // valley has a blend of its own, in a band along its line.
     const { skeleton, frames, parts } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
     const shaper = smoothShaper(skeleton, frames, {
       smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
@@ -861,14 +861,21 @@ describe("Smooth as a form (spiked shapes)", () => {
       [{ ...icosa, soften: 40, openingAxis: "normal" }, true],
       [{ ...icosa, soften: 20, wallMode: "scaled", roundingMm: 1 }, true],
       // The form stood 1.75 mm proud of this solid in places with the
-      // blends, and 1.33 without: a blend may add half its width.
+      // blends, and 1.33 without: a blend may add half its width. And with
+      // clusters that blend, one cone's window widened to 98° to end where
+      // the cone held no weight, across a spike it shares no corner with,
+      // where it stood 1.5 mm proud: a window stays short of such ground.
       [{
         base: "octahedron", seed: 2204, spike: 1.2, jitter: 15, jitterMode: "surface", truncate: 15, soften: 5,
         wallMode: "scaled", roundingMm: 1.5, borderFraction: 0.2,
       }, true],
       // With the blends the inner skin of this one's Even wall comes
       // through the outer skin. Its form is built without them, as it was
-      // (the fillet pass, which it went to at first, cannot build it).
+      // (the fillet pass, which it went to at first, cannot build it). Its
+      // spikes are 2 mm high, and with clusters that blend, the planes that
+      // hold a cone 1.2 mm under its neighbours' valleys cut across the
+      // spikes themselves, and no cone drops out of the blend: its
+      // clusters do not blend.
       [{
         base: "octahedron", seed: 4717, spike: 1.05, jitter: 20, jitterMode: "surface", truncate: 20, soften: 40,
         borderFraction: 0.2, filletMm: 1.5, openings: false,
@@ -894,15 +901,8 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
-  it("asks for one sample at a crease, not a crowd of them", () => {
-    // Round the corners of its hard spikes this solid's form still has
-    // creases, where their cones cross one another. Most of its edges meet
-    // one near an end.
-    const { skeleton, frames } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
-    const shaper = smoothShaper(skeleton, frames, {
-      smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
-    });
-    const form = shaper.outer;
+  /** How many of a skeleton's edges meet a jump of the form's normal of over 10° in a thousandth of their length. */
+  const creasedEdges = (skeleton, form) => {
     let creased = 0;
     for (const [a, b] of skeleton.edges) {
       const p = at(skeleton, a), q = at(skeleton, b);
@@ -915,6 +915,91 @@ describe("Smooth as a form (spiked shapes)", () => {
       }
       if (jump > (10 * Math.PI) / 180) creased++;
     }
+    return creased;
+  };
+
+  it("blends spikes that share a ridge as one part, with no crease where they meet at a corner", () => {
+    // Eleven of this solid's twenty spikes are joined by ridges. As parts
+    // of their own with no blend, their cones crossed one another round
+    // every corner where they meet, and 83 of the 162 edges met a crease
+    // (up to 28° under a neighbour's blend). As one part that blends, the
+    // few that still meet one meet a tight bend.
+    const { skeleton, frames, parts } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
+    const opts = { smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null };
+    const shaper = smoothShaper(skeleton, frames, opts);
+    assert.equal(shaper.blendClusters, true);
+    const creased = creasedEdges(skeleton, shaper.outer);
+    assert.ok(creased <= 10, `${creased} of ${skeleton.edges.length} edges meet a crease`);
+    // Every cone of the cluster has the cluster's one width: what the
+    // shallowest valley to a spike outside it allows, not counting the
+    // nearly flat ones (five of 28, under a twentieth as sharp).
+    const made = spikedForms(parts, frames, shaper.radiusMm);
+    const joined = parts.spikes.map((sp) => sp.edges.some((ei) => !parts.edges[ei].valley));
+    assert.equal(joined.filter(Boolean).length, 11);
+    const form = made.form(shaper.radiusMm);
+    const widths = new Set(form.cones.filter((_, i) => joined[i]).map((c) => c.kappa.toFixed(9)));
+    assert.equal(widths.size, 1);
+    const open = parts.edges.filter((e) => e.valley && joined[e.spikes[0]] !== joined[e.spikes[1]]).map((e) => e.sharp).sort((x, y) => x - y);
+    assert.equal(open.length, 28);
+    assert.ok(open[4] < 0.05 * open[5]);
+    assert.equal([...widths][0], (2 * shaper.radiusMm * open[5]).toFixed(9));
+    // The form without: its clusters do not blend.
+    const hard = smoothShaper(skeleton, frames, { ...opts, blendClusters: false });
+    assert.equal(hard.blendClusters, false);
+    const before = creasedEdges(skeleton, hard.outer);
+    assert.ok(before > 40, `${before} of ${skeleton.edges.length} edges meet a crease`);
+  });
+
+  it("carries a cluster's cones on as one surface over a small spike the radius has swallowed", () => {
+    // A lightly truncated cube: six octagon spikes joined by ridges, and
+    // eight thin triangle spikes that a radius of 6 mm rounds away. Over
+    // each, the three octagon cones round it are one surface, bounded by
+    // the faces of all three ridges. (Each cut by the one ridge it has no
+    // part in, they crossed there, and creased by 2° to 4° under the
+    // body.) The body lies under its valley lines there. (On them, its
+    // planes met in a peak 0.7 mm over those cones, and the form had a
+    // bump of 0.9 mm at every corner of the cube.)
+    const { frames, parts } = spiked({ base: "cube", truncate: 20, spike: 1.3 });
+    const R = 0.4 * nearestPlane(frames, parts);
+    const form = spikedForms(parts, frames, R).form(R);
+    const small = parts.spikes.map((sp, si) => ({ sp, si })).filter(({ sp }) => sp.edges.length === 3);
+    assert.equal(small.length, 8);
+    for (const { sp, si } of small) {
+      const d = sp.axis;
+      const round = sp.near;
+      assert.equal(round.size, 3);
+      const exits = [...round].map((g) => form.cones[g].form.exit(d[0], d[1], d[2], form.cones[g].form.last));
+      assert.ok(Math.max(...exits) - Math.min(...exits) < 1e-9, `the cones round spike ${si} stand at ${exits}`);
+      const own = form.cones[si].form.exit(d[0], d[1], d[2], form.cones[si].form.last);
+      assert.ok(own < exits[0] - 1, `spike ${si}'s own cone at ${own}, under ${exits[0]}`);
+      const body = form.body.exit(d[0], d[1], d[2], form.body.last);
+      assert.ok(body < exits[0], `the body at ${body}, over ${exits[0]}`);
+      const rise = form.exit(d[0], d[1], d[2]) - exits[0];
+      assert.ok(rise >= 0 && rise < 0.3, `the form stands ${rise} mm over the cones`);
+      // Round the axis the normal turns evenly: no crease on the three
+      // planes where two of the cones would swap the lead.
+      const u = unitOf([d[1], -d[0], 0]), v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+      let before = null, jump = 0;
+      for (let k = 0; k <= 3600; k++) {
+        const a = (2 * Math.PI * k) / 3600, c = 0.03 * Math.cos(a), sn = 0.03 * Math.sin(a);
+        form.exit(...unitOf([d[0] + c * u[0] + sn * v[0], d[1] + c * u[1] + sn * v[1], d[2] + c * u[2] + sn * v[2]]));
+        const n = [form.nx, form.ny, form.nz];
+        if (before) jump = Math.max(jump, Math.acos(Math.min(1, n[0] * before[0] + n[1] * before[1] + n[2] * before[2])));
+        before = n;
+      }
+      assert.ok(jump < (0.5 * Math.PI) / 180, `the normal jumps ${(jump * 180) / Math.PI}° round spike ${si}`);
+    }
+  });
+
+  it("asks for one sample at a crease, not a crowd of them", () => {
+    // With clusters that do not blend, this solid's form has creases round
+    // the corners where their cones cross one another. Most of its edges
+    // meet one near an end.
+    const { skeleton, frames } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
+    const shaper = smoothShaper(skeleton, frames, {
+      smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null, blendClusters: false,
+    });
+    const creased = creasedEdges(skeleton, shaper.outer);
     assert.ok(creased > 40, `${creased} of ${skeleton.edges.length} edges meet a crease`);
     // On a crease the normal is either side's from one look to the next.
     // Read on it, an edge got 73 samples for its 42.
