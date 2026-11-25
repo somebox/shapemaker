@@ -131,7 +131,8 @@ const STRAIGHT_TURN_RAMP_MIN = 0.03;
  * wall can still pass through one. Such a face is built again with the
  * walls that crossed turned all the way to the centre, and with Tapered
  * sides if it crosses again. A face whose walls all run straight down is
- * not looked at: none has crossed.
+ * not looked at, unless it lies beside a valley with a blend of its own:
+ * no other has crossed.
  *
  * On a form, a straight face's inner band is cut into triangles with rings
  * along their sides. Two sides that run to one point from points a hair
@@ -306,6 +307,7 @@ export function createThroughMemory() {
  *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
  *   throughMemory?: ReturnType<typeof createThroughMemory>,  // what earlier builds found, Smooth aside
  *   straightTurn?: Map<number, Set<number>|true>,  // set by buildShell itself: Straight faces that crossed on the form as built, and what each does about it
+ *   valleyBlends?: boolean,  // false, set by buildShell itself: the form without the blends of the valleys between hard spikes (it did not hold with them)
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -439,6 +441,7 @@ export function buildShell(skeleton, opts) {
     even,
     wallMm,
     scale: s,
+    valleyBlends: opts.valleyBlends !== false,
   };
   const formWanted = opts.form !== false && smoothActive && (!through || depth === "hollow");
   const memory = opts.throughMemory ?? createThroughMemory();
@@ -491,7 +494,9 @@ export function buildShell(skeleton, opts) {
    * shell stands: each with where its triangles are. `band`: its inner
    * band's, in `faceIds`. `quads`: its quads in `formQuads`, the outer
    * band's first (`outerQuads` of them), then the rim's and the wall's.
-   * @type {{ fi: number, m: number, band: [number, number], quads: [number, number], outerQuads: number }[]}
+   * `whole`: the two bands are looked at against each other as well (a
+   * face beside a valley with a blend of its own).
+   * @type {{ fi: number, m: number, band: [number, number], quads: [number, number], outerQuads: number, whole: boolean }[]}
    */
   const straightChecks = [];
   /** What an earlier build of this shell found (a face → the rim points whose walls crossed, or true: all of it). */
@@ -2076,10 +2081,15 @@ export function buildShell(skeleton, opts) {
 
     /**
      * A Straight face on the form with a leaning wall: looked at again once
-     * the shell stands (not one an earlier build already found sound).
+     * the shell stands (not one an earlier build already found sound). So
+     * is one beside a valley with a blend of its own, which bends the skins
+     * tightly where it fades in (on a subdivided layout, any face of a form
+     * that has such a valley): there every triangle of the face against
+     * every other, since the two bands have come through each other too.
      */
+    const besideBlend = Boolean(shaper && shaper.valleyBlends && (formSkeleton || shaper.blendFaces.has(fi)));
     const straightLeans = Boolean(straight && shaper) && depth === "hollow" &&
-      axisTiltDeg > AXIS_TILT_REPORT_DEG && (!straightTurn || straightTurn.has(fi));
+      (axisTiltDeg > AXIS_TILT_REPORT_DEG || besideBlend) && (!straightTurn || straightTurn.has(fi));
 
     /** Inner band of a straight face: boundary A to opening ring B. */
     const zipInner = (A, B) => {
@@ -2240,6 +2250,7 @@ export function buildShell(skeleton, opts) {
       if (straightLeans) {
         straightChecks.push({
           fi, m, band: [band0, faceIds.length], quads: [quads0, formQuads.length / 5], outerQuads: (1 + outerMid.length) * m,
+          whole: besideBlend,
         });
       }
     } else {
@@ -2271,6 +2282,7 @@ export function buildShell(skeleton, opts) {
           // (The inner band is zipped just below: its triangles start here.)
           straightChecks.push({
             fi, m, band: [faceIds.length, -1], quads: [quads0, formQuads.length / 5], outerQuads: (1 + outerMid.length) * m,
+            whole: besideBlend,
           });
         }
       } else {
@@ -2327,6 +2339,9 @@ export function buildShell(skeleton, opts) {
     } catch (err) {
       // A spiked or dimpled shape whose form does not hold: the fillet path
       // instead (at the Smooth asked for, where this one was held under it).
+      // First, though, the form without the blends of the valleys between
+      // its hard spikes, where it has any: it held before they had them.
+      if (err?.formRefused && shaper.valleyBlends) return buildShell(skeleton, { ...opts, valleyBlends: false });
       if (err?.formRefused) {
         return buildShell(skeleton, opts.formHold
           ? { ...opts, soften: opts.formHold.asked, formHold: undefined, form: false, formFallback: "through" }
@@ -2567,23 +2582,25 @@ export function buildShell(skeleton, opts) {
  * the face's own frame: the rest of a band lies outside the opening, where
  * no wall is. The bands are not scanned against each other, which would
  * take every triangle of both: where one came through the other, the cause
- * lay in how the inner band is cut (`zipInner`).
+ * lay in how the inner band is cut (`zipInner`). But for a face marked
+ * `whole`, which is scanned whole.
  * @param {number[][]} verts  as they stand on the form
  * @param {number[]} triIdx
  * @param {{ u: number[], w: number[], normal: number[] }[]} frames
- * @param {{ fi: number, m: number, band: [number, number], quads: [number, number], outerQuads: number }[]} checks
+ * @param {{ fi: number, m: number, band: [number, number], quads: [number, number], outerQuads: number, whole: boolean }[]} checks
  * @param {Uint32Array} quadTris  where each quad's triangles start
  * @param {Map<number, Set<number>|true>|null} before  what an earlier build found
  * @returns {Map<number, Set<number>|true>|null} per face, the rim points
  *   whose walls crossed (they turn all the way to the centre), or true: the
- *   face keeps Tapered sides (it crossed with those walls turned). With
- *   what `before` held. Null: none crosses.
+ *   face keeps Tapered sides (it crossed with those walls turned, or its
+ *   skins cross and no wall does). With what `before` held. Null: none
+ *   crosses.
  */
 function straightCrossings(verts, triIdx, frames, checks, quadTris, before) {
   let again = null;
   /** Each vertex's place in the face being scanned (−1: not in it). */
   const slot = new Int32Array(verts.length).fill(-1);
-  for (const { fi, m, band, quads, outerQuads } of checks) {
+  for (const { fi, m, band, quads, outerQuads, whole } of checks) {
     const { u, w, normal: n } = frames[fi];
     const used = [];
     const pos = [];
@@ -2626,7 +2643,7 @@ function straightCrossings(verts, triIdx, frames, checks, quadTris, before) {
       for (let t = t0; t < t1; t++) {
         const a = at(triIdx[t * 3]) * 3, b = at(triIdx[t * 3 + 1]) * 3, c = at(triIdx[t * 3 + 2]) * 3;
         let apart = false;
-        for (let x = 0; x < 3 && !apart; x++) {
+        for (let x = 0; x < 3 && !apart && !whole; x++) {
           apart = Math.min(pos[a + x], pos[b + x], pos[c + x]) > hi[x] ||
             Math.max(pos[a + x], pos[b + x], pos[c + x]) < lo[x];
         }
@@ -2635,7 +2652,7 @@ function straightCrossings(verts, triIdx, frames, checks, quadTris, before) {
     };
     take(quadTris[quads[0]], quadTris[quads[0] + outerQuads]);
     take(band[0], band[1]);
-    const hits = selfIntersections({ positions: pos, indices: idx }, Infinity, rim.length);
+    const hits = selfIntersections({ positions: pos, indices: idx }, Infinity, whole ? Infinity : rim.length);
     for (const v of used) slot[v] = -1;
     if (!hits.length) continue;
     again ??= new Map(before ?? []);
@@ -2648,6 +2665,8 @@ function straightCrossings(verts, triIdx, frames, checks, quadTris, before) {
           if (t < rim.length) turn.add(rim[t]).add((rim[t] + 1) % m);
         }
       }
+      // (Two skins through each other, and no wall to turn.)
+      if (turn.size === 0) turn = true;
     }
     again.set(fi, turn);
   }

@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=151
+EXPECTED=152
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -319,6 +319,11 @@ emitHollowOpen("cuboctahedron_dimple04_axisnormal_soften60__hollow_open.stl", {
 emitHollowOpen("cuboctahedron_spike2_axisnormal_soften70_scaled_wall08__hollow_open.stl", {
   base: "cuboctahedron", spike: 2, openingAxis: "normal", soften: 70, wallMode: "scaled", wallMm: 0.8,
   borderFraction: 0.2, filletMm: 1.5,
+});
+// A distorted solid whose low spikes meet over ridges here and in valleys
+// there: the valleys between two such spikes have blends of their own.
+emitHollowOpen("icosahedron_spike11_j15both_s3_soften40__hollow_open.stl", {
+  base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3, soften: 40, borderFraction: 0.36,
 });
 
 // Dual + ellipse openings — the ring-ball family.

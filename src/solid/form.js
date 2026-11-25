@@ -579,6 +579,29 @@ const LOWER = 0.525;
 const VALLEY_UNDER = 0.3;
 
 /**
+ * A valley between two hard spikes has a blend of its own, in a band along
+ * the valley ({@link spikedForms}). Each of the two cones holds weight out
+ * to where it lies half the blend's width under the body. Its width is
+ * whole to this many times that far from the valley line (`FILL_WHOLE`),
+ * and none from `FILL_OUT` times that far on.
+ */
+const FILL_WHOLE = 1.1;
+const FILL_OUT = 1.4;
+
+/**
+ * Such a blend is off round both ends of its valley. Where those two
+ * stretches leave less of the valley than this share between them, the
+ * blend is narrower. From each it fades in over this many blend widths
+ * (`FILL_FADE`), or over half of what is left: a fill that came in at once
+ * would stand across the valley like a dam.
+ */
+const FILL_ALONG = 0.9;
+const FILL_FADE = 4;
+
+/** How far past the strip a ridge's rounding takes from a face the blend of a valley on that face stays off (a factor). */
+const FILL_PAST_ROUNDING = 1.1;
+
+/**
  * A spiked solid read as its spikes: a convex base with a pyramid standing
  * on every face (`spikeSkeleton`).
  *
@@ -1038,17 +1061,33 @@ export function blendedForm(body, cones, radius, field = null) {
  * VALLEY_UNDER}), and so do the planes that bound other cones there. Two
  * hard cones that share a ridge are bounded by the same faces round its
  * ends, each by the other's faces along its valleys, and are one surface
- * over the ridge. (A valley between two hard spikes stays sharp.)
+ * over the ridge.
+ *
+ * A valley between two hard spikes has a blend of its own, as wide as that
+ * valley alone allows. Both cones have it, and only in a band along the
+ * valley: everywhere else a hard cone lies level with the body or with
+ * another hard cone, where a blend would raise the surface. Round each end
+ * of the valley the blend is off. That is as far as the rounding of the
+ * spikes' own ridges covers the valley's line (it is a line between two
+ * flat faces only past that), and as far as the band would reach the
+ * spikes' other base edges, which the planes that bound a hard cone pass
+ * through. From there the blend fades in along the valley, as a dimpled
+ * form's does from a peak. The creases round a corner where hard spikes
+ * meet are not its business, and stay.
  *
  * @param {NonNullable<ReturnType<typeof spikeParts>>} parts
  * @param {{ normal: number[], inradius: number }[]} frames
  * @param {number} R  how far the parts are inset
  * @param {number} [blendR]  the radius the blend widths are sized for
  *   (an inner skin's parts are inset by the wall but blend like the outer)
- * @returns {{ size: number, widest: number, form: (r: number, widen?: number) => ReturnType<typeof blendedForm> }}
+ * @param {boolean} [valleyBlends]  false: the valleys between two hard
+ *   spikes stay sharp (a form that does not stand with their blends is
+ *   tried without)
+ * @returns {{ size: number, widest: number, fills: object[], fillRise: number,
+ *   form: (r: number, widen?: number) => ReturnType<typeof blendedForm> }}
  *   `widen` scales every window (tests)
  */
-export function spikedForms(parts, frames, R, blendR = R) {
+export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true) {
   const { spikes, edges } = parts;
   const positions = (v, k) => parts.points[v * 3 + k];
   const flank = (fi, drop = 0) => ({ n: frames[fi].normal, d: frames[fi].inradius - drop });
@@ -1068,11 +1107,195 @@ export function spikedForms(parts, frames, R, blendR = R) {
   // blend narrows as the form's radius nears the nearest plane.
   const room = 0.9 * (nearest - R);
   const most = 2 * LOWER * Math.max(0, ...kappa);
+  let narrowed = 1;
   if (most > room) {
     const k = Math.max(0, room / most);
     for (let i = 0; i < kappa.length; i++) kappa[i] *= k;
+    narrowed = k;
   }
   const widest = Math.max(0, ...kappa);
+  /**
+   * The blends of the valleys between two hard spikes. Per valley: its
+   * width `w`, the unit normal `m` of the plane through the centre and the
+   * valley line, the band's two bounds as sines of the angle from that
+   * plane (`v1` whole, `v2` none), and per end the unit direction to the
+   * corner (`a`, `b`), the way along the valley from there (`ta`, `tb`),
+   * the angle round the corner inside which the blend is off (`in`) and
+   * the angle it fades in over from there (`ramp`). And the two faces the
+   * valley lies between (`faces`).
+   * @type {{ faces: number[], w: number, m: number[], v1: number, v2: number,
+   *   a: number[], ta: number[], inA: number, rampA: number, cosInA: number, cosOutA: number,
+   *   b: number[], tb: number[], inB: number, rampB: number, cosInB: number, cosOutB: number }[]}
+   */
+  const fills = [];
+  /** Per spike: its valleys' blends (indices into `fills`). */
+  const fillsOf = spikes.map(() => []);
+  const tiny = 1e-9 * (nearest || 1);
+  edges.forEach((e, ei) => {
+    const [p, q] = e.spikes;
+    if (!valleyBlends || !e.valley || !hard[p] || !hard[q]) return;
+    const A = [0, 1, 2].map((k) => positions(e.a, k)), B = [0, 1, 2].map((k) => positions(e.b, k));
+    const la = Math.hypot(A[0], A[1], A[2]), lb = Math.hypot(B[0], B[1], B[2]);
+    const a = A.map((x) => x / la), b = B.map((x) => x / lb);
+    const mm = cross(a, b), ml = Math.hypot(mm[0], mm[1], mm[2]);
+    if (!(ml > 1e-9)) return;
+    const m = mm.map((x) => x / ml);
+    const along = Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+    // Half the band, per unit of width: across the middle of the valley a
+    // cone's face falls away under the body's plane at a steady rate, and
+    // holds weight until it is half the width under.
+    const mid = [a[0] + b[0], a[1] + b[1], a[2] + b[2]], midL = Math.hypot(mid[0], mid[1], mid[2]);
+    const d0 = mid.map((x) => x / midL);
+    const r0 = e.d / dot(e.n, d0);
+    const tilt = (n) => dot(n, m) / dot(n, d0);
+    let rate = Infinity;
+    for (const fi of e.faces) rate = Math.min(rate, Math.abs(tilt(frames[fi].normal) - tilt(e.n)));
+    if (!(r0 > tiny) || !(rate > 1e-9)) return;
+    const half = 1 / (2 * r0 * rate);
+    // The corners of the two spikes as the valley sees them: how far along
+    // it from its first end (an angle), and how far to one side.
+    const ta = [0, 1, 2].map((k) => b[k] - dot(a, b) * a[k]), tal = Math.hypot(ta[0], ta[1], ta[2]);
+    const tb = [0, 1, 2].map((k) => a[k] - dot(a, b) * b[k]);
+    const seen = (v) => {
+      const c = [0, 1, 2].map((k) => positions(v, k));
+      const cl = Math.hypot(c[0], c[1], c[2]);
+      const side = dot(m, c) / cl;
+      return [Math.atan2(dot(c, ta) / tal, dot(c, a)), Math.asin(Math.max(-1, Math.min(1, side)))];
+    };
+    const others = [];
+    for (const si of e.spikes) {
+      for (const oi of spikes[si].edges) if (oi !== ei) others.push([seen(edges[oi].a), seen(edges[oi].b)]);
+    }
+    // Round a corner the two spikes' own ridges are rounded, and the
+    // valley is a line between two flat faces only from where it leaves
+    // the strips that rounding takes from them: the blend is off to there.
+    const rounded = (corner, at, length, far) => {
+      let most = 0;
+      e.faces.forEach((fi, k) => {
+        const sp = spikes[e.spikes[k]];
+        // (The spike's other face at this corner stands on its other base edge there.)
+        const at2 = sp.edges.findIndex((oi) => oi !== ei && (edges[oi].a === corner || edges[oi].b === corner));
+        if (at2 < 0) return;
+        const next = sp.faces[at2];
+        const cs = Math.max(-1, Math.min(1, dot(frames[fi].normal, frames[next].normal)));
+        const strip = R * Math.sqrt((1 - cs) / Math.max(1e-9, 1 + cs));
+        // The angle at the corner between the valley and the ridge up to the apex.
+        const up = [0, 1, 2].map((c) => sp.points[0][c] - at[c] * length);
+        const run = [0, 1, 2].map((c) => far[c] - at[c] * length);
+        const cu = dot(up, run) / (Math.hypot(up[0], up[1], up[2]) * Math.hypot(run[0], run[1], run[2]) || 1);
+        const sine = Math.sqrt(Math.max(1e-6, 1 - cu * cu));
+        most = Math.max(most, (FILL_PAST_ROUNDING * strip) / (sine * length));
+      });
+      return most;
+    };
+    const roundA = rounded(e.a, a, la, B), roundB = rounded(e.b, b, lb, A);
+    // The planes that bound a hard cone pass through the spikes' other
+    // base edges, and the band must not reach one: round each end the
+    // blend is off as far out as those edges lie inside the band, too.
+    // The widest blend whose two ends leave some of the valley between
+    // them.
+    let w = BLEND * blendR * e.sharp * narrowed;
+    let offA = 0, offB = 0;
+    for (let tries = 0; tries < 40; tries++, w *= 0.75) {
+      if (!(w > tiny)) return;
+      const reach = FILL_OUT * half * w;
+      offA = Math.max(reach, roundA);
+      offB = Math.max(reach, roundB);
+      for (const [c1, c2] of others) {
+        // The part of this edge inside the band, by its two ends and its middle.
+        let s1 = 0, s2 = 1;
+        const y1 = c1[1], y2 = c2[1];
+        if (Math.abs(y1) > reach && Math.abs(y2) > reach && y1 * y2 > 0) continue;
+        if (y1 !== y2) {
+          const sa = (-reach - y1) / (y2 - y1), sb = (reach - y1) / (y2 - y1);
+          s1 = Math.max(0, Math.min(sa, sb));
+          s2 = Math.min(1, Math.max(sa, sb));
+        }
+        if (!(s1 <= s2)) continue;
+        for (const sm of [s1, 0.5 * (s1 + s2), s2]) {
+          const x = c1[0] + sm * (c2[0] - c1[0]), y = c1[1] + sm * (c2[1] - c1[1]);
+          if (x < 0.5 * along) offA = Math.max(offA, Math.hypot(x, y));
+          else offB = Math.max(offB, Math.hypot(x - along, y));
+        }
+      }
+      if (offA + offB <= FILL_ALONG * along) break;
+      // (A valley rounded from end to end has no line left to blend.)
+      if (tries === 39 || roundA + roundB > FILL_ALONG * along) return;
+    }
+    const left = 0.5 * (along - offA - offB);
+    const inA = offA, rampA = Math.max(Math.min((FILL_FADE * w) / la, left), 1e-6);
+    const inB = offB, rampB = Math.max(Math.min((FILL_FADE * w) / lb, left), 1e-6);
+    fillsOf[p].push(fills.length);
+    fillsOf[q].push(fills.length);
+    fills.push({
+      faces: e.faces,
+      w, m, v1: Math.sin(Math.min(0.5 * Math.PI, FILL_WHOLE * half * w)), v2: Math.sin(Math.min(0.5 * Math.PI, FILL_OUT * half * w)),
+      a, ta, inA, rampA, cosInA: Math.cos(inA), cosOutA: Math.cos(Math.min(Math.PI, inA + rampA)),
+      b, tb, inB, rampB, cosInB: Math.cos(inB), cosOutB: Math.cos(Math.min(Math.PI, inB + rampB)),
+    });
+  });
+  /** How much of valley blend f a ray has (0 to 1). */
+  const fillAt = (f, dx, dy, dz) => {
+    const v = Math.abs(f.m[0] * dx + f.m[1] * dy + f.m[2] * dz);
+    if (v >= f.v2) return 0;
+    const ca = f.a[0] * dx + f.a[1] * dy + f.a[2] * dz;
+    if (ca >= f.cosInA) return 0;
+    const cb = f.b[0] * dx + f.b[1] * dy + f.b[2] * dz;
+    if (cb >= f.cosInB) return 0;
+    // (Between the two ends only: the plane runs on round the solid.)
+    if (f.ta[0] * dx + f.ta[1] * dy + f.ta[2] * dz <= 0 || f.tb[0] * dx + f.tb[1] * dy + f.tb[2] * dz <= 0) return 0;
+    let g = v > f.v1 ? 1 - ease((v - f.v1) / (f.v2 - f.v1)) : 1;
+    if (ca > f.cosOutA) g *= ease((Math.acos(ca) - f.inA) / f.rampA);
+    if (cb > f.cosOutB) g *= ease((Math.acos(cb) - f.inB) / f.rampB);
+    return g;
+  };
+  /** A cone's blend width along a ray. */
+  const kappaAt = (si, dx, dy, dz) => {
+    let k = kappa[si];
+    for (const fi of fillsOf[si]) k += fills[fi].w * fillAt(fills[fi], dx, dy, dz);
+    return k > tiny ? k : 0;
+  };
+  /**
+   * The widths as {@link blendedForm} reads them (its `field`), where any
+   * valley has a blend of its own.
+   */
+  const fieldOf = () => {
+    let dX = 0, dY = 0, dZ = 1;
+    /** Adds k times the share of ∇g / g that the fade round one end of a valley has. */
+    const fadeSlope = (k, dir, cosOut, from, ramp, sum) => {
+      const cs = dir[0] * dX + dir[1] * dY + dir[2] * dZ;
+      if (!(cs > cosOut)) return;
+      const sn = Math.sqrt(Math.max(0, 1 - cs * cs));
+      if (!(sn > 1e-12)) return;
+      const u = (Math.acos(cs) - from) / ramp;
+      // (The angle from a corner grows along −(corner − cs·d) / sn.)
+      const c = (-k * easeSlope(u)) / (ease(u) * ramp * sn);
+      sum[0] += c * (dir[0] - cs * dX); sum[1] += c * (dir[1] - cs * dY); sum[2] += c * (dir[2] - cs * dZ);
+    };
+    return {
+      at(dx, dy, dz) {
+        dX = dx; dY = dy; dZ = dz;
+      },
+      kappa: (si) => (fillsOf[si].length ? kappaAt(si, dX, dY, dZ) : kappa[si]),
+      slope(si, weight, sum) {
+        for (const fi of fillsOf[si]) {
+          const f = fills[fi];
+          const g = fillAt(f, dX, dY, dZ);
+          if (!(g > 0)) continue;
+          // ∇g by the product rule, each factor's share in turn.
+          const k = weight * f.w * g;
+          const vs = f.m[0] * dX + f.m[1] * dY + f.m[2] * dZ, v = Math.abs(vs);
+          if (v > f.v1) {
+            const u = (v - f.v1) / (f.v2 - f.v1);
+            const c = (-k * easeSlope(u)) / ((1 - ease(u)) * (f.v2 - f.v1)) * (vs < 0 ? -1 : 1);
+            sum[0] += c * (f.m[0] - vs * dX); sum[1] += c * (f.m[1] - vs * dY); sum[2] += c * (f.m[2] - vs * dZ);
+          }
+          fadeSlope(k, f.a, f.cosOutA, f.inA, f.rampA, sum);
+          fadeSlope(k, f.b, f.cosOutB, f.inB, f.rampB, sum);
+        }
+      },
+    };
+  };
   /** How far under its line the body's plane lies at a valley edge ({@link VALLEY_UNDER}). */
   let sink = VALLEY_UNDER;
   const under = (e) => {
@@ -1249,6 +1472,8 @@ export function spikedForms(parts, frames, R, blendR = R) {
   const windowsOf = (bodyForm, forms) => {
     const angles = cones.map((c) => c.guess);
     const cosOf = angles.map((a) => Math.cos(a));
+    /** A cone's blend width along a ray: the same everywhere, but for a hard cone with a valley's blend. */
+    const widthAt = fills.length ? kappaAt : (ci) => cones[ci].kappa;
     /**
      * The most the surface would step on the edge of a window of this size
      * for cone ci, looking along `dirs` (0: the cone holds no weight
@@ -1264,19 +1489,20 @@ export function spikedForms(parts, frames, R, blendR = R) {
         const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
         // (Level with the body or a neighbour counts: hard cones are one
         // surface with them where the same planes bound both.)
-        const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * c.kappa - slack;
+        const kc = widthAt(ci, dx, dy, dz);
+        const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * kc - slack;
         let level = bodyForm.exit(dx, dy, dz, bodyForm.last);
         if (brim <= level) continue;
         for (let k2 = 0; k2 < c.around.length && brim > level; k2++) {
           const g = c.around[k2], ax = cones[g].axis;
           if (dx * ax[0] + dy * ax[1] + dz * ax[2] < cosOf[g]) continue;
-          level = Math.max(level, forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * cones[g].kappa);
+          level = Math.max(level, forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * widthAt(g, dx, dy, dz));
         }
         if (brim <= level) continue;
         // A cone whose brim stands e over the level raises the surface by
         // e²/2κ while it shares the weight, and by e − κ/2 once it has all.
         const e = brim - level;
-        most = Math.max(most, e < c.kappa ? (e * e) / (2 * c.kappa) : e - 0.5 * c.kappa);
+        most = Math.max(most, e < kc ? (e * e) / (2 * kc) : e - 0.5 * kc);
         if (first || most > cap) return most;
       }
       return most;
@@ -1333,9 +1559,9 @@ export function spikedForms(parts, frames, R, blendR = R) {
         for (let k = 0; k < c.spokes.length && clear; k++) {
           const t = c.spokes[k];
           const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
-          const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * c.kappa - slack;
+          const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * widthAt(ci, dx, dy, dz) - slack;
           if (brim <= bodyForm.exit(dx, dy, dz, bodyForm.last)) continue;
-          clear = c.near.some((g) => brim <= forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * cones[g].kappa);
+          clear = c.near.some((g) => brim <= forms[g].exit(dx, dy, dz, forms[g].last) - 0.5 * widthAt(g, dx, dy, dz));
         }
         if (clear) return true;
         if (angle >= c.reach) break;
@@ -1372,6 +1598,10 @@ export function spikedForms(parts, frames, R, blendR = R) {
     size: body.size,
     /** The widest blend among the cones. */
     widest,
+    /** The valleys between two hard spikes that have a blend of their own (tests). */
+    fills,
+    /** The most such a valley's blend can raise the surface: half its width (a quarter along the valley's own line). */
+    fillRise: fills.reduce((most, f) => Math.max(most, 0.5 * f.w), 0),
     form: (r, widen = 1) => {
       const bodyForm = ballForm(body, r);
       const forms = cones.map((c) => ballForm(c.K, r));
@@ -1383,6 +1613,7 @@ export function spikedForms(parts, frames, R, blendR = R) {
           cosWindow: Math.cos(Math.min(Math.PI, widen * angles[ci])),
         })),
         r > 1e-9 * body.size ? r : 0,
+        fills.length ? fieldOf() : null,
       );
       /** The most the surface steps where a cone's window ends, in mm (diagnostics, tests). */
       form.windowStep = step;
@@ -2269,7 +2500,7 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
  *   be built (the caller keeps the fillet path)
  */
 export function smoothShaper(skeleton, frames, opts) {
-  const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale } = opts;
+  const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale, valleyBlends = true } = opts;
   // A convex solid is one inset body. A spiked one is a body and a cone
   // per spike, blended; a dimpled one a piece per ridge, blended. Anything
   // else keeps the fillet path.
@@ -2285,8 +2516,11 @@ export function smoothShaper(skeleton, frames, opts) {
   const asked = Math.min(smoothFrac * rEnd + Math.max(0, roundingMm), FORM_MAX * rEnd);
   // The hull behind an inset body can fail on one radius and not on its
   // neighbours (see dualHullTriangles): step down by up to half a percent.
-  /** @type {null | { size: number, outer: any, innerEven: any, widest: number }} */
+  /** @type {null | { size: number, outer: any, innerEven: any, widest: number, fillRise: number }} */
   let made = null;
+  /** A spiked form's valleys between two hard spikes have blends of their own, and the faces those lie on. */
+  let filled = false;
+  const blendFaces = new Set();
   let R = asked;
   // A dimpled form can cost too much at a large radius (`dimpledForms`).
   // Then Smooth goes as far as the largest of these shares of the radius
@@ -2300,8 +2534,10 @@ export function smoothShaper(skeleton, frames, opts) {
       const r = asked * k;
       let size, form, made0 = null;
       if (parts) {
-        made0 = spikes ? spikedForms(spikes, frames, r) : dimpledForms(dimples, frames, r);
+        made0 = spikes ? spikedForms(spikes, frames, r, r, valleyBlends) : dimpledForms(dimples, frames, r);
         ({ size, form } = made0);
+        if (spikes && made0.fills.length) filled = true;
+        if (spikes) for (const f of made0.fills) for (const fi of f.faces) blendFaces.add(fi);
       } else {
         const K = insetBody(planes, r);
         size = K.size;
@@ -2319,10 +2555,18 @@ export function smoothShaper(skeleton, frames, opts) {
       let innerEven = null;
       if (hollow && even) {
         if (r > wallMm) innerEven = form(r - wallMm);
-        else if (spikes) innerEven = spikedForms(spikes, frames, wallMm, r).form(0);
+        else if (spikes) {
+          const inner = spikedForms(spikes, frames, wallMm, r, valleyBlends);
+          if (inner.fills.length) filled = true;
+          for (const f of inner.fills) for (const fi of f.faces) blendFaces.add(fi);
+          innerEven = inner.form(0);
+        }
         else if (dimples) innerEven = dimpledForms(dimples, frames, wallMm, r, made0).form(0);
       }
-      made = { size, outer: outerForm ?? form(r), innerEven, widest: parts ? made0.widest : 0 };
+      made = {
+        size, outer: outerForm ?? form(r), innerEven, widest: parts ? made0.widest : 0,
+        fillRise: made0?.fillRise ?? 0,
+      };
       R = r;
       break;
     } catch (err) {
@@ -2334,7 +2578,9 @@ export function smoothShaper(skeleton, frames, opts) {
       // Otherwise try the next radius.
     }
   }
-  if (!made) return null;
+  // A form that cannot be made with the blends of the valleys between hard
+  // spikes is made without them, as it was before they had any.
+  if (!made) return filled ? smoothShaper(skeleton, frames, { ...opts, valleyBlends: false }) : null;
   const { outer, innerEven } = made;
   const size = made.size;
   const snap = 1e-12 * size;
@@ -2453,6 +2699,10 @@ export function smoothShaper(skeleton, frames, opts) {
     spiked: parts !== null,
     /** True when it is a dimpled solid's (a piece per ridge). */
     dimpled: dimples !== null,
+    /** True when a valley between two hard spikes has a blend of its own in it. */
+    valleyBlends: filled,
+    /** The faces such valleys lie between. */
+    blendFaces,
     /**
      * The thickest an Even wall gets inside a spiked form, measured after
      * `apply` on a sample of the inner skin (null before, and where the
@@ -2761,7 +3011,9 @@ export function smoothShaper(skeleton, frames, opts) {
       // its width. Where spikes lean over one another a cone can have
       // nothing to hold it under its neighbour, and the form would stand
       // proud of the solid there. Such a shape cannot use this form.
-      const proud = parts ? 0.75 * made.widest + 1e-6 * size : Infinity;
+      // (A valley between two hard spikes has a blend of its own, which
+      // adds at most half its width in turn.)
+      const proud = parts ? 0.75 * made.widest + made.fillRise + 1e-6 * size : Infinity;
       const refuse = () => {
         const err = new Error("form: a part stands proud of the solid");
         err.formRefused = true;

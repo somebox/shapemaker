@@ -246,12 +246,18 @@ Subdivide is None:
   ends, and are one surface there), and a valley between such a spike and
   one that blends is filled from the first one's face, carried on under the
   other. Each cone counts only inside a window round its spike, which ends
-  where the cone holds no weight in the blend. Two things are left on
-  irregular solids. A valley between two spikes that both have a ridge
-  elsewhere has no blend and stays sharp. And where a cone holds weight at
-  every size its window could have, the window ends where the surface
-  steps least: by a few tenths of a millimetre on some random hulls, and
-  by over a millimetre on the odd one
+  where the cone holds no weight in the blend. A valley between two spikes
+  that both have a ridge elsewhere (on distorted solids with low spikes)
+  has a blend of its own, as wide as that valley alone allows, in a band
+  along its line. It is off round each end, as far as the rounding of the
+  spikes' ridges covers the line there, and fades in from there over four
+  widths or more: the fill swells toward the middle of the valley
+  ([research, section 19](research/smooth-and-rounding.md)). Two things are
+  left on irregular solids. Round a corner where such spikes meet, their
+  cones still cross in creases a few millimetres long. And where a cone
+  holds weight at every size its window could have, the window ends where
+  the surface steps least: by a few tenths of a millimetre on some random
+  hulls, and by over a millimetre on the odd one
   ([research, section 17](research/smooth-and-rounding.md)).
   A **dimpled** shape (Spike below every face's own distance) is the mirror
   case: its ridges run along the base edges, a valley runs from each base

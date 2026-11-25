@@ -800,21 +800,122 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
-  it("asks for one sample at a crease, not a crowd of them", () => {
-    // A valley between two spikes that both have a ridge elsewhere has no
-    // blend at all: the form keeps a crease along it. (If it stops doing
-    // that, this test needs another creased shape.)
+  it("fills a valley between two hard spikes along its line", () => {
+    // A spike with a ridge elsewhere has no blend of its own, and a valley
+    // between two such spikes was a crease from one corner's rounding to
+    // the other's (43.5° on this solid, over half the valley's length). The
+    // valley has a blend of its own now, in a band along its line.
     const { skeleton, frames, parts } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
     const shaper = smoothShaper(skeleton, frames, {
       smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
     });
-    let crease = 0, elsewhere = 0;
-    acrossEdges(skeleton, parts, shaper.outer, (kind, turn, e, k) => {
-      if (kind === "hard" && k === 4) crease = Math.max(crease, turn);
-      if (kind !== "hard" && k === 4) elsewhere = Math.max(elsewhere, turn);
+    const form = shaper.outer;
+    // No base edge of any kind has a crease along its line.
+    const valleys = new Set();
+    acrossEdges(skeleton, parts, form, (kind, turn, e, k) => {
+      if (kind === "hard") valleys.add(e);
+      assert.ok(turn < 1, `a ${kind} base edge, ${k} eighths along: the normal jumps ${turn}°`);
     });
-    assert.ok(crease > 20, `no crease along a valley between two hard spikes: ${crease}°`);
-    assert.ok(elsewhere < 1, `the normal jumps ${elsewhere}° across another base edge's middle`);
+    assert.equal(valleys.size, 6);
+    // Five of the six have a blend (the sixth is 1.3 mm long: its corners'
+    // rounding covers it), each as wide as its own valley allows: twice the
+    // radius times tan² of half the angle between the two faces' normals.
+    const made = spikedForms(parts, frames, shaper.radiusMm);
+    assert.equal(made.fills.length, 5);
+    const widths = [...valleys].map((e) => 2 * shaper.radiusMm * e.sharp).sort((x, y) => x - y).slice(1);
+    assert.deepEqual(made.fills.map((f) => f.w).sort((x, y) => x - y).map((w) => w.toFixed(9)), widths.map((w) => w.toFixed(9)));
+    assert.ok(made.widest >= widths[4]);
+    for (const e of valleys) {
+      const a = unitOf(at(skeleton, e.a)), b = unitOf(at(skeleton, e.b));
+      const w = 2 * shaper.radiusMm * e.sharp;
+      if (w < 0.1) continue;
+      // Along the valley's line the fill rises from nothing to a quarter of
+      // the width and falls again, with no step: it is off round each end,
+      // where the corner's rounding has the valley, and fades in from there.
+      let most = 0, last = 0, steepest = 0;
+      for (let i = 0; i <= 400; i++) {
+        const d = unitOf([0, 1, 2].map((c) => a[c] + (i / 400) * (b[c] - a[c])));
+        const depth = form.exit(...d) - e.d / (e.n[0] * d[0] + e.n[1] * d[1] + e.n[2] * d[2]);
+        if (i > 0) steepest = Math.max(steepest, Math.abs(depth - last));
+        last = depth;
+        most = Math.max(most, depth);
+      }
+      assert.ok(Math.abs(most - w / 4) < 0.02 * w, `the fill is ${most} mm deep, for a width of ${w}`);
+      assert.ok(steepest < 0.05 * w, `the fill rises ${steepest} mm in a 400th of the valley`);
+    }
+    // At the largest radius the corners' rounding covers these valleys
+    // all but whole, and every blend has narrowed to next to nothing.
+    const whole = smoothShaper(skeleton, frames, {
+      smoothFrac: 1, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
+    });
+    for (const f of spikedForms(parts, frames, whole.radiusMm).fills) assert.ok(f.w < 0.2, `a blend ${f.w} mm wide`);
+    // A solid with no such valley has no blend of this kind, and its form is as it was.
+    const cube = spiked({ base: "cube", truncate: 40, spike: 1.3 });
+    assert.equal(spikedForms(cube.parts, cube.frames, 4).fills.length, 0);
+  });
+
+  it("builds solids with such valleys closed with no crossings", () => {
+    const icosa = { base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 };
+    for (const [patch, both] of [
+      [{ ...icosa, soften: 40 }, true],
+      [{ ...icosa, soften: 40, openingAxis: "normal" }, true],
+      [{ ...icosa, soften: 20, wallMode: "scaled", roundingMm: 1 }, true],
+      // The form stood 1.75 mm proud of this solid in places with the
+      // blends, and 1.33 without: a blend may add half its width.
+      [{
+        base: "octahedron", seed: 2204, spike: 1.2, jitter: 15, jitterMode: "surface", truncate: 15, soften: 5,
+        wallMode: "scaled", roundingMm: 1.5, borderFraction: 0.2,
+      }, true],
+      // With the blends the inner skin of this one's Even wall comes
+      // through the outer skin. Its form is built without them, as it was
+      // (the fillet pass, which it went to at first, cannot build it).
+      [{
+        base: "octahedron", seed: 4717, spike: 1.05, jitter: 20, jitterMode: "surface", truncate: 20, soften: 40,
+        borderFraction: 0.2, filletMm: 1.5, openings: false,
+      }, true],
+      // Straight faces beside a blended valley. On one, none of whose
+      // walls leans, the inner band came through a wall where the blend
+      // fades in; on another it came through the outer skin, 0.8 mm away
+      // (76 pairs). Such a face is looked at as built, whole, and three
+      // of these keep Tapered sides.
+      [{
+        base: "icosahedron", seed: 2698, spike: 1.05, jitter: 8, jitterMode: "both", soften: 70, openingAxis: "normal",
+        wallMm: 0.8, borderFraction: 0.5,
+      }, true],
+    ]) {
+      clearPipelineCache();
+      const r = compile(patch);
+      const label = JSON.stringify(patch);
+      assert.equal(r.validation.ok, true, `${label}: ${r.validation.errors[0]?.message}`);
+      assert.notEqual(r.metrics.formRadiusMm, null, label);
+      assert.equal(r.metrics.watertight, true, label);
+      assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0, label);
+      if (both) assert.equal(selfIntersections(r.mesh, 1).length, 0, `${label} in single precision`);
+    }
+  });
+
+  it("asks for one sample at a crease, not a crowd of them", () => {
+    // Round the corners of its hard spikes this solid's form still has
+    // creases, where their cones cross one another. Most of its edges meet
+    // one near an end.
+    const { skeleton, frames } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
+    const shaper = smoothShaper(skeleton, frames, {
+      smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
+    });
+    const form = shaper.outer;
+    let creased = 0;
+    for (const [a, b] of skeleton.edges) {
+      const p = at(skeleton, a), q = at(skeleton, b);
+      let before = null, jump = 0;
+      for (let i = 0; i <= 1000; i++) {
+        form.exit(...unitOf([0, 1, 2].map((c) => p[c] + (i / 1000) * (q[c] - p[c]))));
+        const n = [form.nx, form.ny, form.nz];
+        if (before) jump = Math.max(jump, Math.acos(Math.min(1, n[0] * before[0] + n[1] * before[1] + n[2] * before[2])));
+        before = n;
+      }
+      if (jump > (10 * Math.PI) / 180) creased++;
+    }
+    assert.ok(creased > 40, `${creased} of ${skeleton.edges.length} edges meet a crease`);
     // On a crease the normal is either side's from one look to the next.
     // Read on it, an edge got 73 samples for its 42.
     let most = 0;

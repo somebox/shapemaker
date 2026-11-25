@@ -37,7 +37,10 @@ onward every release gets a full entry here, and breaking changes to the
   radius instead of competing with it. On spiked shapes the tips and ridges
   round with the same ball and long spikes come all the way in (a tall
   icosahedron star's tips stopped at 37.2 mm of 50 at Smooth 100; they now
-  reach the ball at 22.9 mm), and the valleys fill with a fillet. On dimpled
+  reach the ball at 22.9 mm), and the valleys fill with a fillet (on a
+  distorted shape with low spikes, a valley between two spikes that meet
+  other neighbours over ridges fills along its middle, and stays creased
+  round its ends). On dimpled
   shapes the ridges and peaks round with the ball and the pits' valleys fill,
   tapering toward the peaks (a dimpled icosahedron's peaks stopped at 42.2 mm
   of 50 at Smooth 100; the shape is now a ball of 18.3 mm). Where a dimpled

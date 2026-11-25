@@ -2344,6 +2344,7 @@ octahedron at Smooth 1 (not at Smooth 2, nor at Detail 4 or 20).
   distorted icosahedron (Spike 1.1, Distort 15 Both, seed 3: 6 such
   valleys of 37) the normal jumps by up to 44° along them. The scan's
   regular solids have none. A width for each valley would blend them.
+  *Done in section 19.*
 - **The steps of 17.4,** on irregular hulls whose wide, flat spikes
   never drop out of the blend. Why they do not was not looked into. A
   likely cause is a bound such a cone does not get: a neighbour's plane
@@ -2548,3 +2549,164 @@ new: the cuboctahedron above.
 - **A face rebuilt alone.** It needs the layout kept, or the form's move
   made per face.
 - **The other "degenerate triangle" on the fillet pass** (16.5).
+
+---
+
+## 19. Valleys between two hard spikes
+
+Status: implemented on top of section 18, 2026-11-25. A valley between two
+hard spikes (17.5) has a blend of its own along its line. The creases round
+the corners where hard spikes meet are another matter, and stay (19.5).
+
+### 19.1 Why
+
+A spike with a base edge that is no valley is hard: it has no blend, so
+that it stays one surface with the neighbour it meets over that ridge
+(section 17). A valley between two such spikes was a crease. On the
+distorted icosahedron of 17.5 (Spike 1.1, Distort 15 Both, seed 3) 11 of
+the 20 spikes are hard and 6 valleys lie between two of them, their faces'
+normals up to 43.5° apart. At Smooth 40 each was sharp from one corner's
+rounding to the other's, about half its 46 mm.
+
+Regular solids have none. In the sweep of 640, 9 of the 344 spiked states
+on a form have any (67 valleys), all of them distorted and most with Spike
+1.1: low spikes on a distorted solid meet over a ridge at one base edge
+and in a valley at the next. On one, a distorted octahedron, all eight
+spikes are hard and none of its 12 valleys had a blend.
+
+A hard cone cannot simply be given a width. Where it lies level with
+another hard part, a width w raises the surface by w/8: all along a ridge
+it shares, and wherever a neighbour's valley plane cuts it level with the
+body.
+
+### 19.2 How
+
+All in `spikedForms` (`src/solid/form.js`), through the `field` that
+`blendedForm` already has for dimpled forms (widths that change from ray
+to ray).
+
+- **A width for each valley:** twice the form's radius times tan² of half
+  the angle between its two faces' normals, as a spike's blend is sized
+  for its shallowest valley. Both cones have it, in a band along the
+  valley's line, and nowhere else.
+- **Across the valley** the width is whole out to 1.1 times where a cone
+  stops holding weight (it lies half the width under the body's plane
+  there; found from the two faces' tilt at the middle of the valley), and
+  none from 1.4 times that. Between the two the cone holds no weight, so
+  the width's fall shows nowhere.
+- **Round each end** the blend is off, as far as:
+  - the strips that the rounding of the two spikes' own ridges takes from
+    the valley's faces cover its line (R·tan of half the ridge's angle,
+    over the sine of the angle between ridge and valley, and a tenth
+    more). Up to there the line is no crease between two flat faces;
+  - the spikes' other base edges lie inside the band. The planes that
+    bound a hard cone pass through them, and the cone is level with the
+    body there.
+- **From there it fades in** over four widths, or over half of what the
+  two ends leave. Where they leave less than a tenth of the valley, the
+  blend is narrower, or there is none.
+- **A form that does not stand with these blends is built without them:**
+  where it cannot be made, or `apply` refuses it. It stood before they
+  existed. The check for a part standing proud of the solid allows half
+  the widest such blend more.
+- **Straight faces beside such a valley** are looked at as built (section
+  18) whether a wall leans or not, and whole: both bands against each
+  other as well.
+
+### 19.3 Measured (Ø100)
+
+**The icosahedron,** Smooth 40 (radius 11.3 mm): five of the six valleys
+have a blend, 1.3 to 3.6 mm wide (the sixth is 1.3 mm long and rounded
+from end to end). Across each valley's line the normal jumped by up to
+43.5° from a quarter to three quarters of the way along; it jumps nowhere
+on any base edge's line now. The fill is a quarter of the width deep at
+its deepest (0.90 mm on the widest), is off for 13° to 17° of that
+valley's 62° at each end and fades in over 15°.
+
+Creases a scan meets in a million steps, by the edge nearest each:
+
+| | Smooth 20 | Smooth 40 | Smooth 70 |
+|---|---|---|---|
+| All, before | 14 | 21 | 22 |
+| All, after | 10 | 18 | 19 |
+| At a valley between two hard spikes, before | 7 (43.5°) | 4 (43.5°) | 4 (21.8°) |
+| The same, after | 3 (22.7°) | 1 (13.9°) | 1 (11.2°) |
+
+Those left at such valleys lie round their ends (19.5). The others are at
+valleys between a hard and a soft spike and at spikes' ridges, all near a
+corner, and do not change.
+
+**350 distorted, low-spiked states with such valleys** (3,695 valleys;
+Spike 1.05 to 1.5, Distort 8 to 20, every kind of sides), built by the
+commit before and by this one:
+
+| | Before | After |
+|---|---|---|
+| Build | 239 | 239 |
+| On a form | 207 | 208 |
+| Sound | 196 | 196 |
+| Cross | 37 | 36 |
+| Cross in single precision only | 6 | 7 |
+
+169 change. One that crossed is sound, with a form it gains. One that was
+sound has 4 pairs in single precision: slivers 13 µm wide where a blend
+starts (19.5). Three that crossed cross in more places (13 pairs for 16,
+6 for 8, 33 for 50 or more). None loses its form. The 111 that do not
+build are refused or fail as before (these shapes are hard on every
+path).
+
+**The sweep of 640:** 6 states change, five sound both ways and the one
+with Through sides crossing as it did; 634 build the same bytes.
+**The 2,480 states of the earlier sweeps:** 23 change (13 of the spiked
+set, 8 of the Smooth set, one each of two others), 22 sound both ways and
+one with its single-precision pair as before; none loses its form.
+
+**Build time,** on the 207 of the 350 that are on a form both ways: 13%
+more in all, 1.19 times at the median of the 168 that change, 1.6 times
+at their 90th percentile. They have 1.3% more triangles at the median and
+up to 1.7 times as many. Shapes with no such valley take what they took.
+
+`npm test` passes (994), and acceptance passes on 152 STLs, one of them
+new: the icosahedron above.
+
+### 19.4 Decisions and their costs
+
+- **A band along the valley, and no plane moved.** The planes that bound
+  hard cones (section 17) are as they were, so a solid with no such
+  valley has the form it had, byte for byte.
+- **The blend stays out of the corners.** Between where the first face's
+  rounded strip ends and where the second's does (1% to 3% of the valley,
+  at each end) the line is still a crease, of half the angle: one face
+  against the body.
+- **Tried and dropped:**
+  - A fade over one width, as a dimpled form's has. The fill stood across
+    the valley like a dam, with folds fanning out from where it began.
+  - Starting the blend where the first face's strip ends, to take that
+    half-angle crease too. It left thin sharp folds round the corner.
+  - A band as wide as the blend is at each place along the valley, so
+    that it could begin nearer the corner. It began no nearer (the
+    rounding sets the ends, not the band), and where a blend is narrow
+    its band's edge bent the surface tightly: a solid with 27 such
+    valleys had twice its triangles and crossed in single precision.
+- **Costs:** the time and triangles above on shapes with such valleys;
+  one sweep state with pairs in single precision; three that crossed
+  already and cross in more places.
+
+### 19.5 Not done
+
+- **Creases round the corners where hard spikes meet.** On the
+  icosahedron at Smooth 40, 17 of the 18 creases the scan still meets:
+  near the ends of valleys between a hard and a soft spike (up to 28°),
+  and beside spikes' ridges where they come down to a corner (up to
+  27°). Each is a few millimetres long. The cones are hard there and
+  cross one another. Taking them out means building a corner's parts
+  another way: every spike blending except beside its own ridge edges,
+  with the planes round it moved in as a soft cone's are.
+- **The half-angle crease at a blended valley's ends** (19.4).
+- **Slivers where a blend starts.** The fill is narrow there and bends
+  tightly, and samples crowd on it, micrometres apart. A sampler that
+  counted a bend under some width as a crease would not make them.
+- **Even walls.** The inner skin's blend lies in the outer skin's band,
+  by direction. The inner valley's line is a little to one side of it
+  (the wall times the sine of the valley plane's tilt from the ray: a
+  few tenths of a millimetre, against a band of several).
