@@ -12,6 +12,7 @@
  * derived view, which is what makes M2's relative-border-primary UI cheap.
  */
 
+import { selfIntersections } from "../geom/crossings.js";
 import { edgeInteriorFractions, edgeKey } from "../geom/edgesub.js";
 import { filletPolygon, insetScale } from "../geom/poly2.js";
 import { inscribedMomentEllipse, ellipsePolyline } from "../geom/ellipse.js";
@@ -122,6 +123,16 @@ const STRAIGHT_TURN_LAID_LEAN_MAX_DEG = 75;
 const STRAIGHT_TURN_RAMP_MIN = 0.03;
 
 /**
+ * On a form, a Straight opening whose wall leans (drawn back from a tight
+ * edge, or turned) is looked at again once the shell stands on the form:
+ * its wall and rim against each other and the two skins beside them,
+ * triangle by triangle (`straightCrossings`). The limits above keep a wall
+ * off the skins as the form has them; the mesh has facets, and a leaning
+ * wall can still pass through one. Such a face is built again with the
+ * walls that crossed turned all the way to the centre, and with Tapered
+ * sides if it crosses again. A face whose walls all run straight down is
+ * not looked at: none has crossed.
+ *
  * On a form, a straight face's inner band is cut into triangles with rings
  * along their sides. Two sides that run to one point from points a hair
  * apart lie on one another near it: a ring there is left out where the two
@@ -294,6 +305,7 @@ export function createThroughMemory() {
  *   formSkeleton?: object,  // for a subdivided skeleton laid out flat: the solid it was cut from, whose form Smooth is
  *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
  *   throughMemory?: ReturnType<typeof createThroughMemory>,  // what earlier builds found, Smooth aside
+ *   straightTurn?: Map<number, Set<number>|true>,  // set by buildShell itself: Straight faces that crossed on the form as built, and what each does about it
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -474,6 +486,16 @@ export function buildShell(skeleton, opts) {
   };
   /** Form-first quads (a, b, c, d, face): split once their corners have moved. */
   const formQuads = [];
+  /**
+   * Straight faces on the form whose walls lean, to be looked at once the
+   * shell stands: each with where its triangles are. `band`: its inner
+   * band's, in `faceIds`. `quads`: its quads in `formQuads`, the outer
+   * band's first (`outerQuads` of them), then the rim's and the wall's.
+   * @type {{ fi: number, m: number, band: [number, number], quads: [number, number], outerQuads: number }[]}
+   */
+  const straightChecks = [];
+  /** What an earlier build of this shell found (a face → the rim points whose walls crossed, or true: all of it). */
+  const straightTurn = opts.straightTurn ?? null;
   /** Skeleton-corner weights per outer vertex (Even walls only). */
   const hosts = [];
   for (let i = 0; i < nCorners; i++) {
@@ -1801,6 +1823,17 @@ export function buildShell(skeleton, opts) {
             }
             if (turn[k] > 0) turned = true;
           }
+          // What an earlier build of this face found once it stood on the
+          // form: walls that passed through a skin beside them turn all the
+          // way, and a face that crossed again keeps Tapered sides.
+          const crossed = straightTurn?.get(fi);
+          if (crossed === true) {
+            turned = false;
+            flat = true;
+          } else if (crossed) {
+            for (const k of crossed) turn[k] = 1;
+            turned = true;
+          }
           // A rounded rim is laid out on the plain faces, where a wall that
           // will stand straight can lie nearly flat (the move turns it
           // up). Its roundover is a hairpin there, and the roundover of a
@@ -2041,6 +2074,13 @@ export function buildShell(skeleton, opts) {
       }
     }
 
+    /**
+     * A Straight face on the form with a leaning wall: looked at again once
+     * the shell stands (not one an earlier build already found sound).
+     */
+    const straightLeans = Boolean(straight && shaper) && depth === "hollow" &&
+      axisTiltDeg > AXIS_TILT_REPORT_DEG && (!straightTurn || straightTurn.has(fi));
+
     /** Inner band of a straight face: boundary A to opening ring B. */
     const zipInner = (A, B) => {
       const nA = A.length;
@@ -2060,7 +2100,11 @@ export function buildShell(skeleton, opts) {
       // spokes (the edges that join the two rings), and neighbours share
       // one: every spoke gets its own rings, and each triangle is filled
       // between the two chains its spokes have become.
-      /** @type {Map<number, number[]>} spoke (boundary point a, opening point b) → its vertices, a first */
+      /**
+       * Spoke (boundary point a, opening point b) → its vertices, a first,
+       * and how far along it each lies as it is laid out.
+       * @type {Map<number, { chain: number[], us: number[] }>}
+       */
       const spokes = new Map();
       // How far a point of a ring is from the nearer of its two neighbours.
       // The outline's samples can lie micrometres apart (where the form
@@ -2076,11 +2120,11 @@ export function buildShell(skeleton, opts) {
       };
       const spoke = (a, b) => {
         const key = a * nA + b;
-        let chain = spokes.get(key);
-        if (chain) return chain;
-        chain = [A[a]];
+        const made = spokes.get(key);
+        if (made) return made;
+        const chain = [A[a]], us = [0];
         const pa = verts[A[a]], pb = verts[B[b]];
-        const { n, frac } = shaper.rings([pa], [pb], true);
+        const { n, frac } = shaper.rings([pa], [pb], true, true);
         // The spokes to the neighbouring points spread from this one's ends
         // in proportion: a ring stays where they have spread far enough to
         // be two points in the STL.
@@ -2091,12 +2135,15 @@ export function buildShell(skeleton, opts) {
           if (j > 1 && u === frac[j - 2]) continue;
           if (u * gapB < apart || (1 - u) * gapA < apart) continue;
           chain.push(verts.length);
+          us.push(u);
           tag(1);
           verts.push([pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u, pa[2] + (pb[2] - pa[2]) * u]);
         }
         chain.push(B[b]);
-        spokes.set(key, chain);
-        return chain;
+        us.push(1);
+        const spokeMade = { chain, us };
+        spokes.set(key, spokeMade);
+        return spokeMade;
       };
       for (let i = 0; i < tris.length; i += 3) {
         // The corner that is alone on its ring, and the other two in the
@@ -2105,15 +2152,22 @@ export function buildShell(skeleton, opts) {
         const onA = t.map((v) => v < nA);
         const lone = onA.filter(Boolean).length === 1 ? onA.indexOf(true) : onA.indexOf(false);
         const apex = t[lone], b1 = t[(lone + 1) % 3], b2 = t[(lone + 2) % 3];
-        // Chains from each of those two to the lone corner.
-        const chainTo = (from) => (apex < nA
-          ? [...spoke(apex, from - nA)].reverse()
-          : spoke(from, apex - nA));
-        const c1 = chainTo(b1), c2 = chainTo(b2);
+        // Chains from each of those two to the lone corner, and how far
+        // along its own each vertex lies.
+        const chainTo = (from) => {
+          if (apex >= nA) return spoke(from, apex - nA);
+          const { chain, us } = spoke(apex, from - nA);
+          return { chain: [...chain].reverse(), us: us.map((u) => 1 - u).reverse() };
+        };
+        const { chain: c1, us: u1 } = chainTo(b1), { chain: c2, us: u2 } = chainTo(b2);
         let p = 0, q = 0;
         while (p < c1.length - 1 || q < c2.length - 1) {
-          // Step along the chain that is behind (as a share of its length).
-          const stepQ = q < c2.length - 1 && (p >= c1.length - 1 || (q + 1) * (c1.length - 1) <= (p + 1) * (c2.length - 1));
+          // Step along the chain whose next ring comes first on the way.
+          // Two spokes of a fan cross what lies along their shared end
+          // (a valley's fill beside the face's edge) at the same share of
+          // their lengths, whatever rings each has there: a triangle joins
+          // rings that lie level, and none is laid across a groove.
+          const stepQ = q < c2.length - 1 && (p >= c1.length - 1 || u2[q + 1] <= u1[p + 1]);
           const a = c1[p], b = c2[q], c = stepQ ? c2[++q] : c1[++p];
           if (a === b || b === c || a === c) continue;
           triIdx.push(a, b, c);
@@ -2168,19 +2222,26 @@ export function buildShell(skeleton, opts) {
       // (same θ formula — do not reverse inner rings). A form adds the
       // rings its bend needs across both flats.
       // (A straight face's inner band is zipped separately.)
+      const outerMid = shaper ? midRings(BO, outerRings[0].map((v) => verts[v]), false) : [];
       /** @type {number[][]} */
       const chain = !shaper
         ? straight ? [BO, ...outerRings, ...innerRings] : [BO, ...outerRings, ...innerRings, BI]
         : [
             BO,
-            ...midRings(BO, outerRings[0].map((v) => verts[v]), false),
+            ...outerMid,
             ...outerRings,
             ...innerRings,
             ...(straight ? [] : [...midRings(BI, innerRings[J].map((v) => verts[v]), true).reverse(), BI]),
           ];
 
+      const quads0 = formQuads.length / 5, band0 = faceIds.length;
       stitch(chain);
       if (straight) zipInner(BI, innerRings[J]);
+      if (straightLeans) {
+        straightChecks.push({
+          fi, m, band: [band0, faceIds.length], quads: [quads0, formQuads.length / 5], outerQuads: (1 + outerMid.length) * m,
+        });
+      }
     } else {
       // Byte-identity path: push OO/OI and the original three bands verbatim.
       for (let k = 0; k < m; k++) {
@@ -2198,12 +2259,20 @@ export function buildShell(skeleton, opts) {
       if (shaper) {
         // The same three bands, with the rings the form's bend needs. (A
         // straight face's inner band is zipped below.)
-        const chain = [BO, ...midRings(BO, ooPts, false), OO];
+        const outerMid = midRings(BO, ooPts, false);
+        const chain = [BO, ...outerMid, OO];
         if (depth === "hollow") {
           if (straight) chain.push(OI);
           else chain.push(OI, ...midRings(BI, oiPts, true).reverse(), BI);
         }
+        const quads0 = formQuads.length / 5;
         stitch(chain);
+        if (straightLeans) {
+          // (The inner band is zipped just below: its triangles start here.)
+          straightChecks.push({
+            fi, m, band: [faceIds.length, -1], quads: [quads0, formQuads.length / 5], outerQuads: (1 + outerMid.length) * m,
+          });
+        }
       } else {
         for (let k = 0; k < m; k++) {
           const k2 = (k + 1) % m;
@@ -2215,6 +2284,7 @@ export function buildShell(skeleton, opts) {
         }
       }
       if (straight) zipInner(BI, OI);
+      if (straightLeans) straightChecks[straightChecks.length - 1].band[1] = faceIds.length;
     }
 
     faceMetrics.push({
@@ -2268,9 +2338,12 @@ export function buildShell(skeleton, opts) {
     // toward the centre (a dent in a convex form) and one away: take the
     // one that folds away. Flat quads and the rim keep the usual diagonal.
     const flatTol = 1e-9 * inradius.max;
+    /** Where each quad's triangles start in `faceIds` (kept only for the Straight faces to look at). */
+    const quadTris = straightChecks.length ? new Uint32Array(formQuads.length / 5 + 1) : null;
     for (let q = 0; q < formQuads.length; q += 5) {
       const a = formQuads[q], b = formQuads[q + 1], c = formQuads[q + 2], d = formQuads[q + 3];
       const fid = formQuads[q + 4];
+      if (quadTris) quadTris[q / 5] = faceIds.length;
       // Rings that share a vertex on one ray leave a triangle; on both, nothing.
       if (a === d || b === c) {
         if (a !== d) {
@@ -2302,6 +2375,13 @@ export function buildShell(skeleton, opts) {
       if (swap) triIdx.push(a, b, d, b, c, d);
       else triIdx.push(a, b, c, a, c, d);
       faceIds.push(fid, fid);
+    }
+    if (quadTris) {
+      quadTris[formQuads.length / 5] = faceIds.length;
+      // Straight faces whose leaning walls pass through a skin beside them
+      // as the mesh has them: this shell again, with those walls turned.
+      const again = straightCrossings(verts, triIdx, frames, straightChecks, quadTris, straightTurn);
+      if (again) return buildShell(skeleton, { ...opts, straightTurn: again });
     }
   }
 
@@ -2475,6 +2555,103 @@ export function buildShell(skeleton, opts) {
   // every Smooth held at this setting has this shell.
   if (shaper && opts.formHold && !stoodUncounted) memory.held = { setting: soften, solid };
   return solid;
+}
+
+/**
+ * Straight faces on a form whose wall or rim passes through one of the two
+ * skins beside it, or through itself, as the mesh has them, and what each
+ * is to do about it when the shell is built again.
+ *
+ * A face's wall and rim are scanned against each other and against the
+ * triangles of its two bands that reach into the box round them, seen in
+ * the face's own frame: the rest of a band lies outside the opening, where
+ * no wall is. The bands are not scanned against each other, which would
+ * take every triangle of both: where one came through the other, the cause
+ * lay in how the inner band is cut (`zipInner`).
+ * @param {number[][]} verts  as they stand on the form
+ * @param {number[]} triIdx
+ * @param {{ u: number[], w: number[], normal: number[] }[]} frames
+ * @param {{ fi: number, m: number, band: [number, number], quads: [number, number], outerQuads: number }[]} checks
+ * @param {Uint32Array} quadTris  where each quad's triangles start
+ * @param {Map<number, Set<number>|true>|null} before  what an earlier build found
+ * @returns {Map<number, Set<number>|true>|null} per face, the rim points
+ *   whose walls crossed (they turn all the way to the centre), or true: the
+ *   face keeps Tapered sides (it crossed with those walls turned). With
+ *   what `before` held. Null: none crosses.
+ */
+function straightCrossings(verts, triIdx, frames, checks, quadTris, before) {
+  let again = null;
+  /** Each vertex's place in the face being scanned (−1: not in it). */
+  const slot = new Int32Array(verts.length).fill(-1);
+  for (const { fi, m, band, quads, outerQuads } of checks) {
+    const { u, w, normal: n } = frames[fi];
+    const used = [];
+    const pos = [];
+    const at = (v) => {
+      let i = slot[v];
+      if (i < 0) {
+        i = slot[v] = used.length;
+        used.push(v);
+        const p = verts[v];
+        pos.push(
+          p[0] * u[0] + p[1] * u[1] + p[2] * u[2],
+          p[0] * w[0] + p[1] * w[1] + p[2] * w[2],
+          p[0] * n[0] + p[1] * n[1] + p[2] * n[2],
+        );
+      }
+      return i;
+    };
+    const idx = [];
+    /** Per triangle of the rim and the wall: the rim point its quad starts at. */
+    const rim = [];
+    // The rim and the wall, and the box round them.
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let q = quads[0] + outerQuads; q < quads[1]; q++) {
+      for (let t = quadTris[q]; t < quadTris[q + 1]; t++) {
+        for (let c = 0; c < 3; c++) {
+          const i = at(triIdx[t * 3 + c]);
+          idx.push(i);
+          for (let x = 0; x < 3; x++) {
+            const value = pos[i * 3 + x];
+            if (value < lo[x]) lo[x] = value;
+            if (value > hi[x]) hi[x] = value;
+          }
+        }
+        // (The quad between rim points k and k + 1.)
+        rim.push((q - quads[0]) % m);
+      }
+    }
+    // After them, the triangles of the two bands that reach into that box.
+    const take = (t0, t1) => {
+      for (let t = t0; t < t1; t++) {
+        const a = at(triIdx[t * 3]) * 3, b = at(triIdx[t * 3 + 1]) * 3, c = at(triIdx[t * 3 + 2]) * 3;
+        let apart = false;
+        for (let x = 0; x < 3 && !apart; x++) {
+          apart = Math.min(pos[a + x], pos[b + x], pos[c + x]) > hi[x] ||
+            Math.max(pos[a + x], pos[b + x], pos[c + x]) < lo[x];
+        }
+        if (!apart) idx.push(a / 3, b / 3, c / 3);
+      }
+    };
+    take(quadTris[quads[0]], quadTris[quads[0] + outerQuads]);
+    take(band[0], band[1]);
+    const hits = selfIntersections({ positions: pos, indices: idx }, Infinity, rim.length);
+    for (const v of used) slot[v] = -1;
+    if (!hits.length) continue;
+    again ??= new Map(before ?? []);
+    /** @type {Set<number>|true} */
+    let turn = true;
+    if (!before?.has(fi)) {
+      turn = new Set();
+      for (const pair of hits) {
+        for (const t of pair) {
+          if (t < rim.length) turn.add(rim[t]).add((rim[t] + 1) % m);
+        }
+      }
+    }
+    again.set(fi, turn);
+  }
+  return again;
 }
 
 /** {min,max} over per-face values, or nulls when there are no openings. */

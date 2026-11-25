@@ -1457,6 +1457,74 @@ describe("Smooth as a form (Straight openings)", () => {
       assert.equal(selfIntersections(r.mesh, 1).length, 0, `${label} in single precision`);
     }
   });
+
+  it("turns the walls that pass through a skin's facets, and keeps the face Straight", () => {
+    // The limits on a leaning wall are measured on the form. The mesh has
+    // facets: here a sliver of the inner band beside a corner of the rim
+    // stood a hundredth of a millimetre over the rim's chord, through the
+    // wall that leans over it (72 pairs on 24 of the 48 faces). A face is
+    // looked at once it stands on the form, and built again with the walls
+    // that crossed turned to the centre.
+    clearPipelineCache();
+    const state = {
+      base: "cuboctahedron", spike: 2, soften: 70, openingAxis: "normal", wallMode: "scaled", wallMm: 0.8,
+      borderFraction: 0.2, filletMm: 1.5,
+    };
+    const { r, perFace } = straightEdges(state);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    assert.equal(r.metrics.watertight, true);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    assert.equal(selfIntersections(r.mesh, 1).length, 0);
+    const { info } = runPipeline({ ...DEFAULT_STATE, ...state }).solid;
+    assert.equal(info.axisCentreFaces, 0);
+    assert.equal(info.axisLeanFaces, 48);
+    // (Most of this shape's walls are drawn back from a tight edge. Of the
+    // four that ran straight down on each face that crossed, three turned.)
+    assert.deepEqual([...new Set(perFace)].sort((a, b) => a - b), [1, 12]);
+  });
+
+  it("keeps Tapered sides on a face that crosses again with those walls turned", () => {
+    // A distorted shape with rounded rims: on one face the rim's roundover
+    // and the inner band still pass through each other with the walls
+    // turned. That face keeps Tapered sides, the other 59 stay Straight.
+    clearPipelineCache();
+    const state = {
+      base: "dodecahedron", seed: 2560, spike: Math.sqrt(3), dual: true, jitter: 20, jitterMode: "both", soften: 10,
+      openingAxis: "normal", wallMm: 2.4, roundingMm: 0.5, borderFraction: 0.36, filletMm: 0,
+    };
+    const r = compile(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    assert.equal(selfIntersections(r.mesh, 1).length, 0);
+    const { info } = runPipeline({ ...DEFAULT_STATE, ...state }).solid;
+    assert.equal(info.axisCentreFaces, 1);
+    assert.equal(info.axisFlatFaces, 1);
+    assert.match(
+      r.validation.warnings.find((w) => w.key === "openingAxis").message,
+      /59 of 60 openings tilt up to .*1 of 60 openings follow the centre because a straight wall would lie along the smoothed surface/,
+    );
+  });
+
+  it("lays no triangle of the inner band across a groove", () => {
+    // A valley's fill is a groove beside the face's edge. A spoke of the
+    // band from a corner of the face found the normal the same at its
+    // first two looks, either side of the groove, and got no ring in it;
+    // and where one spoke has more rings than the next, the triangles
+    // between them joined rings at different depths of the groove. Both
+    // bridged it, through the outer skin 0.8 mm above (40 pairs).
+    clearPipelineCache();
+    const state = {
+      base: "random", seed: 2648, spike: 2.5, soften: 50, openingAxis: "normal", wallMm: 0.8, roundingMm: 1.5,
+      borderFraction: 0.5, filletMm: 1.5,
+    };
+    const r = compile(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.notEqual(r.metrics.formRadiusMm, null);
+    assert.equal(r.metrics.watertight, true);
+    assert.equal(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 1).length, 0);
+    assert.equal(selfIntersections(r.mesh, 1).length, 0);
+  });
 });
 
 describe("Smooth as a form (subdivided shapes)", () => {

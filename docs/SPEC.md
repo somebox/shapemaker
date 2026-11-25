@@ -298,6 +298,17 @@ Subdivide is None:
   lies more than 75° off the normal as it is laid out (its roundover is a
   hairpin there, and a neighbour's would pass through it). The status counts
   those faces apart from the ones no straight hole fits.
+  Those limits are set on the form, and the mesh has facets. So once the
+  shell stands on the form, every face with a leaning wall is looked at as
+  built: its wall and rim against each other and against the two skins
+  beside them, triangle by triangle. A face where they cross is built again
+  with the walls that crossed turned all the way to the centre, and keeps
+  Tapered sides if it crosses again (counted with the faces above). The
+  inner band itself is cut so that it lies on the form: a spoke is looked at
+  once more between two looks that find the surface unturned, where a
+  valley's fill can lie, and the triangles between two spokes join rings
+  that lie level on them
+  ([research, section 18](research/smooth-and-rounding.md)).
   **Through sides** are cut from the form. The closed shell is laid out and
   moved onto it, then each opening's straight cutter is subtracted (Through,
   below): the outline it has on the plain shape, straight down the face's

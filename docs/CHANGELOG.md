@@ -51,7 +51,9 @@ onward every release gets a full entry here, and breaking changes to the
   plain faces, and the status says how far. A wall that would lie along the
   smoothed surface turns toward the centre by itself and the rest of its
   face stays straight; where that does not do, the face keeps Tapered sides,
-  with a status line of its own. Through sides are cut from the form as
+  with a status line of its own. A face with a leaning wall is also checked
+  once it is built, and a wall that still passes through the faceted surface
+  turns the same way. Through sides are cut from the form as
   straight holes of the size they have on the plain shape, with rims rounded
   along the bent surface. Where the holes would run into each other or off
   the form's side at the Smooth asked for, Smooth is held at a setting they

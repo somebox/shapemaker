@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=150
+EXPECTED=151
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -313,6 +313,12 @@ emitHollowOpen("random_axisnormal_soften40__hollow_open.stl", {
 // (they would lie along the smoothed surface) and the rest stay straight.
 emitHollowOpen("cuboctahedron_dimple04_axisnormal_soften60__hollow_open.stl", {
   base: "cuboctahedron", spike: 0.4, openingAxis: "normal", soften: 60,
+});
+// A leaning wall that passed through the band's facets once the shape stood
+// on the form: the face is built again with that wall turned.
+emitHollowOpen("cuboctahedron_spike2_axisnormal_soften70_scaled_wall08__hollow_open.stl", {
+  base: "cuboctahedron", spike: 2, openingAxis: "normal", soften: 70, wallMode: "scaled", wallMm: 0.8,
+  borderFraction: 0.2, filletMm: 1.5,
 });
 
 // Dual + ellipse openings — the ring-ball family.

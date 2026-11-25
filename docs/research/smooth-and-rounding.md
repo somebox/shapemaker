@@ -2351,5 +2351,200 @@ octahedron at Smooth 1 (not at Smooth 2, nor at Detail 4 or 20).
   tip.
 - **Crossings left in the sweep:** 19 of 449 builds, 11 of them on a form
   (10 with Straight sides, one with Through) and 8 on the fillet pass.
+  *The ten with Straight sides are fixed in section 18.*
 - **The other "degenerate triangle" on the fillet pass** (16.5), and the
   crossing of 15.5.
+
+---
+
+## 18. Straight sides: a face's opening against its own skins
+
+Status: implemented on top of section 17, 2026-11-25. The ten sweep
+states of 17.5 that crossed with Straight sides on a form build sound, and
+all but 8 of the faces that crossed stay Straight. A face with a leaning
+wall is now looked at as the mesh has it, and its inner band is cut so that
+it lies on the form. Straight builds on a form take longer for it (18.4).
+
+### 18.1 Why
+
+Section 17.5 left ten sweep states with Straight sides crossing on a form.
+One is a regular solid: a cuboctahedron with Spike 2, Smooth 70 and a
+Scaled wall of 0.8 mm (72 pairs, on 24 of its 48 faces). In all ten, every
+pair lies inside one face, between the pieces round its opening. Every face
+that crosses has a leaning wall (the worst leans 30° to 83°); of the same
+shapes' faces whose walls all run straight down, and of those that keep
+Tapered sides, none does. Four kinds of pair (one state has two of them):
+
+1. **The inner band through the wall** (5 states). On the cuboctahedron
+   the rim turns a corner where it leaves a tight edge, and the band's fan
+   there has a sliver: a spoke that runs 0.02 mm beside the rim for 1.6 mm.
+   The ring on that spoke stands on the form, 0.014 mm off the line
+   between the spoke's ends, which is nearly the sliver's width. The
+   sliver's triangles tip up, into the wall that leans over them.
+2. **The inner band through the rim's roundover** (3 states). A roundover
+   comes in level with the inner skin, and a band triangle across a hollow
+   of that skin stands a hundredth of a millimetre over it. On one state
+   this is at walls that run straight down, on faces that lean elsewhere.
+3. **The outer skin through the wall or the roundover** (2 states).
+4. **The inner band through the outer skin** (1 state, 40 pairs, a wall of
+   0.8 mm). The band bridged a valley's fill, a groove beside the face's
+   edge 0.8 mm deep, for two reasons:
+   - A spoke from a corner of the face got no ring in the groove. A spoke's
+     turning is first looked at in quarters of its length, and its first
+     ring came a third of the way along, past the groove: the looks at the
+     start and at a quarter found nothing to follow between them. The
+     spokes 0.3 mm to either side got six and seven rings there.
+   - Between two spokes with different numbers of rings, the triangles
+     joined them by their number, so a ring at 7% of one spoke was joined
+     to rings at 32% and 48% of the next.
+
+The limits of sections 10 and 11 (a wall rises at least 10° from either
+skin, and stays inside the wall's thickness) are set on the form itself.
+Kinds 1 to 3 are between facets, by hundredths of a millimetre, where the
+form has nothing to find.
+
+### 18.2 How
+
+**The band lies on the form** (kind 4):
+
+- **A spoke is looked at once more** between two first looks that find the
+  normal unchanged, halfway (`probe`, in the shaper's `rings`). Only a
+  spoke of a Straight face's band gets that: it has its own count of rings.
+  In a band of rays the ray that turns most sets the count for all, and a
+  ray whose looks miss a groove still gets rings across it.
+- **The triangles between two spokes join rings that lie level.** The walk
+  along the two steps to whichever ring comes first as a share of its own
+  spoke's length, not as a share of its rings. Two spokes of a fan cross
+  what lies along their shared end at the same share of their lengths.
+
+**A face is looked at as built** (kinds 1 to 3, `straightCrossings` in
+`src/solid/shell.js`):
+
+- **When.** After the shell is on the form and its quads are cut in two.
+- **Which faces.** Straight ones with a wall that leans by more than the
+  1° the status reports.
+- **What.** The triangles of the face's rim and wall (roundovers and wall)
+  against each other, and against the triangles of its two bands that
+  reach into the box round them, seen in the face's frame. The two bands
+  are not scanned against each other.
+- **With what.** The scan the tests use, now `src/geom/crossings.js`
+  (`test/self-intersect.js` passes it on). It can take bystanders: later
+  triangles that are tested against the first ones and stay out of its
+  tree.
+- **A face that crosses** is built again with the walls that crossed (both
+  ends of each wall quad in a pair) turned all the way to the centre. The
+  ramp of section 11 turns their neighbours part of the way. If it crosses
+  again it keeps Tapered sides, under the status line for a wall that
+  would lie along the smoothed surface.
+- **The shell is built again as a whole,** twice at most. The other faces
+  come out as they were and are not looked at again.
+
+### 18.3 Measured (Ø100)
+
+**The ten states** (all Spike 1.1 to 2.5; openings that do not keep
+Tapered sides count as Straight):
+
+| Sweep state | Pairs before | After | Straight openings before | After |
+|---|---|---|---|---|
+| Cuboctahedron, Spike 2, Smooth 70, Scaled 0.8 | 72 | 0 | 48 of 48 | 48 (lean up to 61.1° for 55.9°) |
+| Octahedron dual, truncated and distorted, Smooth 20 | 15 | 0 | 123 of 132 | the same (73.4° for 68.1°) |
+| Random hull, Spike 2.5, Smooth 100, Rounding 1.5 | 11 | 0 | 21 of 60 | the same |
+| Sphere, Spike 2.5, Smooth 100 | 2 | 0 | 20 of 60 | the same |
+| Cuboctahedron dual, distorted, Subdivide Once, Rounding 0.5 | 36 | 0 | 171 of 288 | 164 |
+| Sphere, Truncate 40, Spike 1.5, Smooth 20 | 6 | 0 | 164 of 228 | the same |
+| Dodecahedron dual, distorted, Smooth 10, Rounding 0.5 | 33 | 0 | 60 of 60 | 59 |
+| Random hull, Spike 2.5, Smooth 50, Rounding 1.5 (kind 4) | 40 | 0 | 45 of 60 | the same |
+| Globe, distorted, Smooth 10 | 67 | 0 | 307 of 360 | the same (79.9° for 78.1°) |
+| Globe, distorted, Smooth 70, Scaled | 21 | 0 | 225 of 360 | the same |
+
+About 70 faces crossed. Eight keep Tapered sides now (seven on the
+subdivided shape, one on the dodecahedron); the rest stay Straight with
+some walls turned. On each of the cuboctahedron's 24 faces that crossed,
+three of the four walls that ran straight down turn (the rest of its 35
+were drawn back from a tight edge already).
+
+**The sweep of 16.3** (640 random spiked and dimpled states), against the
+commit before:
+
+| | Before | After |
+|---|---|---|
+| Build | 449 | 449 |
+| On a form | 407 | 407 |
+| Cross | 19 | 9 |
+| Cross in single precision only | 1 | 1 |
+
+197 states differ: the ten above, and 187 that are sound both ways (the
+band's triangles are cut differently on every Straight face with rings).
+None gains a crossing or loses its form. The nine that still cross: eight
+on the fillet pass, and the one with Through sides.
+
+**The 2,480 states of the earlier sweeps** (section 14.3), built cold by
+both trees: 2,235 build the same bytes, warnings and metrics or are
+refused the same way. The 245 that differ all have Straight sides on a
+form: 205 of the Straight set's 320 and 40 of the Smooth set's 400. All
+built before and build now, and none loses its form. 244 are sound both
+ways. One crossed in 50 places or more and is sound in double precision
+now, with one pair left in single precision: a random hull with dimples
+at Smooth 100, two triangles of one face's inner band a micrometre apart
+(18.5).
+
+**Build time.** The sweep's 232 Straight states on a form that were sound
+before, each tree in its own process, best of three: 27.9 s for all of
+them before, 31.6 s now, 13% more. About 8.5 points of that are the
+check, which scans the rim's and the wall's triangles (12% of a build's)
+and a third of the bands', and 4 are the second look along the spokes.
+The ten that crossed take twice as long (2.0 times at the median), for
+the second build. Builds with other sides take what they took: in the
+sweep the 165 other builds on a form and the 42 on the fillet pass changed
+by 2% or less, and so did the earlier sets other than the Straight one
+(8.7% more, with its unchanged states in it).
+
+`npm test` passes (992), and acceptance passes on 151 STLs, one of them
+new: the cuboctahedron above.
+
+### 18.4 Decisions and their costs
+
+- **The mesh is checked; no new limit is derived.** Each kind has its own
+  cause in how a band or a rim is cut into triangles, and a limit on the
+  form cannot see facets. The check costs time on every Straight build on
+  a form with a leaning wall, whether it finds anything or not.
+- **The whole shell is built again,** not the one face. A face is laid out
+  on the plain solid and the form moves every vertex at the end, so by the
+  time a crossing shows, the layout is gone. A shape that crosses takes
+  about twice as long as before.
+- **A wall that crossed turns all the way,** not by quarters: one more
+  build shows whether that did it, not four.
+- **A face whose walls all run straight down is not looked at.** None has
+  crossed, in this sweep or the earlier ones. Kind 2 can sit at such a
+  wall, so a face of that kind with no leaning wall anywhere would go
+  unseen.
+- **The two bands are not scanned against each other.** Kind 4 was that,
+  and is cured where the band is cut.
+- **Tried and dropped:**
+  - Scanning only the stretches of rim whose walls lean. It cut the
+    check's time by a third and missed kind 2 on the subdivided shape (8
+    pairs left).
+  - Taking only the band triangles near a stretch of the wall, by a box
+    per four rim points: 31% of the bands' triangles for 35%, not worth
+    the code.
+  - Scanning every face whole: as long again as the build.
+- **Every Straight band on a form with rings changes** (how its triangles
+  are cut), and so does any spoke the second look finds a groove on.
+
+### 18.5 Not done
+
+- **Crossings left in the sweep:** 9 of 449 builds. Eight are on the
+  fillet pass (shapes whose form is refused, or part spiked and part
+  dimpled). One has Through sides on a form: a distorted octahedron with
+  Spike 1.1, one pair.
+- **The check's time.** It scans a third of the triangles of each face it
+  looks at. A face's rim against only the band triangles next to it, found
+  from how the band was cut, would be less.
+- **Two band triangles of one face through each other,** which the check
+  does not look for: one pair in single precision on the dimpled hull of
+  18.3. Scanning the positions the STL holds was tried: it does not see
+  that pair, and left four pairs in double precision on the subdivided
+  shape.
+- **A face rebuilt alone.** It needs the layout kept, or the form's move
+  made per face.
+- **The other "degenerate triangle" on the fillet pass** (16.5).

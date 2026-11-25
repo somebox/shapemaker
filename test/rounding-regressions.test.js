@@ -166,6 +166,12 @@ describe("the crossing scan", () => {
       assert.deepEqual(selfIntersections({ positions, indices }), want, `${count} triangles`);
       assert.deepEqual(selfIntersections({ positions: Float32Array.from(positions), indices }),
         everyPair({ positions: Float32Array.from(positions), indices }), `${count} triangles, float32`);
+      // With only the first triangles tested against each other, and the rest against those.
+      const own = Math.floor(count / 3);
+      const first = want.filter(([t]) => t < own);
+      assert.ok(first.length > 2 && first.length < want.length, `${count} triangles: ${first.length} of ${want.length} pairs`);
+      assert.deepEqual(selfIntersections({ positions, indices }, Infinity, own), first, `${count} triangles, ${own} against all`);
+      assert.deepEqual(selfIntersections({ positions, indices }, Infinity, 0), []);
       // A limit stops the scan early: that many pairs, each one a real one.
       const some = selfIntersections({ positions, indices }, 3);
       assert.equal(some.length, 3);

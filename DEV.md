@@ -171,7 +171,7 @@ src/
   skeleton.js       edgeList, inradiusRange, assertSkeleton, assertStarShaped
   faceframe.js      toFaceFrame / fromFaceFrame
   points/           platonic, icosidodeca, cuboctahedron, rhombicosidodeca, rhombic, rhombicenneaconta, globe, twistedglobe, sphere, random, jitter
-  geom/             poly2, ellipse, edgesub, annulus
+  geom/             poly2, ellipse, edgesub, annulus, crossings (self-intersection scan)
   solid/shell.js    depth × OpeningGenerator (polygon inset+fillet, ellipse)
   solid/spike.js    face pyramids / dimples (origin-star-convex)
   export/stl.js     binary STL writer

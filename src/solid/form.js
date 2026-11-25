@@ -2354,7 +2354,7 @@ export function smoothShaper(skeleton, frames, opts) {
   // form has several times a convex one's rays, and a coarser look moves
   // its rings by less than its facets vary anyway.
   const fine = dimples ? 0.75 : 0.5;
-  const profile = (form, a, b, base, beside = null) => {
+  const profile = (form, a, b, base, beside = null, probe = false) => {
     const us = [base[0]], ts = [0];
     let cum = 0;
     // A form blended from parts can have creases. A dimpled one keeps some
@@ -2391,9 +2391,22 @@ export function smoothShaper(skeleton, frames, opts) {
         ts.push(cum);
       }
     };
+    const turn = (p, q) => Math.acos(Math.max(-1, Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])));
     let n0 = at(base[0]);
     for (let i = 1; i < base.length; i++) {
       const n1 = at(base[i]);
+      if (probe && turn(n0, n1) <= fine * step) {
+        // The normal is the same at both ends of this stretch, which a
+        // groove between them leaves it (a valley's fill, crossed whole).
+        // One look between the two shows it.
+        const um = 0.5 * (base[i - 1] + base[i]), nm = at(um);
+        if (turn(n0, nm) > fine * step || turn(nm, n1) > fine * step) {
+          walk(base[i - 1], n0, um, nm, 1);
+          walk(um, nm, base[i], n1, 1);
+          n0 = n1;
+          continue;
+        }
+      }
       walk(base[i - 1], n0, base[i], n1, 0);
       n0 = n1;
     }
@@ -2495,18 +2508,23 @@ export function smoothShaper(skeleton, frames, opts) {
      * @param {number[][]} p0
      * @param {number[][]} p1
      * @param {boolean} [innerSkin]
+     * @param {boolean} [probe]  look once more between the first looks along
+     *   a ray whose normal they find unchanged. For a ray that gets its own
+     *   count (a spoke of a Straight face's inner band): in a band of rays
+     *   the one that turns most sets the count for all, and a ray whose
+     *   looks miss a groove still gets rings across it.
      * @returns {{ n: number, frac: Float64Array|null }} frac[k·(n−1) + j−1]
      *   is ring j's position along ray k, for j = 1 … n−1. On a dimpled
      *   form consecutive rings can share a position on a ray.
      */
-    rings(p0, p1, innerSkin = false) {
+    rings(p0, p1, innerSkin = false, probe = false) {
       const form = innerSkin ? (even ? innerEven : outer) : outer;
       if (!form || form.radius === 0) return { n: 1, frac: null };
       const m = p0.length;
       const profs = new Array(m);
       let n = 1;
       for (let k = 0; k < m; k++) {
-        const { us, ts } = profile(form, p0[k], p1[k], quarters);
+        const { us, ts } = profile(form, p0[k], p1[k], quarters, null, probe);
         const ms = us.map((u, i) => ts[i] / step + RING_BASE * u);
         profs[k] = { us, ms };
         n = Math.max(n, Math.ceil(ms[ms.length - 1] - 1e-9));
