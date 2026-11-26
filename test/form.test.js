@@ -1173,6 +1173,59 @@ describe("Smooth as a form (spiked shapes)", () => {
     assert.ok(rolledAtAll > 0.05, `rolling raises the surface ${rolledAtAll} mm at most just inside a rim`);
   });
 
+  it("leaves no gap where the edges of two cones' windows cross", () => {
+    // Three cones that ring a corner of the solid are one surface over it,
+    // and each one's window ends on the other two. On the first of these
+    // solids the three edges passed one another 0.03 mm apart: none of the
+    // three cones was asked in between, and the surface dropped 3.7 mm to
+    // the body, in a pit too small for any row of directions along an edge
+    // to find. On the second a gap of the same kind stepped 0.02 mm. A
+    // window is now fitted by its corners too.
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    for (const { patch, opts } of [
+      {
+        patch: { base: "dodecahedron", seed: 3404, spike: 1.1, truncate: 15, jitter: 8, jitterMode: "surface" },
+        opts: { smoothFrac: 0.4, roundingMm: 1.5, hollow: true, even: true },
+      },
+      { patch: { base: "cube", spike: 1.3, truncate: 20 }, opts: { smoothFrac: 0.1, roundingMm: 0, hollow: false, even: false } },
+    ]) {
+      const { skeleton, frames } = spiked(patch);
+      const form = smoothShaper(skeleton, frames, { ...opts, edgeDiv: DEFAULT_STATE.edgeDiv, wallMm: 2.4, scale: null }).outer;
+      const label = JSON.stringify(patch), cs = form.cones;
+      assert.equal(form.windowStep, 0, label);
+      let corners = 0, most = 0;
+      for (let a = 0; a < cs.length; a++) {
+        for (let b = a + 1; b < cs.length; b++) {
+          // The two directions that lie on both windows' edges.
+          const A = cs[a].axis, B = cs[b].axis, along = dot(A, B), across = 1 - along * along;
+          if (across < 1e-12) continue;
+          const p = (cs[a].cosWindow - along * cs[b].cosWindow) / across, q = (cs[b].cosWindow - along * cs[a].cosWindow) / across;
+          const up2 = (1 - (p * p + q * q + 2 * p * q * along)) / across;
+          if (!(up2 > 0)) continue;
+          const n = [A[1] * B[2] - A[2] * B[1], A[2] * B[0] - A[0] * B[2], A[0] * B[1] - A[1] * B[0]];
+          for (const side of [-1, 1]) {
+            const X = [0, 1, 2].map((k) => p * A[k] + q * B[k] + side * Math.sqrt(up2) * n[k]);
+            // The surface a hair into each of the four quarters the edges make there.
+            const outA = unitOf(X.map((x, k) => x * dot(X, A) - A[k])), outB = unitOf(X.map((x, k) => x * dot(X, B) - B[k]));
+            const lean = dot(outA, outB), room = 1 - lean * lean;
+            if (room < 1e-6) continue;
+            let low = Infinity, high = -Infinity;
+            for (const [sa, sb] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+              const ca = (sa - sb * lean) / room, cb = (sb - sa * lean) / room;
+              const exit = form.exit(...unitOf(X.map((x, k) => x + 2e-9 * (ca * outA[k] + cb * outB[k]))));
+              low = Math.min(low, exit);
+              high = Math.max(high, exit);
+            }
+            corners++;
+            most = Math.max(most, high - low);
+          }
+        }
+      }
+      assert.ok(corners > 50, `${label}: ${corners} corners`);
+      assert.ok(most < 1e-4, `${label}: the surface steps ${most} mm at a corner of two windows`);
+    }
+  });
+
   it("asks for one sample at a crease, not a crowd of them", () => {
     // With clusters that do not blend, this solid's form has creases round
     // the corners where their cones cross one another. Most of its edges

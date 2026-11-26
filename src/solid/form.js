@@ -649,6 +649,19 @@ const WINDOW_SPOKES_FINE = 360;
  * windows had before (`windowsOf` in {@link spikedForms}).
  */
 const WINDOW_STEP_MOST = 2e-3;
+/**
+ * The least step at a corner of a cone's window (where its edge crosses
+ * another window's) that has the window fitted again, over the step the
+ * window has along its edge, as a share of the solid's size: a micron on a
+ * 100 mm shape. (At a twentieth of that, windows widened for steps too
+ * small to measure.)
+ */
+const CORNER_STEP_LEAST = 2e-5;
+/**
+ * A wider window is taken for a corner only where it leaves at most this
+ * share of the step the corner had.
+ */
+const CORNER_GAIN = 0.5;
 
 /**
  * How far under the body a cone is held away from its spike, as a share of
@@ -2786,6 +2799,12 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
    * that stands by that check alone has a step on a window's edge. It had
    * it before, unseen, and refused, such a shape goes to the fillet pass,
    * which crosses on the ones the sweep found.
+   *
+   * Last, each window's corners are looked at: where its edge crosses the
+   * edge of the window of a cone it rests on (`stepAtCorners`). Each of
+   * the two rests on the other along its own edge, and past the corner
+   * neither is asked, so a window that steps there is widened once more
+   * where that closes the gap.
    * @returns {{ angles: number[], step: number }} step: the most the
    *   surface steps on the edge of any window, in mm
    */
@@ -2838,43 +2857,99 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
      * the weight over a spike it shares no corner with.
      */
     let astray = false;
-    const stepOn = (ci, angle, dirs, first, cap = Infinity) => {
+    /**
+     * The step the surface would take along one ray if cone ci's window
+     * ended there (0: the cone holds no weight there), among the body and
+     * the other cones that are asked along it. Cone `skip` counts as not
+     * asked (-1: none).
+     */
+    const stepAt = (ci, dx, dy, dz, skip) => {
       const c = cones[ci], coneForm = forms[ci];
+      // (Level with the body or a neighbour counts: a cone with no blend
+      // is one surface with them where the same planes bound both.)
+      const kc = c.kappa + insideAt(ci, dx, dy, dz);
+      const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * kc - slack;
+      let level = bodyForm.exit(dx, dy, dz, bodyForm.last);
+      if (brim <= level) return 0;
+      for (let k2 = 0; k2 < c.around.length && brim > level; k2++) {
+        const g = c.around[k2], ax = cones[g].axis;
+        if (g === skip || dx * ax[0] + dy * ax[1] + dz * ax[2] < cosOf[g]) continue;
+        level = Math.max(level, heldBy(ci, g, dx, dy, dz));
+      }
+      if (brim <= level) return 0;
+      // A cone whose brim stands e over the level raises the surface by
+      // e²/2κ while it shares the weight, and by e − κ/2 once it has all.
+      const e = brim - level;
+      if (blendClusters && kc > 0 && e >= kc && !astray) astray = strays(ci, dx, dy, dz, brim, kc, level);
+      return e < kc ? (e * e) / (2 * kc) : e - 0.5 * kc;
+    };
+    const stepOn = (ci, angle, dirs, first, cap = Infinity) => {
+      const c = cones[ci];
       const ca = Math.cos(angle), sa = Math.sin(angle);
       let most = 0;
       astray = false;
       for (let k = 0; k < dirs.length; k++) {
         const t = dirs[k];
-        const dx = ca * c.axis[0] + sa * t[0], dy = ca * c.axis[1] + sa * t[1], dz = ca * c.axis[2] + sa * t[2];
-        // (Level with the body or a neighbour counts: a cone with no blend
-        // is one surface with them where the same planes bound both.)
-        const kc = c.kappa + insideAt(ci, dx, dy, dz);
-        const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * kc - slack;
-        let level = bodyForm.exit(dx, dy, dz, bodyForm.last);
-        if (brim <= level) continue;
-        for (let k2 = 0; k2 < c.around.length && brim > level; k2++) {
-          const g = c.around[k2], ax = cones[g].axis;
-          if (dx * ax[0] + dy * ax[1] + dz * ax[2] < cosOf[g]) continue;
-          level = Math.max(level, heldBy(ci, g, dx, dy, dz));
-        }
-        if (brim <= level) continue;
-        // A cone whose brim stands e over the level raises the surface by
-        // e²/2κ while it shares the weight, and by e − κ/2 once it has all.
-        const e = brim - level;
-        if (blendClusters && kc > 0 && e >= kc && !astray) astray = strays(ci, dx, dy, dz, brim, kc, level);
-        most = Math.max(most, e < kc ? (e * e) / (2 * kc) : e - 0.5 * kc);
+        const step = stepAt(ci, ca * c.axis[0] + sa * t[0], ca * c.axis[1] + sa * t[1], ca * c.axis[2] + sa * t[2], -1);
+        if (step === 0) continue;
+        most = Math.max(most, step);
         if (first || most > cap) return most;
+      }
+      return most;
+    };
+    /**
+     * The most the surface would step at the corners of a window of this
+     * size for cone ci: the places where its edge crosses the edge of
+     * another cone's window as that stands, and the cone rests on that
+     * other one. Along its own edge it may rest on the other all the way up
+     * to the corner, and the other on it along its own; past the corner
+     * neither is asked. So what holds the cone at such a corner is the body
+     * and the cones other than that one.
+     *
+     * (Three cones that ring a corner of the solid are one surface over it,
+     * and each one's window ends on the other two. Where the three edges
+     * pass one another they can leave a gap a few hundredths of a
+     * millimetre across in which none of the three is asked, and the
+     * surface drops to the body: by 3.7 mm on the shape this was found on.
+     * No row of directions along an edge finds a gap that size.)
+     *
+     * (A corner with a cone it does not rest on is one more place on the
+     * edge and no more. Counted, such places widened windows over steps
+     * the surface does not have: what holds a cone is reckoned low, each
+     * other part by what it would hold alone.)
+     */
+    const stepAtCorners = (ci, angle) => {
+      const c = cones[ci], A = c.axis, ca = Math.cos(angle), coneForm = forms[ci];
+      let most = 0;
+      for (const g of c.around) {
+        const B = cones[g].axis, along = dot(A, B), across = 1 - along * along;
+        if (across < 1e-12) continue;
+        // The two directions at this angle from A and at g's from B.
+        const a = (ca - along * cosOf[g]) / across, b = (cosOf[g] - along * ca) / across;
+        const up2 = (1 - (a * a + b * b + 2 * a * b * along)) / across;
+        if (!(up2 > 0)) continue;
+        const up = Math.sqrt(up2), n = cross(A, B);
+        for (let side = -1; side <= 1; side += 2) {
+          const dx = a * A[0] + b * B[0] + side * up * n[0], dy = a * A[1] + b * B[1] + side * up * n[1], dz = a * A[2] + b * B[2] + side * up * n[2];
+          const step = stepAt(ci, dx, dy, dz, g);
+          if (!(step > most)) continue;
+          const brim = coneForm.exit(dx, dy, dz, coneForm.last) + 0.5 * (c.kappa + insideAt(ci, dx, dy, dz)) - slack;
+          if (brim <= heldBy(ci, g, dx, dy, dz)) most = step;
+        }
       }
       return most;
     };
     /**
      * The window for cone ci among the others as they stand: the first
      * size from `from` up on whose edge it holds no weight, or the size at
-     * which the surface steps least there.
+     * which the surface steps least there. With `byCorners`, on its edge
+     * and at its corners (`stepAtCorners`).
+     * @returns {{ angle: number, step: number, all: number }} step: along
+     *   the edge; all: the more of that and the step at the corners
      */
-    const fit = (ci, from) => {
+    const fit = (ci, from, byCorners = false) => {
       const c = cones[ci];
-      /** @type {null | { angle: number, step: number }} */
+      /** @type {null | { angle: number, step: number, all: number }} */
       let best = null;
       let angle = from;
       const sizes = [];
@@ -2882,8 +2957,10 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
         sizes.push(angle);
         if (stepOn(ci, angle, c.spokes, true) === 0) {
           const fine = stepOn(ci, angle, c.fine, false);
-          if (!best || fine < best.step) best = { angle, step: fine };
-          if (fine === 0) break;
+          // (The corners add to what `astray` says, as the directions before them did.)
+          const all = byCorners ? Math.max(fine, stepAtCorners(ci, angle)) : fine;
+          if (!best || all < best.all) best = { angle, step: fine, all };
+          if (all === 0) break;
         } else stepOn(ci, angle, c.spokes, false);
         // A window wide enough to end beyond ground the cone has strayed
         // onto would have it stand proud there, inside the window: the
@@ -2901,7 +2978,9 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
       for (const size of sizes) {
         let step = stepOn(ci, size, c.spokes, false, most);
         if (step <= most) step = Math.max(step, stepOn(ci, size, c.fine, false, most));
-        if (step <= most && (!best || step < best.step)) best = { angle: size, step };
+        if (step > most) continue;
+        const all = byCorners ? Math.max(step, stepAtCorners(ci, size)) : step;
+        if (!best || all < best.all) best = { angle: size, step, all };
       }
       if (!best) refuse();
       return best;
@@ -2945,14 +3024,45 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
     // A cone found to step was looked at before the cones after it had
     // their windows, and may rest on one of those: it is looked at again,
     // from the size it has (others may rest on it), until none widens.
+    const settle = () => {
+      for (let pass = 0, wider = true; wider && pass < 8; pass++) {
+        wider = false;
+        for (let ci = 0; ci < cones.length; ci++) {
+          if (steps[ci] > 0 && set(ci, fit(ci, angles[ci]))) wider = true;
+        }
+      }
+    };
+    settle();
+    // Then the corners, with every window as it stands. A cone that steps
+    // more at a corner than along its edge is fitted again from the size it
+    // has, by its corners too, and takes the wider window where that closes
+    // the gap, or most of it. The first of the cones round a gap to widen
+    // closes it, and the others are left as they were.
+    //
+    // The corners only ever widen a window. They refuse no form: a step at
+    // a corner that no size closes was there before, unseen, and a form
+    // refused goes to the fillet pass. So a wider window is taken only
+    // where the cone steps no more along its edge than it did, or no more
+    // than counts as none, and what a corner leaves is told in `step`.
+    const atCorners = new Float64Array(cones.length);
+    const hair = CORNER_STEP_LEAST * body.size, none = WINDOW_STEP_MOST * body.size;
     for (let pass = 0, wider = true; wider && pass < 8; pass++) {
       wider = false;
       for (let ci = 0; ci < cones.length; ci++) {
-        if (steps[ci] > 0 && set(ci, fit(ci, angles[ci]))) wider = true;
+        const now = stepAtCorners(ci, angles[ci]);
+        atCorners[ci] = 0;
+        if (!(now > steps[ci] + hair)) continue;
+        atCorners[ci] = now;
+        const next = fit(ci, angles[ci], true);
+        if (!(next.angle > angles[ci]) || next.all > CORNER_GAIN * now || next.step > Math.max(steps[ci], none)) continue;
+        set(ci, next);
+        atCorners[ci] = next.all;
+        wider = true;
       }
+      if (wider) settle();
     }
     let step = 0;
-    for (let ci = 0; ci < cones.length; ci++) step = Math.max(step, steps[ci]);
+    for (let ci = 0; ci < cones.length; ci++) step = Math.max(step, steps[ci], atCorners[ci]);
     for (let ci = 0; ci < cones.length; ci++) {
       if (steps[ci] > WINDOW_STEP_MOST * body.size && !restsOnNeighbours(ci)) refuse();
     }

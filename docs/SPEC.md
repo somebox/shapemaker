@@ -248,7 +248,9 @@ Subdivide is None:
   aside. A small spike between a cluster's spikes that the radius has
   swallowed leaves their faces carried on over it. Each cone counts only
   inside a window round its spike, which ends where the cone holds no
-  weight in the blend. Two cones of one cluster that cross have a fillet
+  weight in the blend: along the window's edge, and at the corners where
+  that edge crosses the edge of the window of a cone it rests on
+  ([section 23](research/smooth-and-rounding.md)). Two cones of one cluster that cross have a fillet
   between them, as wide as the angle they cross at allows (twice the
   radius times sin² of half of it): along a valley between two spikes of
   the cluster, where two faces are carried on under a third spike, and

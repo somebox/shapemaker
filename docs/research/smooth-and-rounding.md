@@ -3244,16 +3244,146 @@ times at most); the others 1.1%.
 
 ### 22.5 Not done
 
-- **A pit where two windows leave a gap.** On one sweep state (a
-  distorted dodecahedron, Truncate 15, Spike 1.1, Smooth 40) two cones of
-  a cluster lie on one another, and each window ends where the other cone
-  is taken to hold the surface. Between the two edges is a sliver under
-  0.05 mm wide where neither is asked, and the surface is the body, 3.7
-  mm lower. The windows are checked along 408 directions and miss it. It
-  came in with section 20.
+- **A pit where two windows leave a gap.** *Closed in section 23.* On
+  one sweep state (a distorted dodecahedron, Truncate 15, Spike 1.1,
+  Smooth 40) two cones of a cluster lie on one another, and each window
+  ends where the other cone is taken to hold the surface. Between the
+  two edges is a sliver under 0.05 mm wide where neither is asked, and
+  the surface is the body, 3.7 mm lower. The windows are checked along
+  408 directions and miss it. It came in with section 20.
 - **The valley line under a cone's upper half** (21.5) is as it was.
 - **To first order.** The fillet is that of the cones carried on as
   planes from the ray. Where a cone that crosses another also runs on
   under it, the surface rises over the two there too.
 - **Pairs are judged at 17 places along each line.** A crossing that
   shows only between two of them stays a crease.
+
+## 23. The corners of a cone's window
+
+Status: implemented on top of section 22, 2026-11-26. A cone's window is
+fitted by its corners too: the places where its edge crosses the edge of
+another cone's window and the cone rests on that other cone. The pit of
+22.5 is closed, and two smaller gaps of the same kind with it (19 µm and
+14 µm). Those three are the only states of the sweeps' 3,470 whose
+windows change.
+
+### 23.1 Why
+
+A cone is asked only inside its window, and the window is widened until
+the cone holds no weight on its edge (section 17). Resting on another
+cone of its cluster that is asked there counts as holding none: the two
+are one surface.
+
+Three spikes that ring a corner of the solid have cones that are one
+surface over it (section 20), so each one's window ends on the other
+two. That is sound along each edge and fails where two edges cross. Past
+such a corner neither cone is asked, and where the third cone's window
+stops short of it, none of the three is. The surface there is the
+body's.
+
+On sweep state 175 (a distorted dodecahedron, Truncate 15, Spike 1.1,
+Smooth 40) the three edges pass one another 0.03 mm apart, and in the
+triangle between them the surface dropped 3.7 mm. A window's edge was
+checked along 408 directions, 0.4 mm apart there. A gap 0.03 mm across
+falls between two of them.
+
+### 23.2 How
+
+- **A corner** of two windows is one of the two directions that lie on
+  both edges. The step a cone would make there is reckoned as along its
+  edge, with the other cone taken as not asked.
+- **Only where the cone rests on that other cone.** A corner with a cone
+  it does not rest on is one more place on the edge.
+- **After the windows are fitted** each cone's corners are looked at. A
+  cone that steps at one by over a micrometre more than along its edge
+  (on a 100 mm shape) is fitted again from the size it has, by its
+  corners too.
+- **The wider window is taken** where it leaves half the step or less,
+  and the cone steps no more along its edge than it did, or no more than
+  counts as none (section 17). The first cone round a gap to widen
+  closes it, and the others stay as they were.
+- **No form is refused for a corner.** A step that no size closes was
+  there before, and a form refused goes to the fillet pass. It is told
+  in the form's own estimate of its steps (`windowStep`).
+
+### 23.3 Measured (Ø100)
+
+**Every corner of two windows**, on the outer and inner forms of the
+sweeps' states (1.1 million corners): the surface a hair into each of
+the four quarters the two edges make. Forms that step at a corner by
+over a micrometre more than the form's own estimate:
+
+| | Forms of cones | Section 22 | Now |
+|---|---|---|---|
+| Sweep of 640 | 620 | 3 | 0 |
+| The 350 states of 19.3 | 317 | 10 | 8 |
+| The 2,480 earlier states | 1,074 | 4 | 4 |
+
+- **Closed:** the pit (3.7 mm, on the outer and the inner form), 19 µm
+  on a regular truncated cube (Truncate 20, Spike 1.3, Smooth 10), and
+  14 µm and 39 µm on the two forms of a distorted icosidodecahedron
+  (Spike 1.05, Smooth 10).
+- **Windows widened:** one by 3.1° on the dodecahedron, five by 3.7° on
+  the cube, one by 3.3° on the icosidodecahedron.
+- **Left:** ten are cones that hold weight at every size their window
+  could have (section 17), where a corner is one more place on the edge.
+  Two are the globes of 23.5.
+- **Told, not closed:** on a distorted icosahedron of the 350 no wider
+  window closes a corner. Its form's estimate rises from 0.46 mm to 0.53
+  (the scan measures 0.55).
+
+**The sweep of 640:** 3 states' meshes differ from section 22's commit,
+all sound both ways; 407 on a form both ways.
+
+- On the pit's shape no vertex moves by a nanometre: the mesh never
+  sampled the pit.
+- On a regular octahedron no window changes, and the mesh differs in
+  its last digits only.
+- On the truncated cube 4,807 of 15,446 vertices move, along the surface
+  and by up to 0.18 mm. The form itself differs on 0.01% of directions,
+  by 18 µm at most, and the mesh is sampled differently round the gaps
+  that closed.
+
+**The 350 states of 19.3:** one differs (the icosidodecahedron), sound
+both ways; 203 sound, 34 cross and 4 cross in single precision only, as
+before. **The 2,480 earlier states:** none differs.
+
+**Build time:** 0.5% longer over 101 of the sweep's states (1.22 times
+at most).
+
+`npm test` passes (1,001), and acceptance passes on 153 STLs.
+
+### 23.4 Decisions and their costs
+
+- **Tried: every corner counted, whether the cone rests on the other
+  cone or not.** A window widened on one more form (a truncated sphere
+  of the 2,480) over a step the surface does not have: 28 µm reckoned at
+  a corner where the scan measures under a thousandth of a micrometre.
+  What holds a cone is reckoned low: each other part by what it would
+  hold alone, where several together hold it higher.
+- **Tried: a corner's step counted like a step along the edge.** The
+  shaper then refused a form it had made before, on one of the 2,480
+  states: a corner that no size closes.
+- **Tried: a twentieth of a micrometre as the least step that counts.**
+  Windows widened on two more forms, for steps too small for the scan to
+  measure.
+- **Cost:** per cone, two corners with each cone round it, once per form
+  and again after any window widens.
+
+### 23.5 Not done
+
+- **More than 12 cones of a cluster within reach along one ray.** The
+  rolling of section 22 takes the first 12 and leaves the rest out,
+  whichever they are. On a globe with Spike 1 (288 flat faces, one
+  cluster) a fillet between two cones then comes and goes as the number
+  of cones asked passes 12, and the surface steps where a window ends:
+  23 µm at Smooth 1 and 5.5 µm at Smooth 5 on two of the 2,480 states.
+  Found by the corner scan, and not looked for elsewhere on an edge.
+- **Cones that hold weight at every size** (section 17) are as they
+  were. On two distorted octahedra of the 350 the scan measures more
+  than the form's own estimate: 138 µm for 28, and 57 µm for 23.
+- **Dimpled forms** fit the windows of their ridge pieces by other code
+  (section 9), without corners. The scan finds steps at corners on 24
+  dimpled forms of the 2,480 and on one of the sweep's: over 0.1 mm on
+  twelve, and 0.64 mm at most (the dual of a distorted
+  rhombicosidodecahedron, Spike 0.6, Smooth 40). Not looked into.
