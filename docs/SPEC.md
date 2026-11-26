@@ -248,17 +248,21 @@ Subdivide is None:
   aside. A small spike between a cluster's spikes that the radius has
   swallowed leaves their faces carried on over it. Each cone counts only
   inside a window round its spike, which ends where the cone holds no
-  weight in the blend. A valley between two spikes of one cluster (on
-  distorted solids with low spikes) has a blend of its own, as wide as that
-  valley alone allows, in a band along its line. It is off round each end,
-  as far as the rounding of the spikes' ridges covers the line there, and
-  fades in from there over four widths or more: the fill swells toward the
-  middle of the valley
-  ([research, section 19](research/smooth-and-rounding.md)). Where a form
+  weight in the blend. Two cones of one cluster that cross have a fillet
+  between them, as wide as the angle they cross at allows (twice the
+  radius times sin² of half of it): along a valley between two spikes of
+  the cluster, where two faces are carried on under a third spike, and
+  where the planes that hold two cones down meet. Cones that only lie on
+  one another and bend apart have none, and on a regular solid no two
+  cross where it shows
+  ([research, section 22](research/smooth-and-rounding.md)). Where a form
   does not stand with clusters that blend (spikes a millimetre or two
-  high, on some distorted solids), its clusters have no blend, and the
-  corners where their spikes meet keep creases a few millimetres long
-  ([research, section 20](research/smooth-and-rounding.md)). Two things
+  high, on some distorted solids), its clusters have no blend. A valley
+  between two spikes of such a cluster has a blend of its own, as wide as
+  that valley alone allows, in a band along its line, off round each end
+  ([section 19](research/smooth-and-rounding.md)), and the corners where
+  the cluster's spikes meet keep creases a few millimetres long
+  ([section 20](research/smooth-and-rounding.md)). Two things
   are left on irregular solids. Beside some corners of low, distorted
   spikes a cluster's cone gives way early, and the form lies up to a
   millimetre under the spike's face there (the planes that hold a cone

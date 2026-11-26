@@ -39,9 +39,9 @@ onward every release gets a full entry here, and breaking changes to the
   icosahedron star's tips stopped at 37.2 mm of 50 at Smooth 100; they now
   reach the ball at 22.9 mm), and the valleys fill with a fillet (on a
   distorted shape with low spikes, spikes that meet over ridges blend with
-  their other neighbours as one, so most corners where they meet come out
-  smooth, and a valley between two of them fills along its middle and
-  stays creased round its ends). On dimpled
+  their other neighbours as one, and where two of them cross, along a
+  valley between them or round a corner, they have a fillet of their
+  own). On dimpled
   shapes the ridges and peaks round with the ball and the pits' valleys fill,
   tapering toward the peaks (a dimpled icosahedron's peaks stopped at 42.2 mm
   of 50 at Smooth 100; the shape is now a ball of 18.3 mm). Where a dimpled

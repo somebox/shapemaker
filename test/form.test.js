@@ -800,15 +800,16 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
-  it("fills a valley between two spikes of one cluster along its line", () => {
-    // Spikes that share a ridge do not blend with each other, and a valley
+  it("fillets a valley between two spikes of one cluster along its line", () => {
+    // Spikes that share a ridge are one part of the blend, and a valley
     // between two such spikes was a crease from one corner's rounding to
-    // the other's (43.5° on this solid, over half the valley's length). The
-    // valley has a blend of its own, in a band along its line.
+    // the other's (43.5° on this solid, over half the valley's length).
+    // The two cones roll among themselves, and have a fillet there.
     const { skeleton, frames, parts } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
     const shaper = smoothShaper(skeleton, frames, {
       smoothFrac: 0.4, roundingMm: 0, edgeDiv: 20, hollow: true, even: true, wallMm: 0.8, scale: null,
     });
+    assert.equal(shaper.blendClusters, true);
     const form = shaper.outer;
     // No base edge of any kind has a crease along its line.
     const valleys = new Set();
@@ -817,25 +818,47 @@ describe("Smooth as a form (spiked shapes)", () => {
       assert.ok(turn < 1, `a ${kind} base edge, ${k} eighths along: the normal jumps ${turn}°`);
     });
     assert.equal(valleys.size, 6);
-    // Five of the six have a blend (the sixth is 1.3 mm long: its corners'
-    // rounding covers it), each as wide as its own valley allows: twice the
-    // radius times tan² of half the angle between the two faces' normals.
+    for (const e of valleys) {
+      const a = unitOf(at(skeleton, e.a)), b = unitOf(at(skeleton, e.b));
+      // As wide as the angle between the valley's two faces allows: twice
+      // the radius times sin² of half the angle between their normals
+      // (`sharp` is tan² of it).
+      const w = (2 * shaper.radiusMm * e.sharp) / (1 + e.sharp);
+      if (w < 0.1) continue;
+      // Along the valley's line the fillet rises from nothing to a quarter
+      // of that width and falls again, with no step: round each end the
+      // corner's rounding has the valley.
+      let most = 0, last = 0, steepest = 0;
+      for (let i = 0; i <= 400; i++) {
+        const d = unitOf([0, 1, 2].map((c) => a[c] + (i / 400) * (b[c] - a[c])));
+        const depth = form.exit(...d) - e.d / (e.n[0] * d[0] + e.n[1] * d[1] + e.n[2] * d[2]);
+        if (i > 0) steepest = Math.max(steepest, Math.abs(depth - last));
+        last = depth;
+        most = Math.max(most, depth);
+      }
+      assert.ok(Math.abs(most - w / 4) < 0.03 * w, `the fillet is ${most} mm deep, for a width of ${w}`);
+      assert.ok(steepest < 0.05 * w, `the fillet rises ${steepest} mm in a 400th of the valley`);
+    }
+    // Where the cones do not roll (a cluster with no blend, or a sharp
+    // inner skin), five of the six have a blend of their own in a band
+    // along the valley's line (the sixth is 1.3 mm long: its corners'
+    // rounding covers it), each as wide as its own valley allows: twice
+    // the radius times tan² of half the angle between the two faces'
+    // normals.
     const made = spikedForms(parts, frames, shaper.radiusMm);
     assert.equal(made.fills.length, 5);
     const widths = [...valleys].map((e) => 2 * shaper.radiusMm * e.sharp).sort((x, y) => x - y).slice(1);
     assert.deepEqual(made.fills.map((f) => f.w).sort((x, y) => x - y).map((w) => w.toFixed(9)), widths.map((w) => w.toFixed(9)));
     assert.ok(made.widest >= widths[4]);
+    const hard = spikedForms(parts, frames, shaper.radiusMm, shaper.radiusMm, true, false).form(shaper.radiusMm);
     for (const e of valleys) {
       const a = unitOf(at(skeleton, e.a)), b = unitOf(at(skeleton, e.b));
       const w = 2 * shaper.radiusMm * e.sharp;
       if (w < 0.1) continue;
-      // Along the valley's line the fill rises from nothing to a quarter of
-      // the width and falls again, with no step: it is off round each end,
-      // where the corner's rounding has the valley, and fades in from there.
       let most = 0, last = 0, steepest = 0;
       for (let i = 0; i <= 400; i++) {
         const d = unitOf([0, 1, 2].map((c) => a[c] + (i / 400) * (b[c] - a[c])));
-        const depth = form.exit(...d) - e.d / (e.n[0] * d[0] + e.n[1] * d[1] + e.n[2] * d[2]);
+        const depth = hard.exit(...d) - e.d / (e.n[0] * d[0] + e.n[1] * d[1] + e.n[2] * d[2]);
         if (i > 0) steepest = Math.max(steepest, Math.abs(depth - last));
         last = depth;
         most = Math.max(most, depth);
@@ -1030,6 +1053,124 @@ describe("Smooth as a form (spiked shapes)", () => {
     // With clusters that do not blend the form is as it was.
     const hard = spikedForms(parts, frames, R, R, true, false).form(R);
     assert.ok(solid - hard.exit(d[0], d[1], d[2]) > 2.5);
+  });
+
+  /** A form's normal along a ray, from the surface itself: differences of its exits a hair either side. */
+  const surfaceNormal = (form, d) => {
+    const u = unitOf(Math.abs(d[2]) < 0.9 ? [-d[1], d[0], 0] : [0, -d[2], d[1]]);
+    const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+    const H = 2e-7;
+    const out = (a, b) => form.exit(...unitOf([0, 1, 2].map((k) => d[k] + a * u[k] + b * v[k])));
+    const rho = out(0, 0), ru = (out(H, 0) - out(-H, 0)) / (2 * H), rv = (out(0, H) - out(0, -H)) / (2 * H);
+    return unitOf([0, 1, 2].map((k) => d[k] - (ru * u[k] + rv * v[k]) / rho));
+  };
+  const degreesBetween = (p, q) => (Math.acos(Math.max(-1, Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]))) * 180) / Math.PI;
+
+  it("rolls the cones of a cluster among themselves where they cross", () => {
+    // Inside a cluster the highest cone was the surface, and two cones
+    // creased wherever they crossed while the cluster held weight: at the
+    // end of a valley between two of its spikes, where two faces are
+    // carried on under a third spike, where two planes that hold cones
+    // down meet. On this distorted solid the surface's normal jumped 55°,
+    // 20°, 46° and 19° at these four places. The cones have a fillet
+    // between them there now.
+    const { frames, parts } = spiked({
+      base: "octahedron", seed: 4483, spike: 1.3, truncate: 40, jitter: 20, jitterMode: "surface",
+    });
+    const R = 0.2 * nearestPlane(frames, parts) + 1.5;
+    const form = spikedForms(parts, frames, R).form(R);
+    for (const place of [
+      [-0.00891, -0.78559, -0.61868], [-0.00896, -0.59485, 0.80379], [0.77263, 0.00954, -0.63478], [-0.80235, -0.01204, -0.59673],
+    ]) {
+      const d = unitOf(place);
+      const u = unitOf(Math.abs(d[2]) < 0.9 ? [-d[1], d[0], 0] : [0, -d[2], d[1]]);
+      const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+      let turn = 0, off = 0, raised = 0;
+      // Along six lines through the place, 100 steps of half a micrometre each way.
+      for (let k = 0; k < 6; k++) {
+        const a = (Math.PI * k) / 6, t = [0, 1, 2].map((q) => Math.cos(a) * u[q] + Math.sin(a) * v[q]);
+        let last = null;
+        for (let i = -100; i <= 100; i++) {
+          const ray = unitOf([0, 1, 2].map((q) => d[q] + i * 1e-5 * t[q]));
+          const n = surfaceNormal(form, ray);
+          if (last) turn = Math.max(turn, degreesBetween(last, n));
+          last = n;
+          form.exit(...ray);
+          off = Math.max(off, degreesBetween(n, [form.nx, form.ny, form.nz]));
+          raised = Math.max(raised, form.rolled);
+        }
+      }
+      assert.ok(turn < 0.5, `at ${place}: the surface's normal turns ${turn}° in half a micrometre`);
+      // The normal the form gives is the surface's, in the fillet too.
+      assert.ok(off < 0.5, `at ${place}: the form's normal is ${off}° off the surface's`);
+      assert.ok(raised > 0.1 && raised < 0.5, `at ${place}: the fillet stands ${raised} mm over the higher cone`);
+    }
+    // With clusters that do not blend the form is as it was, creases and all.
+    const hard = spikedForms(parts, frames, R, R, true, false).form(R);
+    hard.exit(...unitOf([-0.00891, -0.78559, -0.61868]));
+    assert.equal(hard.rolled, 0);
+  });
+
+  it("leaves cones of a cluster that lie on one another as they are", () => {
+    // Spikes that share a ridge have cones that lie on one another over
+    // it and bend apart, and on a regular solid no two cross where it
+    // shows: no pair is rolled, and the highest cone is the surface, as it
+    // was. (All of them rolled, cones that lay close under others at an
+    // angle raised the surface over them, and builds took a third longer.)
+    for (const patch of [
+      { base: "cube", truncate: 40, spike: 1.3 }, { base: "dodecahedron", truncate: 40, spike: 1.1 }, { base: "dodecahedron", spike: 1.1 },
+    ]) {
+      const { frames, parts } = spiked(patch);
+      const R = 0.4 * nearestPlane(frames, parts);
+      const made = spikedForms(parts, frames, R), form = made.form(R);
+      assert.equal(made.clustered, true);
+      assert.equal(form.crossings, 0, JSON.stringify(patch));
+      let seed = 123456789;
+      const rnd = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      for (let i = 0; i < 20000; i++) {
+        const z = 2 * rnd() - 1, t = 2 * Math.PI * rnd(), r = Math.sqrt(1 - z * z);
+        form.exit(r * Math.cos(t), r * Math.sin(t), z);
+        assert.equal(form.rolled, 0);
+      }
+    }
+    // The distorted solid above has 14 pairs that do.
+    const { frames, parts } = spiked({
+      base: "octahedron", seed: 4483, spike: 1.3, truncate: 40, jitter: 20, jitterMode: "surface",
+    });
+    const R = 0.2 * nearestPlane(frames, parts) + 1.5;
+    assert.equal(spikedForms(parts, frames, R).form(R).crossings, 14);
+  });
+
+  it("narrows a cone's fillets to nothing where its window ends", () => {
+    // A cone is asked only inside its window, and on the window's edge it
+    // must make no difference. On this solid a cone runs on under another
+    // of its cluster, 0.3 mm lower and at an angle, well past its window:
+    // with fillets of full width up to the edge the surface stepped 0.05
+    // mm there. Across the rim of its window a cone's fillets narrow to
+    // nothing.
+    const { frames, parts } = spiked({ base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3 });
+    const R = 0.2 * nearestPlane(frames, parts);
+    const form = spikedForms(parts, frames, R).form(R);
+    assert.equal(form.windowStep, 0);
+    let rolledAtAll = 0;
+    for (const c of form.cones) {
+      const u = unitOf(Math.abs(c.axis[0]) < 0.7 ? [0, c.axis[2], -c.axis[1]] : [c.axis[2], 0, -c.axis[0]]);
+      const w = [c.axis[1] * u[2] - c.axis[2] * u[1], c.axis[2] * u[0] - c.axis[0] * u[2], c.axis[0] * u[1] - c.axis[1] * u[0]];
+      const edge = Math.acos(c.cosWindow);
+      for (let k = 0; k < 720; k++) {
+        const az = (2 * Math.PI * (k + 0.37)) / 720;
+        const along = (a) => form.exit(...[0, 1, 2].map((q) => Math.cos(a) * c.axis[q] + Math.sin(a) * (Math.cos(az) * u[q] + Math.sin(az) * w[q])));
+        const step = Math.abs(along(edge - 1e-7) - along(edge + 1e-7));
+        assert.ok(step < 1e-4, `the surface steps ${step} mm where a window ends`);
+        // (Just inside the rim the cones do roll.)
+        along(edge - c.rim);
+        rolledAtAll = Math.max(rolledAtAll, form.rolled);
+      }
+    }
+    assert.ok(rolledAtAll > 0.05, `rolling raises the surface ${rolledAtAll} mm at most just inside a rim`);
   });
 
   it("asks for one sample at a crease, not a crowd of them", () => {

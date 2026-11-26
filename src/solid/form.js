@@ -321,6 +321,96 @@ export function ballForm(K, r) {
       const nd = nX[i] * dx + nY[i] * dy + nZ[i] * dz;
       return nd > 1e-12 ? top[i] / nd : Infinity;
     },
+    /**
+     * How far inside flat patch i a ray's exit through it lies, at
+     * distance t: no more than the exit's distance to the patch's edge
+     * (the least depth of its foot under the planes next to it).
+     */
+    room(i, t, dx, dy, dz) {
+      const px = t * dx - r * nX[i], py = t * dy - r * nY[i], pz = t * dz - r * nZ[i];
+      const list = planeEdges[i];
+      let least = Infinity;
+      for (let q = 0; q < list.length; q++) {
+        const e = list[q];
+        const j = ePi[e] === i ? ePj[e] : ePi[e];
+        const depth = h[j] - (nX[j] * px + nY[j] * py + nZ[j] * pz);
+        if (depth < least) least = depth;
+      }
+      return least;
+    },
+    /**
+     * Where the form was last left, along the ray it was asked about, at
+     * distance t: the piece of surface, in a way that says whether another
+     * form's piece is the same surface (a flat's plane, a rounded edge's
+     * axis, a rounded corner's centre), written to `out` from `at` (7
+     * numbers: 0, 1 or 2 for the kind, then the plane's nearest point, or a
+     * point of the axis and its direction, or the centre). Returns how far
+     * inside the piece the exit lies, along the surface (no more than
+     * that; 0 for a sharp form).
+     */
+    spot(t, dx, dy, dz, out, at) {
+      const feat = form.last;
+      for (let q = 1; q < 7; q++) out[at + q] = 0;
+      if (feat < U) {
+        out[at] = 0;
+        out[at + 1] = top[feat] * nX[feat]; out[at + 2] = top[feat] * nY[feat]; out[at + 3] = top[feat] * nZ[feat];
+        return sharp ? 0 : form.room(feat, t, dx, dy, dz);
+      }
+      if (sharp) return 0;
+      if (feat < U + E) {
+        const e = feat - U, va = eVa[e];
+        // The axis's direction, the same way round whichever form asks.
+        const flip = eX[e] < -1e-9 || (Math.abs(eX[e]) <= 1e-9 && (eY[e] < -1e-9 || (Math.abs(eY[e]) <= 1e-9 && eZ[e] < 0))) ? -1 : 1;
+        const ca = cX[va] * eX[e] + cY[va] * eY[e] + cZ[va] * eZ[e];
+        out[at] = 1;
+        out[at + 1] = cX[va] - ca * eX[e]; out[at + 2] = cY[va] - ca * eY[e]; out[at + 3] = cZ[va] - ca * eZ[e];
+        out[at + 4] = flip * eX[e]; out[at + 5] = flip * eY[e]; out[at + 6] = flip * eZ[e];
+        const rx = t * dx - cX[va], ry = t * dy - cY[va], rz = t * dz - cZ[va];
+        const u = rx * eX[e] + ry * eY[e] + rz * eZ[e];
+        const vx = (rx - u * eX[e]) / r, vy = (ry - u * eY[e]) / r, vz = (rz - u * eZ[e]) / r;
+        // (Round the axis, as far as the nearer of the two flats beside it.)
+        const si = -(vx * miX[e] + vy * miY[e] + vz * miZ[e]), sj = -(vx * mjX[e] + vy * mjY[e] + vz * mjZ[e]);
+        const turn = Math.min(si, sj);
+        return Math.min(u, eLen[e] - u, turn > 0 ? r * Math.asin(Math.min(1, turn)) : 0);
+      }
+      const v = feat - U - E;
+      out[at] = 2;
+      out[at + 1] = cX[v]; out[at + 2] = cY[v]; out[at + 3] = cZ[v];
+      const vx = (t * dx - cX[v]) / r, vy = (t * dy - cY[v]) / r, vz = (t * dz - cZ[v]) / r;
+      const list = vertEdges[v];
+      let least = Infinity;
+      for (let q = 0; q < list.length; q++) {
+        const e = list[q];
+        const sn = -(eVa[e] === v ? 1 : -1) * (vx * eX[e] + vy * eY[e] + vz * eZ[e]);
+        least = Math.min(least, sn > 0 ? r * Math.asin(Math.min(1, sn)) : 0);
+      }
+      return least;
+    },
+    /**
+     * The exit through the piece the form was last left by, carried on as
+     * it is, with no look at whether the ray does leave through it: for a
+     * ray a hair from that one, where `spot` has shown the piece reaches
+     * that far. Leaves the normal there as `exit` does, and `last` alone.
+     */
+    through(dx, dy, dz) {
+      const feat = form.last;
+      if (feat < U) {
+        form.nx = nX[feat]; form.ny = nY[feat]; form.nz = nZ[feat];
+        return top[feat] / (nX[feat] * dx + nY[feat] * dy + nZ[feat] * dz);
+      }
+      if (feat < U + E) {
+        const e = feat - U, va = eVa[e];
+        const t = cylinderExit(e, dx, dy, dz);
+        const rx = t * dx - cX[va], ry = t * dy - cY[va], rz = t * dz - cZ[va];
+        const u = rx * eX[e] + ry * eY[e] + rz * eZ[e];
+        form.nx = (rx - u * eX[e]) / r; form.ny = (ry - u * eY[e]) / r; form.nz = (rz - u * eZ[e]) / r;
+        return t;
+      }
+      const v = feat - U - E;
+      const t = sphereExit(v, dx, dy, dz);
+      form.nx = (t * dx - cX[v]) / r; form.ny = (t * dy - cY[v]) / r; form.nz = (t * dz - cZ[v]) / r;
+      return t;
+    },
   };
 
   function exitSharp(dx, dy, dz) {
@@ -621,6 +711,19 @@ const VALLEY_UNDER = 0.3;
 const CORE = 0.5;
 
 /**
+ * Where the cones of a cluster roll among themselves ({@link rollOver}), a
+ * cone's direction is read this far either side of a ray, as a share of
+ * the ball's radius.
+ *
+ * Where one cone bends away under another that it lay on, its direction
+ * begins to turn this far before it drops, and the two read as crossing at
+ * a small angle: where two such cones are rolled (they cross somewhere
+ * else) the surface rises over them by up to 1/64 of the span squared,
+ * times the fillet's `roll` (under half a micrometre for a ball of 10 mm).
+ */
+const ROLL_SPAN = 0.05;
+
+/**
  * A spiked solid read as its spikes: a convex base with a pyramid standing
  * on every face (`spikeSkeleton`).
  *
@@ -793,6 +896,357 @@ export function spikeParts(skeleton, frames) {
 }
 
 /**
+ * Where the surfaces of two inset bodies cross: the stretches of line
+ * along which a face of one meets a face of the other, each on the
+ * surface of both. Across such a line one body stands over the other on
+ * one side and under it on the other. Two bodies that only lie on one
+ * another (on planes they share) and bend apart cross nowhere, and neither
+ * do their rounded forms: where one body holds the other, so does its
+ * form.
+ *
+ * Per stretch: its two ends, how far the line moves per unit of ball
+ * radius when both bodies are rounded (the two faces move out, and their
+ * line with them), and how far the two faces' normals are apart, squared
+ * (`turn`).
+ *
+ * @param {ReturnType<typeof insetBody>} A
+ * @param {ReturnType<typeof insetBody>} B
+ * @param {number} far  planes this far out or further close a body off, and are no part of its surface
+ * @returns {{ a: number[], b: number[], out: number[], turn: number }[]}
+ */
+function crossLines(A, B, far) {
+  const size = Math.max(A.size, B.size), tol = 1e-7 * size;
+  /** The faces of P that are no plane of Q's. */
+  const own = (P, Q) => {
+    const list = [];
+    for (let i = 0; i < P.U; i++) {
+      if (!P.planeEdges[i].length || P.planes[i].d >= far) continue;
+      let shared = false;
+      for (let j = 0; j < Q.U && !shared; j++) {
+        if (P.nX[i] * Q.nX[j] + P.nY[i] * Q.nY[j] + P.nZ[i] * Q.nZ[j] > 1 - 1e-12 && Math.abs(P.h[i] - Q.h[j]) < tol) shared = true;
+      }
+      if (!shared) list.push(i);
+    }
+    return list;
+  };
+  const facesA = own(A, B), facesB = own(B, A);
+  const lines = [];
+  for (const i of facesA) {
+    for (const j of facesB) {
+      // The line the two planes meet in: through x, along u.
+      const ux = A.nY[i] * B.nZ[j] - A.nZ[i] * B.nY[j], uy = A.nZ[i] * B.nX[j] - A.nX[i] * B.nZ[j], uz = A.nX[i] * B.nY[j] - A.nY[i] * B.nX[j];
+      const uu = ux * ux + uy * uy + uz * uz;
+      if (!(uu > 1e-12)) continue;
+      // x = (hᵢ (nⱼ × u) + hⱼ (u × nᵢ)) / |u|²
+      const ax = B.nY[j] * uz - B.nZ[j] * uy, ay = B.nZ[j] * ux - B.nX[j] * uz, az = B.nX[j] * uy - B.nY[j] * ux;
+      const bx = uy * A.nZ[i] - uz * A.nY[i], by = uz * A.nX[i] - ux * A.nZ[i], bz = ux * A.nY[i] - uy * A.nX[i];
+      const x = (A.h[i] * ax + B.h[j] * bx) / uu, y = (A.h[i] * ay + B.h[j] * by) / uu, z = (A.h[i] * az + B.h[j] * bz) / uu;
+      // The stretch of it inside both bodies.
+      let t0 = -Infinity, t1 = Infinity;
+      for (const [P, skip] of [[A, i], [B, j]]) {
+        for (let k = 0; k < P.U && t0 < t1; k++) {
+          if (k === skip) continue;
+          const at = P.h[k] + tol - (P.nX[k] * x + P.nY[k] * y + P.nZ[k] * z);
+          const rate = P.nX[k] * ux + P.nY[k] * uy + P.nZ[k] * uz;
+          if (Math.abs(rate) < 1e-12) {
+            if (at < 0) t1 = -Infinity;
+          } else if (rate > 0) t1 = Math.min(t1, at / rate);
+          else t0 = Math.max(t0, at / rate);
+        }
+      }
+      if (!(t1 - t0 > 1e-6 * size / Math.sqrt(uu)) || !Number.isFinite(t0) || !Number.isFinite(t1)) continue;
+      const k = 1 / (1 + A.nX[i] * B.nX[j] + A.nY[i] * B.nY[j] + A.nZ[i] * B.nZ[j]);
+      lines.push({
+        a: [x + t0 * ux, y + t0 * uy, z + t0 * uz], b: [x + t1 * ux, y + t1 * uy, z + t1 * uz],
+        out: [k * (A.nX[i] + B.nX[j]), k * (A.nY[i] + B.nY[j]), k * (A.nZ[i] + B.nZ[j])],
+        turn: (A.nX[i] - B.nX[j]) ** 2 + (A.nY[i] - B.nY[j]) ** 2 + (A.nZ[i] - B.nZ[j]) ** 2,
+      });
+    }
+  }
+  return lines;
+}
+
+/**
+ * A form's direction across a short span about a ray: the unit normal of
+ * the surface through its exits `h` (an angle) either side of the ray,
+ * along two directions square to the ray and to each other. Where the form
+ * is flat across the span that is its normal at the ray. Where the form's
+ * own normal turns a corner (a flat meets a rounded strip), this one turns
+ * through it smoothly: it changes across rays as evenly as the form's
+ * surface does, one order smoother than its normal.
+ *
+ * The two directions turn smoothly with the ray everywhere but along
+ * `axis` and opposite it.
+ *
+ * The form must have been asked along this very ray last. With `inside`,
+ * the caller has shown that the span stays on the piece of surface the ray
+ * leaves by (`spot` of {@link ballForm}).
+ *
+ * Written to `out` from `at`: the normal (3 numbers), the slope ∇ln ρ it
+ * stands for (3), the two directions (3 each), how the slope along each
+ * changes across rays (3 each), and the length of the ray less the slope.
+ *
+ * @param {ReturnType<typeof ballForm>} f
+ * @param {ArrayLike<number>} axis
+ * @param {number} h
+ * @param {Float64Array} out
+ * @param {number} at
+ * @param {boolean} inside
+ */
+function spanNormal(f, axis, h, dx, dy, dz, out, at, inside) {
+  let ux = axis[1] * dz - axis[2] * dy, uy = axis[2] * dx - axis[0] * dz, uz = axis[0] * dy - axis[1] * dx;
+  let ul = Math.hypot(ux, uy, uz);
+  if (!(ul > 1e-6)) {
+    // (On the axis: any two.)
+    if (Math.abs(dx) < 0.7) {
+      ux = 0; uy = dz; uz = -dy;
+    } else {
+      ux = -dz; uy = 0; uz = dx;
+    }
+    ul = Math.hypot(ux, uy, uz);
+  }
+  ux /= ul; uy /= ul; uz /= ul;
+  const vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux;
+  const k = 1 / Math.sqrt(1 + h * h), span = 2 * Math.atan(h);
+  const last = f.last;
+  let gu = 0, gv = 0;
+  for (let q = 12; q < 18; q++) out[at + q] = 0;
+  for (let q = 0; q < 4; q++) {
+    const sign = q & 1 ? -1 : 1, along = q < 2;
+    const ex = along ? ux : vx, ey = along ? uy : vy, ez = along ? uz : vz;
+    const qx = (dx + sign * h * ex) * k, qy = (dy + sign * h * ey) * k, qz = (dz + sign * h * ez) * k;
+    // (Where the span stays on the piece the ray leaves by, that piece
+    // carried on is the form: no search for the piece.)
+    const a = inside ? f.through(qx, qy, qz) : f.exit(qx, qy, qz, f.last);
+    // The form's own slope at this ray, from its normal there.
+    const nd = f.nx * qx + f.ny * qy + f.nz * qz;
+    const to = at + (along ? 12 : 15), w = sign / span;
+    out[to] += w * (qx - f.nx / nd); out[to + 1] += w * (qy - f.ny / nd); out[to + 2] += w * (qz - f.nz / nd);
+    if (along) gu += w * Math.log(a);
+    else gv += w * Math.log(a);
+  }
+  f.last = last;
+  const gx = gu * ux + gv * vx, gy = gu * uy + gv * vy, gz = gu * uz + gv * vz;
+  const wx = dx - gx, wy = dy - gy, wz = dz - gz, wl = Math.hypot(wx, wy, wz);
+  out[at] = wx / wl; out[at + 1] = wy / wl; out[at + 2] = wz / wl;
+  out[at + 3] = gx; out[at + 4] = gy; out[at + 5] = gz;
+  out[at + 6] = ux; out[at + 7] = uy; out[at + 8] = uz;
+  out[at + 9] = vx; out[at + 10] = vy; out[at + 11] = vz;
+  out[at + 18] = wl;
+}
+/** Numbers {@link spanNormal} writes. */
+const SPAN_SIZE = 19;
+
+const rollBasis = new Int32Array(4), rollMu = new Float64Array(4), rollM = new Float64Array(12), rollG = new Float64Array(3);
+/**
+ * Forms `list[0 … count)` as one surface along a ray, as a ball rolled
+ * over them all would leave them, to first order. With exits aᵢ (`val`),
+ * unit directions nᵢ (the first three numbers of each form's
+ * {@link spanNormal}, in `sp`) and widths rᵢ (`wide`) it is
+ *
+ *   min over p of  max over i of  aᵢ + rᵢ · |nᵢ − p|²
+ *
+ * the lowest point of the upper envelope of one bowl per form, each with
+ * its foot at the form's own direction. Forms that lie on one another have
+ * one bowl between them, and the result is their surface. Two of one width
+ * r that cross at an angle θ have a fillet between them 4r · sin²(θ/2)
+ * wide, whatever way the ray looks at them. A form holds weight only where
+ * its bowl reaches the lowest point: nowhere it lies 4r under another.
+ *
+ * A form with no width has a level bowl: it is the surface where it
+ * stands over the lowest point the others have, and holds no weight
+ * anywhere else. (Its fillets with the others narrow to nothing as its
+ * width does.)
+ *
+ * Writes each form's weight to `lam` and p to `at` (3 numbers), and
+ * returns the exit.
+ */
+function rollOver(list, count, val, sp, wide, lam, at) {
+  let top = -1, flat = -1, widest = 0;
+  for (let q = 0; q < count; q++) {
+    const i = list[q];
+    lam[i] = 0;
+    widest = Math.max(widest, wide[i]);
+  }
+  const none = 1e-9 * widest;
+  for (let q = 0; q < count; q++) {
+    const i = list[q];
+    if (wide[i] > none) {
+      if (top < 0 || val[i] > val[top]) top = i;
+    } else if (flat < 0 || val[i] > val[flat]) flat = i;
+  }
+  let px = 0, py = 0, pz = 0, out = -Infinity, size = 0;
+  if (top >= 0) {
+    const eps = 1e-12 * (1 + Math.abs(val[top]));
+    /** The bowl of form i at p. */
+    const bowl = (i) => {
+      const o = i * SPAN_SIZE;
+      return val[i] + wide[i] * ((sp[o] - px) ** 2 + (sp[o + 1] - py) ** 2 + (sp[o + 2] - pz) ** 2);
+    };
+    const place = (k) => {
+      px = 0; py = 0; pz = 0;
+      for (let m = 0; m < k; m++) {
+        const om = rollBasis[m] * SPAN_SIZE;
+        px += rollMu[m] * sp[om]; py += rollMu[m] * sp[om + 1]; pz += rollMu[m] * sp[om + 2];
+      }
+    };
+    /**
+     * The point among the feet of the first k forms of `rollBasis` where
+     * their bowls stand level, as shares μ of the feet: true when every
+     * share is positive and no other form's bowl stands over that level
+     * there. (The weights are the shares, each over its form's width.)
+     */
+    const stands = (k) => {
+      if (k === 1) rollMu[0] = 1;
+      else if (k === 2) {
+        // Along the line from foot i to foot j, at t: aᵢ + rᵢt²D = aⱼ + rⱼ(1 − t)²D.
+        const i = rollBasis[0], j = rollBasis[1], oi = i * SPAN_SIZE, oj = j * SPAN_SIZE;
+        const D = (sp[oi] - sp[oj]) ** 2 + (sp[oi + 1] - sp[oj + 1]) ** 2 + (sp[oi + 2] - sp[oj + 2]) ** 2;
+        const A = (wide[i] - wide[j]) * D, B = wide[j] * D, C = val[i] - val[j] - wide[j] * D;
+        if (!(C < 0) || !(val[i] + wide[i] * D > val[j])) return false;
+        const disc = B * B - A * C;
+        if (!(disc >= 0)) return false;
+        const t = -C / (B + Math.sqrt(disc));
+        if (!(t > 0 && t < 1)) return false;
+        rollMu[0] = 1 - t;
+        rollMu[1] = t;
+      } else {
+        // Newton on the shares of all but the last foot, from equal shares:
+        // Gⱼ = bowl₀ − bowlⱼ = 0 for each other j. (One step where the
+        // widths are all one: G is linear then.)
+        const w = k - 1, last = rollBasis[w] * SPAN_SIZE;
+        for (let m = 0; m < k; m++) rollMu[m] = 1 / k;
+        let scale = 0;
+        for (let m = 0; m < k; m++) scale = Math.max(scale, Math.abs(val[rollBasis[m]]), 4 * wide[rollBasis[m]]);
+        let ok = false;
+        for (let iter = 0; iter < 30 && !ok; iter++) {
+          place(k);
+          const o0 = rollBasis[0] * SPAN_SIZE, r0 = wide[rollBasis[0]];
+          const f0 = bowl(rollBasis[0]);
+          let worst = 0;
+          for (let j = 1; j < k; j++) {
+            const oj = rollBasis[j] * SPAN_SIZE, rj = wide[rollBasis[j]];
+            rollG[j - 1] = f0 - bowl(rollBasis[j]);
+            worst = Math.max(worst, Math.abs(rollG[j - 1]));
+            // ∂Gⱼ/∂p = 2r₀(p − n₀) − 2rⱼ(p − nⱼ), and ∂p/∂μₘ = nₘ − n(last).
+            const ex = 2 * (r0 * (px - sp[o0]) - rj * (px - sp[oj]));
+            const ey = 2 * (r0 * (py - sp[o0 + 1]) - rj * (py - sp[oj + 1]));
+            const ez = 2 * (r0 * (pz - sp[o0 + 2]) - rj * (pz - sp[oj + 2]));
+            for (let m = 0; m < w; m++) {
+              const om = rollBasis[m] * SPAN_SIZE;
+              rollM[(j - 1) * 4 + m] = ex * (sp[om] - sp[last]) + ey * (sp[om + 1] - sp[last + 1]) + ez * (sp[om + 2] - sp[last + 2]);
+            }
+            rollM[(j - 1) * 4 + 3] = -rollG[j - 1];
+          }
+          if (worst <= 1e-13 * scale) {
+            ok = true;
+            break;
+          }
+          // Gauss, with pivots, on w rows of [M | −G] (the right side in column 3).
+          for (let col = 0; col < w; col++) {
+            let best = col;
+            for (let r = col + 1; r < w; r++) if (Math.abs(rollM[r * 4 + col]) > Math.abs(rollM[best * 4 + col])) best = r;
+            if (!(Math.abs(rollM[best * 4 + col]) > 1e-14 * scale)) return false;
+            if (best !== col) {
+              for (let m = 0; m < 4; m++) {
+                const t = rollM[col * 4 + m];
+                rollM[col * 4 + m] = rollM[best * 4 + m];
+                rollM[best * 4 + m] = t;
+              }
+            }
+            for (let r = 0; r < w; r++) {
+              if (r === col) continue;
+              const f = rollM[r * 4 + col] / rollM[col * 4 + col];
+              if (f !== 0) for (let m = 0; m < 4; m++) rollM[r * 4 + m] -= f * rollM[col * 4 + m];
+            }
+          }
+          let sum = 0;
+          for (let m = 0; m < w; m++) {
+            rollMu[m] += rollM[m * 4 + 3] / rollM[m * 4 + m];
+            sum += rollMu[m];
+          }
+          rollMu[w] = 1 - sum;
+        }
+        if (!ok) return false;
+        for (let m = 0; m < k; m++) if (!(rollMu[m] > 0)) return false;
+      }
+      place(k);
+      const v = bowl(rollBasis[0]);
+      for (let q = 0; q < count; q++) {
+        const x = list[q];
+        if (!(wide[x] > none)) continue;
+        let inBasis = false;
+        for (let m = 0; m < k; m++) if (rollBasis[m] === x) inBasis = true;
+        if (!inBasis && bowl(x) > v + eps) return false;
+      }
+      out = v;
+      size = k;
+      return true;
+    };
+    // The fewest forms whose bowls hold the lowest point: one, two, three
+    // or four of them.
+    rollBasis[0] = top;
+    let found = stands(1);
+    for (let a = 0; a < count && !found; a++) {
+      if (!(wide[list[a]] > none)) continue;
+      for (let b = a + 1; b < count && !found; b++) {
+        if (!(wide[list[b]] > none)) continue;
+        rollBasis[0] = list[a]; rollBasis[1] = list[b];
+        found = stands(2);
+      }
+    }
+    for (let a = 0; a < count && !found; a++) {
+      if (!(wide[list[a]] > none)) continue;
+      for (let b = a + 1; b < count && !found; b++) {
+        if (!(wide[list[b]] > none)) continue;
+        for (let c = b + 1; c < count && !found; c++) {
+          if (!(wide[list[c]] > none)) continue;
+          rollBasis[0] = list[a]; rollBasis[1] = list[b]; rollBasis[2] = list[c];
+          found = stands(3);
+        }
+      }
+    }
+    for (let a = 0; a < count && !found; a++) {
+      if (!(wide[list[a]] > none)) continue;
+      for (let b = a + 1; b < count && !found; b++) {
+        if (!(wide[list[b]] > none)) continue;
+        for (let c = b + 1; c < count && !found; c++) {
+          if (!(wide[list[c]] > none)) continue;
+          for (let e = c + 1; e < count && !found; e++) {
+            if (!(wide[list[e]] > none)) continue;
+            rollBasis[0] = list[a]; rollBasis[1] = list[b]; rollBasis[2] = list[c]; rollBasis[3] = list[e];
+            found = stands(4);
+          }
+        }
+      }
+    }
+    if (!found) {
+      // (Rounding left none standing: the highest form.)
+      rollBasis[0] = top;
+      rollMu[0] = 1;
+      place(1);
+      out = val[top];
+      size = 1;
+    }
+    // Weights from shares: λᵢrᵢ runs as μᵢ.
+    let sum = 0;
+    for (let m = 0; m < size; m++) sum += rollMu[m] / wide[rollBasis[m]];
+    for (let m = 0; m < size; m++) lam[rollBasis[m]] = rollMu[m] / wide[rollBasis[m]] / sum;
+  }
+  if (flat >= 0 && val[flat] > out) {
+    for (let q = 0; q < count; q++) lam[list[q]] = 0;
+    lam[flat] = 1;
+    out = val[flat];
+    if (top < 0) {
+      const o = flat * SPAN_SIZE;
+      px = sp[o]; py = sp[o + 1]; pz = sp[o + 2];
+    }
+  }
+  at[0] = px; at[1] = py; at[2] = pz;
+  return out;
+}
+
+/**
  * Several forms as one: the largest exit along each ray, with the creases
  * where they cross blended away.
  *
@@ -820,7 +1274,9 @@ export function spikeParts(skeleton, frames) {
  * the normal of the result stays true where a width fades in or out.
  *
  * @param {ReturnType<typeof ballForm> | null} body
- * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number }[]} cones
+ * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number, rim?: number }[]} cones
+ *   `rim`: how far in from its window's edge a cone's fillets with the
+ *   others of its cluster narrow to nothing (an angle; with `roll`)
  * @param {number} radius  ball radius of the parts (0: sharp)
  * With `clusters`, cones are grouped: the cones of one cluster are one part
  * of the blend. Along a ray they are first made one among themselves, each
@@ -830,6 +1286,13 @@ export function spikeParts(skeleton, frames) {
  * a width they blend as above (a valley inside the cluster). The result
  * then blends with the body and the other parts, with the cluster's own
  * width (every cone of a cluster carries the same `kappa`).
+ *
+ * With `roll`, cones of a cluster that cross (`crossing`) are made one as
+ * a ball rolled over them would leave them, to first order
+ * ({@link rollOver}): they have a fillet between them, as wide as the angle
+ * they cross at allows. Two that cross nowhere lie on one another and bend
+ * apart, and the higher is their surface, as before. (`inner` is not used
+ * then: a valley inside the cluster is one such crossing.)
  *
  * @param {null | {
  *   at: (dx: number, dy: number, dz: number) => void,
@@ -845,9 +1308,18 @@ export function spikeParts(skeleton, frames) {
  *     slope: (cone: number, weight: number, sum: Float64Array) => void,
  *   },
  *   innerMost: ArrayLike<number>,
+ *   roll?: number,
+ *   span?: number,
+ *   crossing?: Set<number>,
+ *   crosses?: Uint8Array,
  * }} [clusters]  `of`: the cluster each cone belongs to (itself, for a cone
  *   on its own); `innerMost`: the widest width `inner` can give a cone of
- *   that cluster. Not with `field`.
+ *   that cluster; `roll`: a quarter of the fillet's width between two cones
+ *   of a cluster that cross at a right angle (0: none); `span`: how far
+ *   either side of a ray a cone's direction is read for it (an angle);
+ *   `crossing`: the pairs of cones that cross (cone a < cone b, as
+ *   a · cones + b); `crosses`: per cone, 1 when it is in such a pair. Not
+ *   with `field`.
  */
 export function blendedForm(body, cones, radius, field = null, clusters = null) {
   const N = cones.length + 1;
@@ -899,6 +1371,35 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
   const inn = new Float64Array(N), lamIn = new Float64Array(N);
   const partOf = new Int32Array(N), taken = new Uint8Array(N), members = new Int32Array(N);
   const pVal = new Float64Array(N), pKap = new Float64Array(N), pLam = new Float64Array(N);
+  // A cluster's cones rolled among themselves. Per asked form: what
+  // `spanNormal` gives for it, and how its share of the fillet changes
+  // across rays (as a slope of the result).
+  const roll = clusters?.roll ?? 0, rollSpan = clusters?.span ?? 0;
+  const crossing = clusters?.crossing ?? new Set(), crosses = clusters?.crosses ?? new Uint8Array(M);
+  const sp = new Float64Array(roll > 0 ? N * SPAN_SIZE : 0);
+  const tX = new Float64Array(N), tY = new Float64Array(N), tZ = new Float64Array(N);
+  const rollAt = new Float64Array(3);
+  // Per asked form: its width, and how fast that grows toward its cone's axis.
+  const wide = new Float64Array(N), fade = new Float64Array(N);
+  // Per asked form: how far the span reaches along its surface, how far
+  // inside its piece of surface its exit lies, and which piece that is.
+  const reach = new Float64Array(N), room = new Float64Array(N), spots = new Float64Array(N * 7), slack = new Float64Array(N);
+  const rollList = new Int32Array(N), rollKeep = new Int32Array(N), rollSet = new Int32Array(N);
+  const adj = new Int32Array(16), lamTmp = new Float64Array(N);
+  const bestWho = new Int32Array(N), bestLam = new Float64Array(N), bestAt = new Float64Array(3);
+  // (What is read once per cone and ray: when it was last read.)
+  const readAt = new Int32Array(N), spanAt = new Int32Array(N);
+  let stamp = 0, kept = 0;
+  // Per cone: its window's angle, the rim inside its edge across which
+  // the cone's width narrows to nothing, and the cosine of where that begins.
+  const winAt = new Float64Array(M), rim = new Float64Array(M), cosRim = new Float64Array(M).fill(-2);
+  if (roll > 0) {
+    for (let c = 0; c < M; c++) {
+      winAt[c] = angle(cosW[c]);
+      rim[c] = Math.max(1e-9, Math.min(winAt[c], cones[c].rim ?? 0));
+      cosRim[c] = Math.cos(winAt[c] - rim[c]);
+    }
+  }
   const form = {
     radius,
     nx: 0, ny: 0, nz: 1,
@@ -910,6 +1411,8 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     /** The parts, for tests. */
     body,
     cones,
+    /** How far rolling raised a cluster over the highest of its cones along the last ray (the most, among the clusters asked). */
+    rolled: 0,
     exit: clusters ? exitClustered : exit,
     search: clusters ? exitClustered : exit,
   };
@@ -1133,6 +1636,219 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     return out;
   }
 
+  /**
+   * The cones `list[0 … count)` of one cluster as one surface along a ray.
+   *
+   * Cones that cross nowhere lie on one another and bend apart, and the
+   * higher of two such is their surface: only cones that do cross
+   * somewhere (`crossing`) have a fillet to make, and they are rolled
+   * ({@link rollOver}). Every set of cones that all cross one another is
+   * rolled together, and the highest of what those sets and the single
+   * cones give is the surface. (Rolled with a cone it does not cross, a
+   * cone that runs on a little under that one, at an angle, would raise
+   * the surface over it: the fillet is that of the two carried on as
+   * planes, and such planes do cross.)
+   *
+   * A cone's direction is read across a short span about the ray
+   * ({@link spanNormal}), not at it. Its own normal turns a corner where a
+   * flat meets a rounded strip, and a fillet whose width followed that
+   * would crease there (as it did when this was tried: by up to 37°).
+   *
+   * A cone's width narrows to nothing across the rim of its window. On the
+   * window's edge it is the surface where it stands over the others, and
+   * nothing more: what it was before the cones rolled, and what its
+   * window was found for. (At full width on the edge, a cone that lay a
+   * little under another there, at an angle, still held weight in their
+   * fillet, and the surface stepped where the window ended, by up to
+   * 0.05 mm.)
+   *
+   * Writes the weights to `lamIn`, each cone's share of how the fillet
+   * changes across rays to `tX, tY, tZ`, and returns the exit.
+   */
+  function rolled(list, count, dx, dy, dz) {
+    let top = list[0];
+    for (let q = 0; q < count; q++) {
+      const i = list[q];
+      lamIn[i] = 0;
+      tX[i] = 0; tY[i] = 0; tZ[i] = 0;
+      if (val[i] > val[top]) top = i;
+    }
+    // The cones within reach of the highest whatever their directions,
+    // and which of them cross which.
+    let live = 0;
+    for (let q = 0; q < count && live < 12; q++) {
+      const i = list[q];
+      if (i === top || val[i] + 4 * roll > val[top]) rollList[live++] = i;
+    }
+    let any = false;
+    for (let q = 0; q < live; q++) adj[q] = 0;
+    for (let q = 0; q < live; q++) {
+      const a = which[rollList[q]];
+      if (!crosses[a]) continue;
+      for (let k = q + 1; k < live; k++) {
+        const b = which[rollList[k]];
+        if (!crosses[b] || !crossing.has(a < b ? a * M + b : b * M + a)) continue;
+        adj[q] |= 1 << k;
+        adj[k] |= 1 << q;
+        any = true;
+      }
+    }
+    if (!any) {
+      lamIn[top] = 1;
+      return val[top];
+    }
+    stamp++;
+    // Every set of them that all cross one another, and that no other
+    // crosses whole.
+    let best = val[top], bestCount = 0;
+    const all = (1 << live) - 1;
+    for (let mask = 3; mask <= all; mask++) {
+      let n = 0, whole = true;
+      for (let q = 0; q < live && whole; q++) {
+        if (!((mask >> q) & 1)) continue;
+        n++;
+        if (((adj[q] | (1 << q)) & mask) !== mask) whole = false;
+      }
+      if (!whole || n < 2) continue;
+      for (let q = 0; q < live && whole; q++) {
+        if (!((mask >> q) & 1) && (adj[q] & mask) === mask) whole = false;
+      }
+      if (!whole) continue;
+      const v = together(mask, live, dx, dy, dz);
+      if (!(v > best)) continue;
+      best = v;
+      bestCount = kept;
+      for (let q = 0; q < kept; q++) {
+        bestWho[q] = rollKeep[q];
+        bestLam[q] = lamTmp[rollKeep[q]];
+      }
+      bestAt[0] = rollAt[0]; bestAt[1] = rollAt[1]; bestAt[2] = rollAt[2];
+    }
+    if (bestCount === 0) {
+      lamIn[top] = 1;
+      return val[top];
+    }
+    for (let q = 0; q < bestCount; q++) {
+      const i = bestWho[q], o = i * SPAN_SIZE;
+      lamIn[i] = bestLam[q];
+      if (!(lamIn[i] > 0) || lamIn[i] === 1) continue;
+      // How this cone's bowl at p changes across rays. Its direction is
+      // (d − g) / |d − g| with g the slope across the span, and g changes
+      // by the slopes the span's ends have. Its width changes across the
+      // rim of its window.
+      let cx = sp[o] - bestAt[0], cy = sp[o + 1] - bestAt[1], cz = sp[o + 2] - bestAt[2];
+      const far = cx * cx + cy * cy + cz * cz;
+      const cn = cx * sp[o] + cy * sp[o + 1] + cz * sp[o + 2];
+      cx -= cn * sp[o]; cy -= cn * sp[o + 1]; cz -= cn * sp[o + 2];
+      const cd = cx * dx + cy * dy + cz * dz;
+      const cu = cx * sp[o + 6] + cy * sp[o + 7] + cz * sp[o + 8];
+      const cv = cx * sp[o + 9] + cy * sp[o + 10] + cz * sp[o + 11];
+      const k = (2 * wide[i]) / sp[o + 18];
+      tX[i] = k * (cx - cd * dx - cu * sp[o + 12] - cv * sp[o + 15] + cd * sp[o + 3]);
+      tY[i] = k * (cy - cd * dy - cu * sp[o + 13] - cv * sp[o + 16] + cd * sp[o + 4]);
+      tZ[i] = k * (cz - cd * dz - cu * sp[o + 14] - cv * sp[o + 17] + cd * sp[o + 5]);
+      if (fade[i] > 0) {
+        const c = which[i], to = dx * aX[c] + dy * aY[c] + dz * aZ[c], f = fade[i] * far;
+        tX[i] += f * (aX[c] - to * dx); tY[i] += f * (aY[c] - to * dy); tZ[i] += f * (aZ[c] - to * dz);
+      }
+    }
+    return best;
+  }
+
+  /**
+   * The cones of `rollList` that `mask` names, rolled together. Leaves
+   * those that hold a bowl in `rollKeep[0 … kept)`, their weights in
+   * `lamTmp` and the lowest point in `rollAt`, and returns the exit.
+   */
+  function together(mask, live, dx, dy, dz) {
+    const hk = rollSpan * Math.sqrt(1 + rollSpan * rollSpan);
+    let n = 0;
+    for (let q = 0; q < live; q++) {
+      if (!((mask >> q) & 1)) continue;
+      const i = rollList[q], c = which[i];
+      rollSet[n++] = i;
+      lamTmp[i] = 0;
+      if (readAt[i] === stamp) continue;
+      readAt[i] = stamp;
+      // Its width: whole inside the rim of its window, none on the edge.
+      const to = dx * aX[c] + dy * aY[c] + dz * aZ[c];
+      wide[i] = roll;
+      fade[i] = 0;
+      if (to < cosRim[c]) {
+        const u = (winAt[c] - Math.acos(Math.max(-1, Math.min(1, to)))) / rim[c];
+        wide[i] = u > 0 ? roll * ease(u) : 0;
+        // (The width grows toward the axis: ∇u = (axis − (axis · d) d) / (rim · sin θ).)
+        fade[i] = u > 0 ? (roll * easeSlope(u)) / (rim[c] * Math.sqrt(Math.max(1e-18, 1 - to * to))) : 0;
+      }
+      // How far along its surface the span reaches (at most), and how far
+      // inside its piece of surface its exit lies.
+      const nd = nX[i] * dx + nY[i] * dy + nZ[i] * dz;
+      const least = nd - rollSpan * Math.sqrt(Math.max(0, 1 - nd * nd));
+      reach[i] = least > 1e-6 ? (1.001 * val[i] * hk) / least : Infinity;
+      room[i] = parts[c].spot(val[i], dx, dy, dz, spots, i * 7);
+      // Its own direction across the span lies no further from its normal
+      // than this: what the span reaches, as a share of the ball's radius,
+      // where the span may cross from one piece of surface to the next,
+      // and six times the square of that inside one piece. (Measured over
+      // the sweep's forms: 0.35 and 2.4 times at most.)
+      const share = reach[i] / radius;
+      slack[i] = Math.min(2, room[i] > reach[i] ? 6 * share * share : share);
+    }
+    // Cones on one piece of surface all across the span are one: the
+    // widest of them stands for them all.
+    let high = rollSet[0];
+    for (let q = 1; q < n; q++) if (val[rollSet[q]] > val[high]) high = rollSet[q];
+    const near = 1e-9 * (1 + val[high]);
+    let m = 0;
+    for (let q = 0; q < n; q++) {
+      const i = rollSet[q];
+      let twin = -1;
+      if (room[i] > reach[i]) {
+        for (let k = 0; k < m && twin < 0; k++) {
+          const j = rollSet[k];
+          if (!(room[j] > reach[j]) || Math.abs(val[i] - val[j]) > near || spots[i * 7] !== spots[j * 7]) continue;
+          let same = true;
+          for (let x = 1; x < 7 && same; x++) {
+            if (Math.abs(spots[i * 7 + x] - spots[j * 7 + x]) > (x < 4 ? near : 1e-9)) same = false;
+          }
+          if (same) twin = k;
+        }
+      }
+      if (twin < 0) rollSet[m++] = i;
+      else if (wide[i] > wide[rollSet[twin]]) rollSet[twin] = i;
+    }
+    high = rollSet[0];
+    for (let q = 1; q < m; q++) if (val[rollSet[q]] > val[high]) high = rollSet[q];
+    // A cone whose bowl cannot reach the lowest point, wherever among the
+    // directions that is.
+    kept = 0;
+    for (let q = 0; q < m; q++) {
+      const i = rollSet[q];
+      if (i !== high) {
+        let far = 0;
+        for (let k = 0; k < m; k++) {
+          const j = rollSet[k];
+          if (j === i) continue;
+          const gap = Math.hypot(nX[i] - nX[j], nY[i] - nY[j], nZ[i] - nZ[j]) + slack[i] + slack[j];
+          if (gap > far) far = gap;
+        }
+        if (val[i] + wide[i] * Math.min(4, far * far) <= val[high]) continue;
+      }
+      rollKeep[kept++] = i;
+    }
+    if (kept === 1) {
+      lamTmp[high] = 1;
+      return val[high];
+    }
+    for (let q = 0; q < kept; q++) {
+      const i = rollKeep[q], c = which[i];
+      if (spanAt[i] === stamp) continue;
+      spanAt[i] = stamp;
+      spanNormal(parts[c], cones[c].axis, rollSpan, dx, dy, dz, sp, i * SPAN_SIZE, room[i] > reach[i]);
+    }
+    return rollOver(rollKeep, kept, val, sp, wide, lamTmp, rollAt);
+  }
+
   /** As `exit`, with the cones of a cluster made one part first. */
   function exitClustered(dx, dy, dz) {
     form.rays++;
@@ -1169,7 +1885,7 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
       // under the level, and the widest it blends inside the cluster
       // besides (a cone can hold weight inside a cluster that is itself
       // just at the level).
-      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + half[c] + 2 * innerMost[c] < level) {
+      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + half[c] + 2 * innerMost[c] + (crosses[c] ? 4 * roll : 0) < level) {
         form.ruled++;
         continue;
       }
@@ -1196,6 +1912,7 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     if (n === 0) throw new Error("form: a ray from the centre meets no part of the form");
     // The cones of each cluster as one part.
     let count = 0;
+    form.rolled = 0;
     for (let i = 0; i < n; i++) taken[i] = 0;
     for (let i = 0; i < n; i++) {
       if (taken[i]) continue;
@@ -1213,7 +1930,13 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
       for (let q = 0; q < m; q++) partOf[members[q]] = count;
       if (m === 1) {
         lamIn[i] = 1;
+        tX[i] = 0; tY[i] = 0; tZ[i] = 0;
         pVal[count] = val[i];
+      } else if (roll > 0) {
+        pVal[count] = rolled(members, m, dx, dy, dz);
+        let high = -Infinity;
+        for (let q = 0; q < m; q++) high = Math.max(high, val[members[q]]);
+        if (pVal[count] - high > form.rolled) form.rolled = pVal[count] - high;
       } else pVal[count] = share(members, m, val, inn, lamIn);
       // (The cones of a cluster all have one width.)
       pKap[count] = kap[i];
@@ -1226,7 +1949,7 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     // weight its part's times its own inside the part. (Widths inside a
     // cluster change across rays, and tilt the surface as `field` widths do.)
     let gx = 0, gy = 0, gz = 0, top = 0, most = -1;
-    if (inner) {
+    if (inner || roll > 0) {
       drift[0] = 0; drift[1] = 0; drift[2] = 0;
     }
     for (let i = 0; i < n; i++) {
@@ -1243,8 +1966,11 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
       gy += k * (nY[i] - nd * dy);
       gz += k * (nZ[i] - nd * dz);
       if (inner && inn[i] > 0 && lamIn[i] < 1) inner.slope(which[i], whole * 0.5 * lamIn[i] * (1 - lamIn[i]), drift);
+      if (roll > 0 && lamIn[i] < 1) {
+        drift[0] += l * tX[i]; drift[1] += l * tY[i]; drift[2] += l * tZ[i];
+      }
     }
-    if (inner) {
+    if (inner || roll > 0) {
       gx -= drift[0] / out; gy -= drift[1] / out; gz -= drift[2] / out;
     }
     const mx = dx + gx, my = dy + gy, mz = dz + gz;
@@ -1284,23 +2010,37 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
  * Spikes that meet over a ridge (a base edge that is no valley) are one
  * part of the blend, a cluster. Their cones lie on one another over the
  * ridge, and two parts that each had a blend would raise the surface
- * where they lie level. So inside a cluster the highest cone is the
- * surface, and the cluster as a whole blends with the body and with every
+ * where they lie level. So the cones of a cluster are made one surface
+ * first, and the cluster as a whole blends with the body and with every
  * other part, as wide as the shallowest valley its spikes have with spikes
  * outside it ({@link FLAT_SHARE}). A valley all but flat joins its two
  * spikes as a ridge does ({@link LEVEL_SHARP}).
  *
- * Cones of one cluster crease where they cross, so they are kept from
- * crossing where the cluster holds weight. Two that share a ridge are
- * bounded by the same faces round its ends: each by the other's own faces
- * along that one's valleys, as they stand. Three that ring a corner are
+ * In a cluster that blends, the higher of two cones is their surface
+ * where the two lie on one another and bend apart, and two that cross
+ * have a fillet between them, as wide as the angle they cross at allows:
+ * they are rolled ({@link rollOver}). Cones cross at the ends of a valley
+ * between two spikes of the cluster, where two faces are carried on under
+ * a third spike, and where the planes that hold two cones down meet.
+ * Which pairs cross is read off their bodies ({@link crossLines}) and
+ * looked at on the forms (`crossingIn` below): on a regular solid none
+ * does where it shows. A cone's fillets narrow to nothing across the rim
+ * of its window, so that on the window's edge it makes the difference it
+ * made before.
+ *
+ * Cones of one cluster are kept from crossing where they can be. Two that
+ * share a ridge are bounded by the same faces round its ends: each by the
+ * other's own faces along that one's valleys, as they stand. Three that
+ * ring a corner are
  * each bounded by the faces of all three ridges. Under a ridge the body
  * lies more than half the blend width down, where it shares no weight
  * with the cones over it. Round a small spike that the radius has
  * swallowed it lies under the valley lines ({@link VALLEY_UNDER}).
  *
- * A valley between two spikes of one cluster has a blend of its own, as
- * wide as that valley alone allows. Both cones have it, and only in a band
+ * Where a cluster's cones do not roll (a cluster with no blend, and a
+ * sharp inner skin), the highest cone is the surface, and a valley between
+ * two spikes of the cluster has a blend of its own, as wide as that valley
+ * alone allows. Both cones have it, and only in a band
  * along the valley. Round each end of the valley the blend is off. That is
  * as far as the rounding of the spikes' own ridges covers the valley's
  * line (it is a line between two flat faces only past that), and as far as
@@ -1432,6 +2172,22 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
     narrowed = k;
   }
   const widest = Math.max(0, ...kappa);
+  /**
+   * The cones of a cluster that blends roll among themselves: wherever two
+   * of them cross they have a fillet between them, about as wide as a
+   * valley with that angle between its faces would have
+   * ({@link rollOver}). A quarter of that width for a right angle, for
+   * parts rounded with a ball of radius r.
+   *
+   * Sized for the ball that rounds the parts, not for the radius the other
+   * blends are sized for: where one cone bends away under another round an
+   * edge of its own, it drops under faster than the fillet widens only if
+   * the edge is rounded as wide as the fillet's ball. (An inner skin's
+   * parts are rounded with a smaller ball, or none, and bumps stood along
+   * such edges with the outer skin's width. Its fillets are narrower, and
+   * the wall there a little thicker.)
+   */
+  const rollOf = (r) => (blendClusters && clustered ? 0.25 * BLEND * Math.min(Math.max(r, 0), blendR) * narrowed : 0);
   /**
    * The blends of the valleys inside a cluster. Per valley: its
    * width `w`, the unit normal `m` of the plane through the centre and the
@@ -1584,6 +2340,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
     });
   });
   for (let si = 0; si < spikes.length; si++) innerMost[si] = innerMost[cluster[si]];
+  const noInner = spikes.map(() => 0);
   /**
    * Those widths as {@link blendedForm} reads them (its `clusters.inner`).
    */
@@ -1914,6 +2671,84 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
     cones[a].around = list.map((o) => o.b);
   }
   /**
+   * Per pair of cones of one cluster (cone a < cone b, as a · cones + b),
+   * once it has been asked for: the lines along which the two cross
+   * ({@link crossLines}; none for most pairs). Only cones that cross have
+   * a fillet to make: the rest lie on one another and bend apart, and the
+   * higher of two such is their surface exactly.
+   */
+  const crossAlong = new Map();
+  /**
+   * The pairs that cross where it shows, for parts rounded with a ball of
+   * radius r and these windows. Along each line two bodies cross in, moved
+   * out as their rounding moves it, the two forms are looked at as they
+   * are: the pair counts where both cones are asked (inside both windows,
+   * or a little past them), the two stand within reach of each other at an
+   * angle of a degree or more, and the cluster holds weight there. It
+   * holds none where the two run under the body, or under another cone
+   * that is asked there, by half the blend's width: they cross unseen, as
+   * most pairs on a regular solid do. (Under a degree the two are one
+   * surface as near as a valley all but flat makes two faces one:
+   * {@link LEVEL_SHARP}.)
+   */
+  const crossingIn = (r, angles, bodyForm, forms, roll) => {
+    const pairs = new Set(), touched = new Uint8Array(cones.length);
+    const past = 0.05, far = 4 * body.size * (1 - 1e-9), hair = 1e-4 * body.size;
+    // (The square of how far apart two unit normals a valley all but flat has: 4 sin² of half the angle.)
+    const level = (4.4 * LEVEL_SHARP) / (1 + LEVEL_SHARP);
+    const cosOf = angles.map((a) => Math.cos(Math.min(Math.PI, a)));
+    /** True when the cluster of cones a and b holds weight along a ray at this height. */
+    const shows = (a, b, dx, dy, dz, height) => {
+      const brim = height + 0.55 * cones[a].kappa + hair;
+      if (brim <= bodyForm.exit(dx, dy, dz, bodyForm.last)) return false;
+      for (const g of cones[a].around) {
+        if (g === b) continue;
+        const ax = cones[g].axis;
+        if (dx * ax[0] + dy * ax[1] + dz * ax[2] < cosOf[g]) continue;
+        const exit = forms[g].exit(dx, dy, dz, forms[g].last);
+        if (brim <= (cluster[g] === cluster[a] ? exit + 0.5 * cones[a].kappa : exit - 0.5 * cones[g].kappa)) return false;
+      }
+      return true;
+    };
+    for (let a = 0; a < cones.length; a++) {
+      const axA = cones[a].axis, cosA = Math.cos(Math.min(Math.PI, angles[a] + past));
+      for (const b of cones[a].around) {
+        if (b < a || cluster[b] !== cluster[a]) continue;
+        const axB = cones[b].axis;
+        // (Windows that do not meet hold no ray in common.)
+        const apart = Math.acos(Math.max(-1, Math.min(1, dot(axA, axB))));
+        if (apart > angles[a] + angles[b] + 2 * past) continue;
+        const key = a * cones.length + b;
+        let lines = crossAlong.get(key);
+        if (!lines) {
+          lines = crossLines(cones[a].K, cones[b].K, far).filter((l) => l.turn > level);
+          crossAlong.set(key, lines);
+        }
+        const cosB = Math.cos(Math.min(Math.PI, angles[b] + past));
+        let seen = false;
+        for (let q = 0; q < lines.length && !seen; q++) {
+          const l = lines[q];
+          for (let k = 0; k <= 16 && !seen; k++) {
+            const t = k / 16;
+            const x = l.a[0] + t * (l.b[0] - l.a[0]) + r * l.out[0], y = l.a[1] + t * (l.b[1] - l.a[1]) + r * l.out[1], z = l.a[2] + t * (l.b[2] - l.a[2]) + r * l.out[2];
+            const len = Math.hypot(x, y, z), dx = x / len, dy = y / len, dz = z / len;
+            if (dx * axA[0] + dy * axA[1] + dz * axA[2] < cosA || dx * axB[0] + dy * axB[1] + dz * axB[2] < cosB) continue;
+            const fa = forms[a], fb = forms[b];
+            const ea = fa.exit(dx, dy, dz, fa.last), eb = fb.exit(dx, dy, dz, fb.last);
+            const turn = (fa.nx - fb.nx) ** 2 + (fa.ny - fb.ny) ** 2 + (fa.nz - fb.nz) ** 2;
+            if (!(turn > level) || Math.abs(ea - eb) > 1.5 * roll * turn + hair) continue;
+            if (shows(a, b, dx, dy, dz, Math.max(ea, eb))) seen = true;
+          }
+        }
+        if (!seen) continue;
+        pairs.add(key);
+        touched[a] = 1;
+        touched[b] = 1;
+      }
+    }
+    return { pairs, touched };
+  };
+  /**
    * Per spike, the planes through the centre and each of its base edges,
    * facing its apex: a ray leaves the solid through the spike when it lies
    * on the apex's side of them all.
@@ -1954,11 +2789,15 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
    * @returns {{ angles: number[], step: number }} step: the most the
    *   surface steps on the edge of any window, in mm
    */
-  const windowsOf = (bodyForm, forms) => {
+  const windowsOf = (bodyForm, forms, rolls) => {
     const angles = cones.map((c) => c.guess);
     const cosOf = angles.map((a) => Math.cos(a));
     /** How wide a cone blends inside its cluster along a ray. */
-    const insideAt = fills.length ? innerAt : () => 0;
+    // (Cones that roll among themselves have no widths of their own inside
+    // the cluster. On its window's edge such a cone is the surface where it
+    // stands over the others of its cluster, and nothing more: as a cone of
+    // a cluster with no blend inside it is everywhere.)
+    const insideAt = fills.length && !rolls ? innerAt : () => 0;
     /**
      * What another cone that is asked along a ray holds a cone up with: one
      * of its own cluster, its exit (the higher of the two is the surface;
@@ -2127,24 +2966,45 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
     clustered,
     /** The valleys inside a cluster that have a blend of their own (tests). */
     fills,
-    /** The most such a valley's blend can raise the surface: half its width (a quarter along the valley's own line). */
+    /**
+     * The most such a valley's blend can raise the surface: half its
+     * width (a quarter along the valley's own line). (Where a cluster's
+     * cones roll among themselves instead, the form says along each ray
+     * how far that raised it: `rolled`.)
+     */
     fillRise: fills.reduce((most, f) => Math.max(most, 0.5 * f.w), 0),
     form: (r, widen = 1) => {
       const bodyForm = ballForm(body, r);
       const forms = cones.map((c) => ballForm(c.K, r));
-      const { angles, step } = windowsOf(bodyForm, forms);
+      // How far either side of a ray a cone's direction is read where a
+      // cluster's cones roll (an angle): a share of the ball's radius, as
+      // seen from the centre.
+      const roll = rollOf(r), span = (ROLL_SPAN * r) / body.size;
+      const { angles, step } = windowsOf(bodyForm, forms, roll > 0);
+      const { pairs: crossing, touched: crosses } = roll > 0 ? crossingIn(r, angles.map((a) => widen * a), bodyForm, forms, roll) : { pairs: null, touched: null };
       const form = blendedForm(
         bodyForm,
         cones.map((c, ci) => ({
           form: forms[ci], kappa: c.kappa, axis: c.axis,
           cosWindow: Math.cos(Math.min(Math.PI, widen * angles[ci])),
+          // The rim of the window, where the cone's fillets with the others
+          // of its cluster narrow to nothing: as far in from the edge as the
+          // window starts outside the spike's corners, and half of what it
+          // was widened by.
+          rim: widen * (WINDOW_PAD + 0.5 * (angles[ci] - c.guess)),
         })),
         r > 1e-9 * body.size ? r : 0,
         null,
-        clustered ? { of: cluster, inner: fills.length ? innerOf() : null, innerMost } : null,
+        clustered
+          ? roll > 0
+            ? { of: cluster, inner: null, innerMost: noInner, roll, span, crossing, crosses }
+            : { of: cluster, inner: fills.length ? innerOf() : null, innerMost }
+          : null,
       );
       /** The most the surface steps where a cone's window ends, in mm (diagnostics, tests). */
       form.windowStep = step;
+      /** How many pairs of cones of one cluster cross where both are asked, and have a fillet between them (diagnostics, tests). */
+      form.crossings = crossing ? crossing.size : 0;
       return form;
     },
   };
@@ -3564,7 +4424,8 @@ export function smoothShaper(skeleton, frames, opts) {
         const kind = kinds[i];
         if (kind === 0) {
           const q = onto(outer, p, 1);
-          if (parts && Math.hypot(q[0], q[1], q[2]) > Math.hypot(p[0], p[1], p[2]) + proud) refuse();
+          // (Cones of a cluster that roll among themselves have a fillet where they cross, which adds what it adds.)
+          if (parts && Math.hypot(q[0], q[1], q[2]) > Math.hypot(p[0], p[1], p[2]) + proud + (outer.rolled ?? 0)) refuse();
           verts[i] = q;
           keep(i, outer);
         } else if (kind === 1) {

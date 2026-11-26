@@ -3085,3 +3085,175 @@ longer than with section 19's commit, for 22%.
   height moves such a crossing into sight or out of it. A blend between
   two cones of a cluster wherever they cross, as wide as the angle
   between them allows, would take them out.
+
+## 22. Fillets between the cones of a cluster
+
+Status: implemented on top of section 21, 2026-11-26. Two cones of one
+cluster that cross have a fillet between them, as wide as the angle they
+cross at allows. The creases of 21.5 are gone: over the sweep's 34 forms
+with a cluster no scan finds one (50 before by the form's own normals, 33
+on the surface itself at a smaller sample). The 24 of those forms whose
+cones cross nowhere it shows are as they were, to the last digit. A
+valley between two spikes of one cluster fills deeper than it did
+(22.3).
+
+### 22.1 Why
+
+The 50 creases of 21.3, each looked at for the parts that hold weight
+either side: every one is two cones of one cluster changing places as
+the higher. In 38 the cluster's weight lies with those two; in 12 another
+part leads and the two share the rest. By what the two cones leave
+through there, three kinds:
+
+- **The ends of a valley between two spikes of the cluster.** The
+  valley's own blend (section 19) is off round each end, and the valley
+  is a crease there, up to 55°.
+- **Two faces carried on under a third spike.** Each of two cones runs
+  on under the spike both have a valley with, and the two cross under it,
+  where the cluster still shares weight with that spike.
+- **The planes that hold cones down.** A cone is held under each valley
+  it has no part in by that valley's plane, moved in. Two such planes
+  cross, or one crosses the other cone's face: up to 71°.
+
+The form's own normals did not show them all. Read from the surface
+itself (differences of its exits a hair either side, taken clear of the
+place), the same 300,000 steps on each form meet 33 creases on 10 forms
+where the form's normals meet 16 on 7.
+
+### 22.2 How
+
+In `blendedForm` and `spikedForms`, for clusters that blend. A cluster
+with no blend, and a sharp inner skin, are as they were.
+
+- **Rolled** (`rollOver`). The cones are made one surface as a ball
+  rolled over them would leave them, to first order. With exits a and
+  unit directions n along a ray, the result is the lowest point of the
+  upper envelope of one bowl per cone, a + r·|n − p|² over p. Two cones
+  that cross at an angle θ get a fillet 4r·sin²(θ/2) wide, with r a
+  quarter of the blend's constant times the radius: about what a valley
+  with that angle between its faces has (that is tan², a little more).
+  Up to four cones are solved together.
+- **Only cones that cross** (`crossLines`, `crossingIn`). Two cones that
+  lie on one another over a ridge and bend apart cross nowhere, and the
+  higher is their surface, exactly as before. Which pairs cross is read
+  off their bodies: the lines along which a face of one meets a face of
+  the other on the surface of both. A pair counts where, on such a line
+  moved out as the rounding moves it, both cones are asked, the two forms
+  stand within reach of each other at a degree or more, and the cluster
+  holds weight. Every set of cones that all cross one another is rolled
+  together, and the highest of those sets and the single cones is the
+  surface.
+- **A cone's direction is read across a short span** (`spanNormal`,
+  `ROLL_SPAN`, a twentieth of the radius either side of the ray). The
+  cone's own normal turns a corner where a flat meets a rounded strip,
+  and a fillet whose width followed that creased there.
+- **The fillet narrows to nothing across the rim of a cone's window**
+  (as far in as the window starts outside the spike's corners, and half
+  of what it was widened by). On the window's edge a cone makes the
+  difference it made before, and the windows are found as before.
+- **Sized for the ball that rounds the parts.** An inner skin whose parts
+  are rounded with a smaller ball has narrower fillets, and a sharp one
+  none (it keeps the valleys' own blends of section 19).
+- **The form's normal** has the terms for how each cone's direction and
+  width change across rays. It is within 0.7° of the surface's on the
+  sweep's forms (30,000 rays each; 3.2° before, at a crease).
+- **The check that a form does not stand proud of its solid** allows what
+  rolling raised along each ray (`rolled`), not a width for the whole
+  form.
+
+### 22.3 Measured (Ø100)
+
+**Creases, over the sweep's 34 forms with a cluster** (29 blend):
+
+| | Section 21 | Now |
+|---|---|---|
+| By the form's own normals, a million steps each | 50, on 10 forms | 0 |
+| On the surface itself, 300,000 steps each | 33, on 10 forms | 0 |
+| Steps in the surface itself met by that scan | 0 | 0 |
+
+Eight more forms outside the sweep (the distorted icosahedron of 17.5 at
+Smooth 20 to 100, three regular truncated solids, one distorted
+octahedron): 20 creases on 4 of them on the surface itself, none now.
+
+**Where the surface moved.** 10 of the 34 forms have pairs that cross
+(102 pairs); the other 24 are identical. On the ten:
+
+- **Fillets:** up to 0.004 to 0.37 mm over the higher cone on nine, and
+  1.43 mm on the distorted triacontahedron of 21.1. That one is a valley
+  of 60° between two spikes of one cluster at a radius of 12.75 mm, and
+  the form now stands 1.43 mm over the valley's line where it stood 0.27.
+  (A ball of that radius leaves 1.97.)
+- **Two strays gone.** On two distorted octahedra a cone stood proud of
+  the plain solid far from its own spike, by 2.4 mm and by 0.8 mm (about
+  75° from its axis, in a window of 108° and 97°). Those windows were
+  widened for the valleys' own blends, which the rolled cones do not
+  have.
+- **Where a cone's window ends:** forms on which the surface steps there
+  by over a micrometre go from 4 to 2. The two left were there before:
+  19 µm on a truncated cube, and a pit on one distorted dodecahedron
+  (22.5).
+
+**A valley between two spikes of one cluster** (the icosahedron of 17.5
+at Smooth 40): the fillet along its line is 0.524 mm deep on the widest,
+for 0.578 with the valley's own blend. It now runs the whole valley, to
+the corners' rounding.
+
+**The sweep of 640:** 14 states differ from section 21's commit, all
+sound both ways; 407 on a form both ways. **The 2,480 states of the
+earlier sweeps:** 32 differ. 30 are sound both ways; one Through state
+crosses in 44 places for 39; one (a distorted octahedron at Smooth 1 with
+a scaled wall of 2.4 mm) is sound in double precision and has one
+crossing pair in single.
+
+**The 350 states of 19.3:** 203 sound for 199, 34 cross for 36, 4 cross
+in single precision only for 6, 213 on a form both ways. The cuboctahedron
+of 21.3 that crossed in 43 places is sound. Of the Through states that
+crossed before, one crosses in 10 places for 2 (its form now holds at a
+radius of 13.96 mm for 10.39), one in 5 for 4, one in 3 for 4 (13 for 8
+in single precision), one in 28 for 33.
+
+**Build time:** the 14 sweep states that changed take 6.1% longer (1.69
+times at most); the others 1.1%.
+
+`npm test` passes (1,000), and acceptance passes on 153 STLs.
+
+### 22.4 Decisions and their costs
+
+- **sin², not tan².** The bowls need distances between directions that
+  hold for any number of cones at once, and the chord between two unit
+  normals does. A fillet at a right angle is half as wide as a valley's
+  blend there, at 60° three quarters, at 30° 0.93.
+- **Tried: the cone's own normal as its direction.** 26 creases stayed of
+  32 on the nine worst forms, up to 37°: new ones, where a flat of one
+  cone meets its rounded strip inside a fillet.
+- **Tried: every cone of a cluster rolled, crossing or not.** A cone that
+  runs on a little under another at an angle raised the surface over it
+  (the fillet is that of the two carried on as planes, and such planes do
+  cross), and builds took 36% longer, three times on a regular
+  dodecahedron with low spikes.
+- **Tried: fillets of full width up to the window's edge,** with windows
+  widened until a cone made no difference there. Cones that run on beside
+  another of their cluster never do, the windows grew to where the cone
+  strays, and the surface stepped where they ended: by up to 0.05 mm, and
+  1.1 mm on one form.
+- **Tried: the width not narrowed near the largest radius.** Steps of
+  half a millimetre where windows end, and 56 creases on the nine forms.
+- **Cost:** per pair of cones of a cluster whose windows meet, the lines
+  their bodies cross in, once; four more exits per cone where two that
+  cross stand within reach.
+
+### 22.5 Not done
+
+- **A pit where two windows leave a gap.** On one sweep state (a
+  distorted dodecahedron, Truncate 15, Spike 1.1, Smooth 40) two cones of
+  a cluster lie on one another, and each window ends where the other cone
+  is taken to hold the surface. Between the two edges is a sliver under
+  0.05 mm wide where neither is asked, and the surface is the body, 3.7
+  mm lower. The windows are checked along 408 directions and miss it. It
+  came in with section 20.
+- **The valley line under a cone's upper half** (21.5) is as it was.
+- **To first order.** The fillet is that of the cones carried on as
+  planes from the ray. Where a cone that crosses another also runs on
+  under it, the surface rises over the two there too.
+- **Pairs are judged at 17 places along each line.** A crossing that
+  shows only between two of them stays a crease.
