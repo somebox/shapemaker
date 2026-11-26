@@ -2928,7 +2928,8 @@ new: the cube above.
   tightly along its sharp valleys.
 - **The planes that hold a cone down, on low spikes** (20.4). A plane is
   left out only where it would cut the ball that rounds the tip. A test
-  of how far it reaches across the spike's faces would keep the form up.
+  of how far it reaches across the spike's faces would keep the form up
+  (section 21).
 - **Forms whose clusters do not blend** (5 of the sweep's 34 with a
   cluster) keep the creases of 19.5.
 - **A low swell along a nearly flat valley** between a cluster and a
@@ -2936,3 +2937,151 @@ new: the cube above.
   allows.
 - **The half-angle crease at a blended valley's ends, and the slivers
   where a blend starts** (19.5).
+
+---
+
+## 21. The planes that hold a cluster's cone down
+
+Status: implemented on top of section 20, 2026-11-26. A plane that would
+lower the upper half of a cluster's cone is turned about its valley's line
+until it leaves that half whole. That restores a spike's face on 4 of the
+sweep's 29 forms with blending clusters (one stood 3.0 mm under its face).
+Where the valley's line itself passes under the cone's upper half, no turn
+will do, and the form is as section 20 left it (21.5).
+
+### 21.1 Why
+
+Section 20.4 left the form up to a millimetre lower beside some corners of
+low spikes. Cone by cone, against the cone of the spike's own faces alone:
+
+- **Most cones lie under it only near their base corners,** as meant: on
+  the icosahedron at Smooth 40, by 0.3 to 0.45 mm at 0.8 of the way from
+  the axis to a corner, and by nothing halfway.
+- **A few lie under it from the tip down.** One of the icosahedron's 11
+  (0.6 mm at a tenth of the way, 1.15 mm halfway), and one of the 12 on
+  the sweep's distorted triacontahedron (0.8 mm at a tenth of the way).
+
+A plane that holds a cone under a neighbouring valley is that valley's
+plane, moved in by 0.525 of the blend's width, and it is left out only
+where it would cut the ball on the axis that rounds the tip. Carried back
+over a wide, low spike it can clear that ball and still lie under the
+spike's faces most of the way up. The form of section 19 had the same cut,
+shallower, with the plane on the valley's line: on one sweep state a face
+stood 2.8 mm over the form a third of the way down from the tip, and 3.4
+mm with a cluster that blends.
+
+### 21.2 How
+
+In `spikedForms`, for the cones of clusters that blend. The other forms
+are as they were.
+
+- **The upper part of a cone** (`coreOf`): the cone of the spike's own
+  faces alone, rolled, along rays from the axis to half the way to each
+  corner and to the middle of each base edge (`CORE`). What is kept are
+  the centres of the balls that round it there.
+- **A valley's plane that cuts one of those balls is turned** about the
+  valley's line, moved in, by the least angle at which it cuts none
+  (`sparing`), and by no more than 0.8 of the angle between the plane and
+  the valley's faces. Along the valley it holds the cone as far under as
+  before, and it stays inside the valley's wedge.
+- **Where a ball lies on the line,** or no turn within that limit clears
+  them all, the plane stays as it was.
+
+### 21.3 Measured (Ø100)
+
+**The sweep's 29 forms with blending clusters:** 4 change. How far the
+form lies under the spike's face where it changes most:
+
+| Sweep state | Section 19 | Section 20 | Now |
+|---|---|---|---|
+| Random hull, Spike 1.7, Smooth 10 | 1.8 mm | 3.0 mm | 0.1 mm |
+| Octahedron, Truncate 40, Spike 1.3, distorted, Smooth 20 | 2.8 mm | 3.4 mm | 1.3 mm |
+| Octahedron, Truncate 15, Spike 1.1, distorted, Smooth 70 | 0.31 mm | 0.40 mm | 0.11 mm |
+| Octahedron dual, Truncate 40, Spike 1.1, distorted, Smooth 50 | 1.47 mm | 1.71 mm | 1.58 mm |
+
+No form stands further over its solid than it did (30,000 rays each). The
+icosahedron's creases are those of 20.3 (3, 0, 0 and 0).
+
+**Creases across the sweep.** Section 20 measured creases on the
+icosahedron alone. A scan of a million steps over each of the sweep's 34
+forms that have a cluster (Subdivide None), creases met and the worst jump
+of the normal:
+
+| Sweep state | Section 19 | Section 20 | Now |
+|---|---|---|---|
+| All 34 | 109, on 13 | 51, on 10 | 50, on 10 |
+| 15: octahedron, Truncate 40, Spike 1.3, distorted, Smooth 20 | 13 (72°) | 11 (56°) | 9 (56°) |
+| 23: sphere hull, Spike 1.3, distorted, Smooth 10 | 0 | 2 (9°) | 2 (9°) |
+| 27: sphere hull, Truncate 20, Spike 1.3, Smooth 70 | 4 (39°) | 0 | 0 |
+| 59: dodecahedron, Truncate 15, Spike 1.1, Smooth 20 | 2 (10°) | 0 | 0 |
+| 86: random hull, Spike 1.7, Smooth 10 | 1 (23°) | 1 (56°) | 1 (56°) |
+| 124: octahedron, Truncate 20, Spike 1.1, distorted, Smooth 10 | 15 (76°) | 5 (39°) | 5 (39°) |
+| 165: octahedron, Truncate 15, Spike 1.1, distorted, Smooth 70 | 10 (71°) | 12 (71°) | 12 (71°) |
+| 175: dodecahedron, Truncate 15, Spike 1.1, distorted, Smooth 40 | 11 (39°) | 0 | 0 |
+| 210: cuboctahedron, Spike 1.1, distorted, Smooth 5 | 2 (3°) | 1 (9°) | 1 (9°) |
+| 349: tetrahedron, Truncate 20, Spike 1.3, distorted, Smooth 20 | 1 (1°) | 3 (36°) | 3 (36°) |
+| 354: cube, Truncate 40, Spike 1.3, Smooth 50 | 7 (2°) | 0 | 0 |
+| 454: rhombic dodecahedron, Truncate 40, Spike 1.1, distorted, Smooth 100 | 13 (43°) | 6 (41°) | 6 (41°) |
+| 520: octahedron dual, Truncate 40, Spike 1.1, distorted, Smooth 50 | 12 (66°) | 6 (43°) | 7 (43°) |
+| 611: rhombic triacontahedron, Spike 1.1, distorted, Smooth 40 | 18 (35°) | 4 (22°) | 4 (22°) |
+
+The other 20 have none in any of the three. So the clusters of section 20
+halve the creases across the sweep: gone from 4 forms, fewer on 6, as
+many on one with a wider jump (state 86), and more on 3 (states 23, 165
+and 349). On 5 of the 34 the clusters do not blend, and none of those has
+a crease either way. This section changes two counts by one or two.
+
+**The sweep of 640:** the 4 states above change against section 20's
+commit, sound both ways; against section 19's the totals are those of
+20.3. **The scan of 17.3** is as in 20.3. **The 2,480 states of the
+earlier sweeps:** 8 of the 46 that differed from section 19's commit
+differ from section 20's too; all are sound or cross as in 20.3, and none
+loses its form.
+
+**The 350 states of 19.3,** against section 19's commit: 199 sound for
+196 (200 with section 20), 36 cross for 36 (35), 6 cross in single
+precision only for 7, 213 on a form for 208. The one that is worse than
+with section 20: a distorted cuboctahedron with Spike 1.1 and a wall of
+0.8 mm. Its form with blending clusters was refused there (the inner
+skin came through the outer one by 0.32 mm) and it was built, sound,
+with the form of section 19. Now the two skins are 0.23 mm apart at that
+place, just over the 0.2 mm under which a form is refused, the form
+stands, and one opening's walls cross in 43 places.
+
+**Build time,** as in 20.3: the 43 sweep states that changed with
+section 20 take 1.4% longer than with it (1.11 times at most), and 23%
+longer than with section 19's commit, for 22%.
+
+`npm test` passes (997), and acceptance passes on 153 STLs.
+
+### 21.4 Decisions and their costs
+
+- **The plane turns; it is not moved out or left out.** Both were built.
+  Left out, the cone had nothing to hold it under that valley: on the
+  distorted octahedron above it stood 3.5 mm higher than the form of
+  section 19 in one place, and the icosahedron had a crease of 9° at
+  Smooth 70. Moved out as far as cleared the balls, the cone stood 1.1
+  mm proud of the solid over the neighbouring valley, with the same
+  crease.
+- **Half the way out.** With 0.7 of the way protected and the planes
+  moved out, a cone stood 2.1 mm proud.
+- **Tried and dropped:** testing a plane against the corners of the
+  spike's inset cone, the true centres of the balls that round the tip.
+  On a low spike those corners lie far outside the spike (hundreds of
+  millimetres on the icosahedron at Smooth 40), and nearly every plane
+  fails: the icosahedron had 13 to 15 creases again, up to 46°.
+- **Cost:** one small hull more for each spike of a blending cluster.
+
+### 21.5 Not done
+
+- **A valley line that passes under the cone's upper half.** No plane
+  through it clears the balls. On the triacontahedron of 21.1 (a radius
+  of 12.8 mm on spikes 4 mm high) the cone still lies 0.8 mm under its
+  faces near the tip, and the form 0.96 mm under the form of section 19.
+  The cone would have to leave the blend beyond its corners by some
+  means other than a plane.
+- **Creases across the sweep** (21.3) are where two cones of a cluster
+  cross and the cluster holds weight. A small change in one cone's
+  height moves such a crossing into sight or out of it. A blend between
+  two cones of a cluster wherever they cross, as wide as the angle
+  between them allows, would take them out.

@@ -261,7 +261,9 @@ Subdivide is None:
   ([research, section 20](research/smooth-and-rounding.md)). Two things
   are left on irregular solids. Beside some corners of low, distorted
   spikes a cluster's cone gives way early, and the form lies up to a
-  millimetre under the spike's face there. And where a cone
+  millimetre under the spike's face there (the planes that hold a cone
+  down are turned away from the upper half of its spike where they can
+  be: [section 21](research/smooth-and-rounding.md)). And where a cone
   holds weight at every size its window could have, the window ends where
   the surface steps least: by a few tenths of a millimetre on some random
   hulls, and by over a millimetre on the odd one

@@ -613,6 +613,14 @@ const LEVEL_SHARP = 1e-4;
 const VALLEY_UNDER = 0.3;
 
 /**
+ * A plane that holds a cluster's cone down may lower the cone near the
+ * base corners only: not along the upper part of the spike, this share of
+ * the way from its axis to each corner and to the middle of each base edge
+ * ({@link spikedForms}).
+ */
+const CORE = 0.5;
+
+/**
  * A spiked solid read as its spikes: a convex base with a pyramid standing
  * on every face (`spikeSkeleton`).
  *
@@ -1684,11 +1692,93 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
     body = bodyOf();
   }
   const slack = 1e-9 * body.size;
+  /**
+   * The upper part of a spike's cone, as the centres of the balls that
+   * round it along rays from the axis out to {@link CORE} of the way to
+   * each corner and to the middle of each base edge: the cone of the
+   * spike's own faces alone, rolled.
+   */
+  const coreOf = (s) => {
+    const own = s.faces.map((fi) => flank(fi));
+    const u = cross(s.axis, Math.abs(s.axis[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]);
+    const ul = Math.hypot(u[0], u[1], u[2]);
+    const w = cross(s.axis, u);
+    for (let k = 0; k < 3; k++) {
+      const a = (2 * Math.PI * k) / 3, c = Math.cos(a) / ul, sn = Math.sin(a) / ul;
+      own.push({
+        n: [0, 1, 2].map((q) => -0.5 * s.axis[q] + 0.8660254037844386 * (c * u[q] + sn * w[q])),
+        d: 4 * body.size,
+      });
+    }
+    const bare = ballForm(insetBody(own, R), R);
+    const ap = s.points[0], out = [];
+    const at = (p, t) => {
+      const d = [ap[0] + t * (p[0] - ap[0]), ap[1] + t * (p[1] - ap[1]), ap[2] + t * (p[2] - ap[2])];
+      const dl = Math.hypot(d[0], d[1], d[2]);
+      const a = bare.exit(d[0] / dl, d[1] / dl, d[2] / dl, bare.last);
+      out.push([(a * d[0]) / dl - R * bare.nx, (a * d[1]) / dl - R * bare.ny, (a * d[2]) / dl - R * bare.nz]);
+    };
+    at(ap, 0);
+    for (let k = 1; k < s.points.length; k++) for (const t of [0.5 * CORE, CORE]) at(s.points[k], t);
+    for (const ei of s.edges) {
+      const e = edges[ei];
+      const mid = [0, 1, 2].map((k) => 0.5 * (positions(e.a, k) + positions(e.b, k)));
+      for (const t of [0.5 * CORE, CORE]) at(mid, t);
+    }
+    return out;
+  };
   const cones = spikes.map((s, si) => {
     const drop = LOWER * kappa[si];
     // The ball that rounds the tip sits this far down the axis.
     const depth = R / s.slope;
     const clears = (o, by) => o.top + depth * o.lean - by - R > slack;
+    // A plane that holds a cluster's cone down should leave the upper part
+    // of the cone whole, too. On a low spike a neighbour's valley plane,
+    // moved in, can pass over the ball on the axis and still lie under the
+    // spike's faces most of the way up: the cone came out up to a
+    // millimetre under them, from the tip down. Such a plane is turned
+    // about the valley's own line, moved in, as far as leaves that part
+    // whole: along the valley it holds the cone as far under as before,
+    // and it stays inside the valley's own wedge. (Moved out instead, or
+    // left out, it let the cone stand a millimetre proud over the valley.)
+    const core = blendClusters && many[cluster[si]] && drop > 0 ? coreOf(s) : null;
+    /**
+     * The plane of valley e moved in by `by`, turned about the valley's
+     * line by the least angle at which it cuts none of the balls of the
+     * cone's upper part. As it stands where it cuts none, where no turn
+     * inside the valley's wedge will do, or where a ball lies on the line.
+     */
+    const sparing = (e, by) => {
+      const plain = { n: e.n, d: e.d - by };
+      if (!core || core.every((c) => plain.d - dot(e.n, c) - R > -slack)) return plain;
+      const A = [0, 1, 2].map((k) => positions(e.a, k)), B = [0, 1, 2].map((k) => positions(e.b, k));
+      const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], ul = Math.hypot(u[0], u[1], u[2]);
+      if (!(ul > 0)) return plain;
+      const w = cross([u[0] / ul, u[1] / ul, u[2] / ul], e.n);
+      // A point of the line, moved in.
+      const p0 = [A[0] - by * e.n[0], A[1] - by * e.n[1], A[2] - by * e.n[2]];
+      // Each ball allows the turns from `lo` to `hi` (the plane's normal is
+      // cos φ · n + sin φ · w); the widest turn stays short of the valley's
+      // own faces.
+      const most = 0.8 * Math.acos(Math.min(1, Math.max(-1, dot(e.n, frames[e.faces[0]].normal))));
+      let lo = -most, hi = most;
+      for (const c of core) {
+        const rel = [c[0] - p0[0], c[1] - p0[1], c[2] - p0[2]];
+        const a = dot(e.n, rel), b = dot(w, rel), rho = Math.hypot(a, b);
+        if (!(rho > R)) return plain;
+        // a cos φ + b sin φ ≤ −R: φ within acos(−R / ρ) … 2π − acos(−R / ρ) of the ball's own direction.
+        const mid = Math.atan2(b, a) + Math.PI, half = Math.PI - Math.acos(-R / rho);
+        let m = mid;
+        while (m > Math.PI) m -= 2 * Math.PI;
+        while (m < -Math.PI) m += 2 * Math.PI;
+        lo = Math.max(lo, m - half);
+        hi = Math.min(hi, m + half);
+      }
+      if (!(lo <= hi)) return plain;
+      const phi = lo > 0 ? lo : hi < 0 ? hi : 0;
+      const n = [0, 1, 2].map((k) => Math.cos(phi) * e.n[k] + Math.sin(phi) * w[k]);
+      return { n, d: dot(n, p0) };
+    };
     /** True when spike x shares a ridge with this one. */
     const ridged = (x) => s.edges.some((ei) => !edges[ei].valley && edges[ei].spikes.includes(x));
     /** True when face fi, as it stands, cuts nothing off this spike. */
@@ -1730,7 +1820,7 @@ export function spikedForms(parts, frames, R, blendR = R, valleyBlends = true, b
       // cuts the spike's face a little way down instead.)
       const by = drop + (many[cluster[si]] || level(e) ? under(e) : beside(e));
       if (!clears(o, by)) continue;
-      planes.push({ n: e.n, d: e.d - by });
+      planes.push(sparing(e, by));
       rimmed.add(o.edge);
     }
     for (const o of s.others) {

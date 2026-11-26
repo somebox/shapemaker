@@ -991,6 +991,47 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
+  it("turns a plane that holds a cluster's cone down away from the upper part of its spike", () => {
+    // A wide, low spike of this distorted solid stands beside two small
+    // ones, and the plane of the valley between those, carried back over
+    // it, lies under its own face most of the way up: the cone came out
+    // 3.4 mm under the face a third of the way down from the tip (2.8 mm
+    // while its cluster had no blend, with the plane on the valley's
+    // line). Turned about that line the plane leaves the upper half whole.
+    const { frames, parts } = spiked({
+      base: "octahedron", seed: 4483, spike: 1.3, truncate: 40, jitter: 20, jitterMode: "surface",
+    });
+    const R = 0.2 * nearestPlane(frames, parts) + 1.5;
+    const d = unitOf([0.3111, -0.2374, 0.9203]);
+    // The ray leaves the solid through a face of a spike with a ridge.
+    let solid = 0, through = -1;
+    parts.spikes.forEach((sp, si) => {
+      const corners = sp.edges.map((ei) => parts.edges[ei]);
+      const inside = corners.every((e) => {
+        const a = [0, 1, 2].map((k) => parts.points[e.a * 3 + k]), b = [0, 1, 2].map((k) => parts.points[e.b * 3 + k]);
+        const m = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const side = m[0] * sp.points[0][0] + m[1] * sp.points[0][1] + m[2] * sp.points[0][2];
+        return (m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) * side >= 0;
+      });
+      if (!inside) return;
+      through = si;
+      for (const fi of sp.faces) {
+        const fr = frames[fi];
+        const t = fr.inradius / (fr.normal[0] * d[0] + fr.normal[1] * d[1] + fr.normal[2] * d[2]);
+        if (t > 0 && (solid === 0 || t < solid)) solid = t;
+      }
+    });
+    assert.ok(through >= 0 && parts.spikes[through].edges.some((ei) => !parts.edges[ei].valley));
+    const form = spikedForms(parts, frames, R).form(R);
+    const cone = form.cones[through].form;
+    const under = solid - cone.exit(d[0], d[1], d[2], cone.last);
+    assert.ok(under > 0 && under < 1.5, `the cone lies ${under} mm under the spike's face`);
+    assert.ok(solid - form.exit(d[0], d[1], d[2]) < 1.5);
+    // With clusters that do not blend the form is as it was.
+    const hard = spikedForms(parts, frames, R, R, true, false).form(R);
+    assert.ok(solid - hard.exit(d[0], d[1], d[2]) > 2.5);
+  });
+
   it("asks for one sample at a crease, not a crowd of them", () => {
     // With clusters that do not blend, this solid's form has creases round
     // the corners where their cones cross one another. Most of its edges
