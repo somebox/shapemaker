@@ -369,7 +369,14 @@ closely. An ellipse is held to the same measure. Where its samples are too
 few across a sliver, the rim built from them cuts straight across the
 ellipse, and the face takes the bare inset polygon, whose straight edges
 are built exactly. A face whose built rim would still come within 0.1 mm
-of the centroid stays closed. Each face boundary is
+of the centroid stays closed. The smallest opening reported, per face and
+for the shape, is this same measure: twice the built rim's distance from the
+centroid (under Through sides, the cutter's), not twice its nearest
+sample's. It is never over the opening as designed, and falls short of it
+by what the rim's straight segments cut off a curved outline. Where the
+opening is round at the middle of a side (an ellipse, or a small triangle
+whose fillet fills it) that is about 3% at Normal quality, 10% at Draft
+and 1% at Fine; along a straight side it is nothing. Each face boundary is
 subdivided globally so adjacent faces share identical points. The opening is
 sampled on matching centroid rays, preserving the prototype's non-intersecting
 annulus construction. Spike does not change this: openings still require
@@ -507,8 +514,15 @@ stay sharp.
 Subdivide seams that stay coplanar with their parent face are **not** rounding
 features: Stage-2 follows the parent (macro) graph so a subdivided icosahedron
 rounds the original 30 edges rather than leaving sharp midpoints on the 4:1
-split, and the seams keep their edge sampling in each face's boundary ring so
-the opening outline is byte-for-byte the same construction as without rounding.
+split, and every side of every face keeps its edge sampling in the face's
+boundary ring: a seam carries the samples itself, and a rounding strip carries
+them on each stretch between two subdivision vertices of its parent edge, not
+once over the whole edge. A face's opening is built from its samples along the
+rays to those points, so it follows the same outline as without rounding.
+(Spread once over the parent edge, the samples would leave a subdivided
+face's side on it one to four points, and its opening a chord across its own
+outline.) A stretch too short to hold its samples apart keeps its two ends
+only.
 Smooth bends those parent groups out of plane, but they remain one macro
 face: Smooth already rounded the creases between siblings, so Rounding fillets
 only the parent edges — bent chains, one strip per straight run, mitred at
@@ -781,7 +795,8 @@ and can highlight limiting faces.
 
 Metrics are computed once by `compile()` and include dimensions, triangle
 count, volume, edge minimum/mean/maximum, selected-edge length, wall and border
-ranges, applied fillet range, minimum opening diameter, and the longest
+ranges, applied fillet range, minimum opening diameter (of the rim as
+built), and the longest
 near-horizontal skeleton edge. Placement-dependent metrics use the orientation
 matrix.
 

@@ -642,15 +642,16 @@ export function buildShell(skeleton, opts) {
     }
     // The floor, last, on the rim that is built: the measures further up
     // are of the exact outline, and even the bare inset's samples can cut
-    // across a corner the rays miss.
-    if (!through && 2 * rimClearance(rad, ang) < OPENING_MIN_MM) {
+    // across a corner the rays miss. The smallest opening is read off the
+    // same rim: its nearest sample overstates it wherever the rim's nearest
+    // point lies between two.
+    const minR = rimClearance(rad, ang);
+    if (!through && 2 * minR < OPENING_MIN_MM) {
       return { B2x, B2y, ang, turn, closed: "narrow" };
     }
-    let minR = Infinity;
     /** @type {number[][]} virtual outer-lip corners (not always pushed) */
     const ooPts = [];
     for (let k = 0; k < m; k++) {
-      minR = Math.min(minR, rad[k]);
       const ox = rad[k] * Math.cos(ang[k]);
       const oy = rad[k] * Math.sin(ang[k]);
       ooPts.push([
@@ -999,12 +1000,13 @@ export function buildShell(skeleton, opts) {
         Px[k] = radT[k] * Math.cos(angT[k]);
         Py[k] = radT[k] * Math.sin(angT[k]);
       }
-      minR = Math.min(...radT);
+      // The cutter's edges are the rim here, and the smallest opening is
+      // measured on them, as the other Sides settings measure theirs.
+      minR = rimClearance(radT, angT);
       // Microscopic faces (heavy Truncate leaves ~0.1 mm squares) stay
       // closed: a cutter that small cannot print and only leaves contacts
-      // the boolean resolves into zero-area triangles. Measured on the
-      // cutter's edges, as the other Sides settings measure their rim.
-      if (2 * rimClearance(radT, angT) < OPENING_MIN_MM) {
+      // the boolean resolves into zero-area triangles.
+      if (2 * minR < OPENING_MIN_MM) {
         throughClosedFaces++;
         faceMetrics.push({
           faceIndex: fi,

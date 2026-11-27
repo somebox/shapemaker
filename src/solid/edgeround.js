@@ -17,8 +17,10 @@
  * degenerate in float32.
  *
  * Internal seams carry no strip but keep their edgeDiv samples in the
- * face ring, so the opening outline (radially sampled on the ring's rays)
- * is unchanged by rounding.
+ * face ring, and a strip carries them on each stretch between two of its
+ * edge's subdivision vertices, so every side of every face has the points
+ * it has without rounding and the opening (radially sampled on the ring's
+ * rays) is built to the same outline.
  *
  * Construction per edge (faces a, b; in-plane inward edge normals t_a,
  * t_b — not orthogonal in general): a TRUE circular arc of radius r in
@@ -199,6 +201,14 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   // Well under the width floor (so rows of one column never merge) and
   // well over float32 resolution (so a merged pair is really coincident).
   const mergeTol = 1e-5 * circumradius;
+  /** Closest two lengthwise samples of a stretch, as a share of its length. */
+  let sampleStep = 1;
+  for (let i = 0; i <= lengthwise.length; i++) {
+    sampleStep = Math.min(
+      sampleStep,
+      (i < lengthwise.length ? lengthwise[i] : 1) - (i > 0 ? lengthwise[i - 1] : 0),
+    );
+  }
 
   const macroAngleAt = (m, v) => {
     const ring = outerRing[m];
@@ -364,24 +374,39 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     const t0edge = e.len > 0 ? lu / e.len : 0;
     const t1edge = e.len > 0 ? 1 - lv / e.len : 1;
     const denom = (t1edge - t0edge) || 1;
-    const colFracs = [{ frac: 0, vert: e.u }];
-    for (const fr of lengthwise) colFracs.push({ frac: fr, vert: -1 });
+    // Columns. The edge's own vertices come first: its two ends, and the
+    // subdivision vertices between them that the end trims leave on the
+    // strip. Each stretch between two of them is one side of a face on
+    // either side of the edge, and takes the lengthwise samples to itself,
+    // as an internal seam does and as every edge does without rounding.
+    // Spread once over the whole edge, they leave a subdivided face's side
+    // one to four points (the middle sides of a 4:1 split a single one),
+    // and the face's opening, sampled on the rays to those points, is then
+    // built as a chord across its own outline.
+    const stops = [{ frac: 0, vert: e.u }];
     for (let i = 1; i < e.verts.length - 1; i++) {
       const vi = e.verts[i];
       const t = dot(sub(P(vi), e.U), e.d) / e.len;
       const frac = (t - t0edge) / denom;
-      if (frac > 1e-9 && frac < 1 - 1e-9) colFracs.push({ frac, vert: vi });
+      if (frac > 1e-9 && frac < 1 - 1e-9) stops.push({ frac, vert: vi });
     }
-    colFracs.push({ frac: 1, vert: e.v });
-    colFracs.sort((a, b) => a.frac - b.frac);
+    stops.push({ frac: 1, vert: e.v });
+    stops.sort((a, b) => a.frac - b.frac);
+    const spanLen = Math.hypot(span[0], span[1], span[2]);
     const merged = [];
-    for (const c of colFracs) {
+    for (const c of stops) {
       const last = merged[merged.length - 1];
       if (last && Math.abs(last.frac - c.frac) < 1e-9) {
-        if (c.vert >= 0) last.vert = c.vert;
-      } else {
-        merged.push({ frac: c.frac, vert: c.vert });
+        last.vert = c.vert;
+        continue;
       }
+      // A stretch too short to hold its samples apart (the trim can end
+      // just short of a subdivision vertex) keeps its two ends only.
+      if (last && (stops.length === 2 || (c.frac - last.frac) * spanLen * sampleStep >= mergeTol)) {
+        const from = last.frac, width = c.frac - last.frac;
+        for (const fr of lengthwise) merged.push({ frac: from + width * fr, vert: -1 });
+      }
+      merged.push({ frac: c.frac, vert: c.vert });
     }
     // Inner-shell displacement weights per column, piecewise linear along
     // the edge's own vertices. The end columns move exactly with their

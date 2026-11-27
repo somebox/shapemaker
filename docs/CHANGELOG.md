@@ -96,6 +96,28 @@ onward every release gets a full entry here, and breaking changes to the
     inside and out. Being inside the outline was not enough.
   - Edges that meet at a bend of more than 5° no longer share one rounding
     width as if they were one straight run.
+- **With Rounding, openings on subdivided faces are built as designed.** A
+  rounded edge carried one edge's worth of points along the whole parent
+  edge, so a subdivided face's side on it had one to four points where it
+  has nine without Rounding. The opening is built from points along the
+  rays to them, and it ran straight across its own outline: on an
+  icosahedron at Subdivide Twice with Rounding 1 mm it came out 3.61 mm
+  across where 4.86 mm was designed. Each such side now has its nine
+  points, and that opening is 4.68 mm across (4.71 mm with Rounding off).
+  Shapes with Subdivide and Rounding have a sixth to two fifths more
+  triangles for it (189,000 for 148,680 on that one), and a rim's rounding
+  can change on a face along a parent edge, either way, to fit the border
+  the opening as designed leaves it.
+- **The smallest opening is measured on the opening as it is built**: the
+  nearest point of its rim, where it used to be the nearest of the points
+  the rim is built from. That read 4.86 mm on the shape above, and 5% over
+  what was built on a dodecahedron at Subdivide Once (6.48 mm for 6.16 mm).
+  Under Through sides it is measured on the cutter. On a shape that has
+  not changed the figure reads the same or lower: about 3% lower where the
+  openings are round (10% at Draft quality), and far lower on a sliver
+  face, where the points all lie far out along the face and the rim
+  between two of them passes close to its centre. It never reads more than
+  the opening as designed.
 - **A warning says when a face could not be fitted**, with the count.
   Those faces are built as they are and may pass through their neighbours.
   A face that a second layout of its inner opening fits is not counted.
