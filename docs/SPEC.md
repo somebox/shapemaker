@@ -285,7 +285,12 @@ Subdivide is None:
   there shares it; elsewhere the pieces' balls differ and are blended as far
   as they stand apart. Within a pit the pieces are blended across its valleys
   into the same fillet as a spiked shape's, and the fill tapers to nothing
-  toward each peak, where the valley runs into the peak's ball. $R$ is
+  toward each peak, where the valley runs into the peak's ball. A piece
+  counts only inside a window round its ridge, which ends where the surface
+  is the same without it. In a pit it does not border, a piece is the
+  surface only where it stands above the pit's own pieces, so one that lies
+  along a face there leaves the face flat
+  ([section 25](research/smooth-and-rounding.md)). $R$ is
   measured against the nearest face plane, which passes closer to the centre
   the deeper the dimples, so a deeper dimple ends in a smaller ball at 100%
   (and an irregular shape, where one face passes much closer than the rest,

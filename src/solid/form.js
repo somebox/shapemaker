@@ -1285,6 +1285,11 @@ function rollOver(list, count, val, sp, wide, lam, at) {
  * (`kappa`), and afterwards how those widths change across rays (`slope`,
  * which adds a weight times the width's gradient on the unit sphere), so
  * the normal of the result stays true where a width fades in or out.
+ * A part with no width along a ray may then stand apart (`apart`): it is no
+ * floor under the others, which blend as if it were not there, and is the
+ * surface only where it stands above that blend. (As a floor, a part that
+ * lies level with another's face, or a little under it, takes weight from
+ * it and lifts the face by up to an eighth of the other's width.)
  *
  * @param {ReturnType<typeof ballForm> | null} body
  * @param {{ form: ReturnType<typeof ballForm>, kappa: number, axis: number[], cosWindow: number, rim?: number }[]} cones
@@ -1310,9 +1315,11 @@ function rollOver(list, count, val, sp, wide, lam, at) {
  * @param {null | {
  *   at: (dx: number, dy: number, dz: number) => void,
  *   kappa: (cone: number) => number,
+ *   apart: (cone: number) => boolean,
  *   slope: (cone: number, weight: number, sum: Float64Array) => void,
  *   near?: () => Int32Array,
- * }} [field]  `near`, if given, names the cones whose window can hold the ray
+ * }} [field]  `apart` is asked of a cone with no width along the ray;
+ *   `near`, if given, names the cones whose window can hold the ray
  * @param {null | {
  *   of: ArrayLike<number>,
  *   inner: null | {
@@ -1343,8 +1350,8 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
   const rule = new Int32Array(cones.length).fill(-1);
   /** The cone on top along the last ray (−1: the body, or none). */
   let lead = -1;
-  /** Which cone each asked form is (−1: the body). */
-  const which = new Int32Array(N);
+  /** Which cone each asked form is (−1: the body), and whether it stands apart along the ray (a field's `apart`). */
+  const which = new Int32Array(N), off = new Uint8Array(N);
   // Windows, flat: every ray is tested against them.
   const M = cones.length;
   const aX = new Float64Array(M), aY = new Float64Array(M), aZ = new Float64Array(M);
@@ -1427,9 +1434,10 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     rays: 0,
     asked: 0,
     ruled: 0,
-    /** The parts, for tests. */
+    /** The parts and the field, for tests. */
     body,
     cones,
+    field,
     /** How far rolling raised a cluster over the highest of its cones along the last ray (the most, among the clusters asked). */
     rolled: 0,
     exit: clusters ? exitClustered : exit,
@@ -1445,7 +1453,9 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     // plus half its own width is lower holds no weight and changes nothing.
     // (Lower, not level: forms without a blend meet in creases, and which
     // of two that tie is taken there must not depend on who was asked.)
-    let level = -Infinity;
+    // A form that stands apart (see above) does not set that level, and
+    // changes nothing where it lies under the highest exit so far.
+    let level = -Infinity, high = -Infinity;
     if (body) {
       val[0] = body.exit(dx, dy, dz, body.last);
       nX[0] = body.nx; nY[0] = body.ny; nZ[0] = body.nz;
@@ -1476,11 +1486,15 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
       if (anchor < 0) anchor = c;
       const f = parts[c];
       const hc = field ? 0.5 * field.kappa(c) : half[c];
+      const far = field !== null && !(hc > 0) && field.apart(c);
       // A form lies under each of its own planes. Where the plane it left
       // through last time is already low enough, so is the form.
-      if (rule[c] >= 0 && f.under(rule[c], dx, dy, dz) + hc < level) {
-        form.ruled++;
-        continue;
+      if (rule[c] >= 0) {
+        const most = f.under(rule[c], dx, dy, dz);
+        if (far ? most < high : most + hc < level) {
+          form.ruled++;
+          continue;
+        }
       }
       form.asked++;
       const a = f.exit(dx, dy, dz, f.last);
@@ -1492,14 +1506,17 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
         nX[at] = nX[at - 1]; nY[at] = nY[at - 1]; nZ[at] = nZ[at - 1];
         kap[at] = kap[at - 1];
         which[at] = which[at - 1];
+        off[at] = off[at - 1];
         at--;
       }
       val[at] = a;
       nX[at] = f.nx; nY[at] = f.ny; nZ[at] = f.nz;
       kap[at] = 2 * hc;
       which[at] = c;
+      off[at] = far ? 1 : 0;
       if (f.last < f.flats) rule[c] = f.last;
-      if (a - hc > level) level = a - hc;
+      if (a - hc > level && !far) level = a - hc;
+      if (a > high) high = a;
       n++;
     }
     if (n === 0) throw new Error("form: a ray from the centre meets no part of the form");
@@ -1519,10 +1536,13 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     }
     // Water level τ: a form with κ > 0 holds weight (aᵢ + ½κᵢ − τ)/κᵢ
     // where that is positive; forms with κ = 0 hold the rest at τ = their
-    // largest exit.
-    let hard = -1;
+    // largest exit. (Not those that stand apart: `lone` is the highest.)
+    let hard = -1, lone = -1;
     for (let i = 0; i < n; i++) {
-      if (!(kap[i] > 0) && (hard < 0 || val[i] > val[hard])) hard = i;
+      if (kap[i] > 0) continue;
+      if (off[i]) {
+        if (lone < 0 || val[i] > val[lone]) lone = i;
+      } else if (hard < 0 || val[i] > val[hard]) hard = i;
     }
     const floor = hard < 0 ? -Infinity : val[hard];
     let m = 0;
@@ -1564,6 +1584,15 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
     if (hard >= 0 && total < 1) {
       lam[hard] = 1 - total;
       out += lam[hard] * val[hard];
+    }
+    // A form that stands apart is the surface only where it stands above
+    // all that. Level with it or a little under, it would take weight as
+    // a floor does, and lift a face it only lies along.
+    if (lone >= 0 && (val[lone] >= out || (used === 0 && hard < 0))) {
+      for (let a = 0; a < used; a++) lam[order[a]] = 0;
+      if (hard >= 0) lam[hard] = 0;
+      lam[lone] = 1;
+      out = val[lone];
     }
     // The blended surface's normal, from the parts' normals: for a
     // surface ρ(d) it is along d − ∇ρ/ρ, and ∇ρ = Σ λᵢ∇ρᵢ.
@@ -3217,6 +3246,24 @@ const PIECES_MOST = 8;
 const ASKS_MOST = 2000;
 
 /**
+ * A ridge's piece is looked at along this many directions round its
+ * window's edge, after `WINDOW_SPOKES` and those toward its pits and their
+ * corners: a piece can stand in the blend on a stretch a degree or two
+ * long, and the surface steps where a window ends on one.
+ */
+const PIECE_SPOKES_FINE = 720;
+
+/**
+ * A step in the surface where a ridge's piece's window ends that counts as
+ * none, as a share of the solid's size: 5 nm on a 100 mm shape, about the
+ * least an STL file's numbers can tell apart there. (A piece with a blend
+ * width holds a little weight far past where it moves the surface by that
+ * much. Windows that reached out for all of it had forms refused that
+ * build well.)
+ */
+const PIECE_STEP_MOST = 1e-7;
+
+/**
  * A dimpled form's blends are no wider than this share of what is left of
  * the nearest face's distance beyond the form's radius.
  */
@@ -3558,26 +3605,43 @@ export function dimpleParts(skeleton, frames) {
 }
 
 /**
- * Water level of a blend (see {@link blendedForm}) among n forms with exits
- * `val` and blend widths `kap`: a form holds weight only where its exit
- * plus half its width stands above it.
+ * A blend with a `field` (see {@link blendedForm}) among n pieces with
+ * exits `val` and blend widths `kap`, of which those marked in `off` stand
+ * apart: what the surface comes to along the ray. (−∞ among none.)
  */
-function waterLevel(val, kap, n) {
-  let floor = -Infinity, inv = 0, sum = 0;
-  for (let i = 0; i < n; i++) if (!(kap[i] > 0) && val[i] > floor) floor = val[i];
-  // Lower the level from the highest brim until the weights above it add up to one.
-  const brims = [];
-  for (let i = 0; i < n; i++) if (kap[i] > 0) brims.push(i);
-  brims.sort((p, q) => val[q] + 0.5 * kap[q] - (val[p] + 0.5 * kap[p]));
-  for (let a = 0; a < brims.length; a++) {
-    const i = brims[a];
-    sum += (val[i] + 0.5 * kap[i]) / kap[i];
-    inv += 1 / kap[i];
-    const t = (sum - 1) / inv;
-    const next = a + 1 < brims.length ? val[brims[a + 1]] + 0.5 * kap[brims[a + 1]] : -Infinity;
-    if (t >= next) return Math.max(floor, t);
+function blendOf(val, kap, off, n) {
+  let floor = -Infinity, lone = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (kap[i] > 0) continue;
+    if (off[i]) lone = Math.max(lone, val[i]);
+    else floor = Math.max(floor, val[i]);
   }
-  return floor;
+  // The water level among the pieces with a width: the level among those
+  // whose brims (exit plus half the width) stand above the last level
+  // found, until none of them drops out. No lower than the floor.
+  let level = -Infinity;
+  for (let live = -1; ;) {
+    let count = 0, sum = 0, inv = 0;
+    for (let i = 0; i < n; i++) {
+      if (!(kap[i] > 0) || !(val[i] + 0.5 * kap[i] > level)) continue;
+      count++;
+      sum += (val[i] + 0.5 * kap[i]) / kap[i];
+      inv += 1 / kap[i];
+    }
+    if (count === 0 || count === live) break;
+    live = count;
+    level = (sum - 1) / inv;
+  }
+  level = Math.max(floor, level);
+  if (level === -Infinity) return lone;
+  // Σ λᵢaᵢ + ½κᵢλᵢ(1 − λᵢ), the floor holding the rest: the level plus ½ Σ κᵢλᵢ².
+  let out = level;
+  for (let i = 0; i < n; i++) {
+    if (!(kap[i] > 0)) continue;
+    const up = val[i] + 0.5 * kap[i] - level;
+    if (up > 0) out += (0.5 * up * up) / kap[i];
+  }
+  return Math.max(lone, out);
 }
 
 /**
@@ -3602,14 +3666,19 @@ function waterLevel(val, kap, n) {
  *   into a peak's sphere.
  * - **Round a peak** every piece there blends with a width set by how far
  *   apart the pieces' spheres are: none at all on a regular solid.
- * - Everywhere else a piece has no width. It lies under the pieces of the
- *   pit, and counts only where it stands above them.
+ * - Everywhere else a piece has no width. A ridge of the ray's own pit is
+ *   then a floor under those that have one (inside a peak's cap its face
+ *   meets the peak's pieces in a valley, which their width rounds). Any
+ *   other piece stands apart (see {@link blendedForm}): it lies under the
+ *   pieces of the pit, often level with one of their faces, and is the
+ *   surface only where it stands above them.
  *
  * A piece is asked only about rays inside its window, a cap about the
  * middle of its ridge that holds its own two faces and the peaks at its
- * ends, widened until the piece holds no weight on the window's edge. It
- * is bounded by the faces of one ring of pits round its ridge, and by
- * further rings when its window has to reach past that one.
+ * ends, widened until the surface is the same without the piece all along
+ * the window's edge. It is bounded by the faces of one ring of pits round
+ * its ridge, and by further rings when its window has to reach past that
+ * one.
  *
  * `form` throws an error marked `formRefused` when the pieces would need
  * too many planes or too many of them would have to be asked about each
@@ -3863,6 +3932,10 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
           }
           G = g;
         },
+        /** The pit the ray runs through. */
+        pit: () => pit,
+        /** Whether piece i stands apart along the ray: it has no width there and is not a ridge of the ray's pit. */
+        apart: (i) => ridgePits[2 * i] !== pit && ridgePits[2 * i + 1] !== pit,
         kappa(i) {
           let k = G > 0 && (ridgePits[2 * i] === pit || ridgePits[2 * i + 1] === pit) ? kappa0[pit] * G : 0;
           if (capWidest > 0) {
@@ -3910,12 +3983,29 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
       return field;
     };
 
+    // The window each piece starts from: its own corners and the peaks at
+    // its ends, no further than the piece is sure to lie inside the solid.
+    // Every ray through a pit lies in the first window of the ridge whose
+    // face it crosses (a cap that holds a triangle's corners holds the
+    // triangle).
+    const firstWindow = ridges.map((g) => {
+      let angle = g.own + WINDOW_PAD;
+      for (const ci of g.ends) angle = Math.max(angle, angleTo(g.axis, corners[ci].dir) + caps[ci].rho0 + caps[ci].rho1);
+      return Math.min(g.rings[Math.min(level, g.rings.length) - 1].far, angle);
+    });
+    const cosFirst = firstWindow.map((a) => Math.cos(a));
+
     /**
-     * A piece's window among one set of forms: from its own corners and the
-     * peaks at its ends, widened until the piece holds no weight anywhere
-     * on the window's edge.
+     * A piece's window among one set of forms: from its first, widened
+     * until the surface is the same without the piece all along the
+     * window's edge ({@link blendOf}). The pieces it is put among there
+     * are those that share a pit or a corner with it, and the ridges of the
+     * ray's pit whose first window holds the ray: these are asked about the
+     * ray whatever window they end with, and in a pit further off they are
+     * what the piece lies under.
+     * @param {Int32Array} seen  per piece, the look it was last asked in
      */
-    const windowOf = (forms, field, ri, vals, kaps) => {
+    const windowOf = (forms, field, ri, vals, kaps, offs, seen) => {
       const g = ridges[ri], own = forms[ri];
       const { u, w } = frame(g.axis);
       const spokes = [];
@@ -3933,29 +4023,72 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
         const a = (2 * Math.PI * k) / WINDOW_SPOKES, c = Math.cos(a), sn = Math.sin(a);
         spokes.push([0, 1, 2].map((q) => c * u[q] + sn * w[q]));
       }
-      // No further than the piece is sure to lie inside the solid.
+      // (Last, and in order round the axis: most edges that fail do so
+      // along the few directions before these.)
+      for (let k = 0; k < PIECE_SPOKES_FINE; k++) {
+        const a = (2 * Math.PI * (k + 0.5)) / PIECE_SPOKES_FINE, c = Math.cos(a), sn = Math.sin(a);
+        spokes.push([0, 1, 2].map((q) => c * u[q] + sn * w[q]));
+      }
+      // The pieces beside this one, in the order they are asked along a
+      // ray: the one that last showed the piece changes nothing goes
+      // first, and along most rays shows it again without the rest being
+      // asked.
+      const beside = g.near.slice();
+      const none = PIECE_STEP_MOST * size;
+      let n = 0, v = 0, k = 0, brim = 0, apart = false;
+      /** Asks piece rj about the ray: true where that piece alone shows this one changes nothing. */
+      const under = (rj, dx, dy, dz) => {
+        const a = forms[rj].exit(dx, dy, dz, forms[rj].last), kj = field.kappa(rj);
+        const far = !(kj > 0) && field.apart(rj);
+        vals[n] = a;
+        kaps[n] = kj;
+        offs[n++] = far ? 1 : 0;
+        // Standing apart, it changes nothing under any piece as high.
+        if (apart) return v - a <= none;
+        // Otherwise, where its brim is no higher than the water level, and
+        // that is no lower than a piece with a width less half of it, or
+        // than a floor.
+        return !far && brim - (a - 0.5 * kj) <= (k > 0 ? 0 : none);
+      };
+      /** Whether the surface along a ray is another with the piece than without. */
+      const stands = (dx, dy, dz) => {
+        field.at(dx, dy, dz);
+        k = field.kappa(ri);
+        apart = !(k > 0) && field.apart(ri);
+        v = own.exit(dx, dy, dz, own.last);
+        brim = v + 0.5 * k;
+        n = 0;
+        const look = ++seen[M];
+        seen[ri] = look;
+        for (const rj of pits[field.pit()].ridges) {
+          if (rj === ri || dx * ridges[rj].axis[0] + dy * ridges[rj].axis[1] + dz * ridges[rj].axis[2] < cosFirst[rj]) continue;
+          seen[rj] = look;
+          if (under(rj, dx, dy, dz)) return false;
+        }
+        for (let q = 0; q < beside.length; q++) {
+          const rj = beside[q];
+          if (seen[rj] === look || !under(rj, dx, dy, dz)) continue;
+          for (let t = q; t > 0; t--) beside[t] = beside[t - 1];
+          beside[0] = rj;
+          return false;
+        }
+        const without = blendOf(vals, kaps, offs, n);
+        vals[n] = v;
+        kaps[n] = k;
+        offs[n] = apart ? 1 : 0;
+        return blendOf(vals, kaps, offs, n + 1) - without > none;
+      };
       const most = g.rings[Math.min(level, g.rings.length) - 1].far;
       if (most < g.own) throw reach();
-      let angle = g.own + WINDOW_PAD;
-      for (const ci of g.ends) angle = Math.max(angle, angleTo(g.axis, corners[ci].dir) + caps[ci].rho0 + caps[ci].rho1);
-      angle = Math.min(most, angle);
-      let over = 0;
+      let angle = firstWindow[ri];
       for (let tries = 0; tries < 48; tries++) {
         const ca = Math.cos(angle), sa = Math.sin(angle);
-        over = 0;
-        for (let k = 0; k < spokes.length && (over <= tiny || angle >= most); k++) {
-          const t = spokes[k];
-          const dx = ca * g.axis[0] + sa * t[0], dy = ca * g.axis[1] + sa * t[1], dz = ca * g.axis[2] + sa * t[2];
-          field.at(dx, dy, dz);
-          const brim = own.exit(dx, dy, dz, own.last) + 0.5 * field.kappa(ri);
-          let n = 0;
-          for (const rj of g.near) {
-            vals[n] = forms[rj].exit(dx, dy, dz, forms[rj].last);
-            kaps[n++] = field.kappa(rj);
-          }
-          over = Math.max(over, brim - waterLevel(vals, kaps, n));
+        let clear = true;
+        for (let q = 0; q < spokes.length && clear; q++) {
+          const t = spokes[q];
+          clear = !stands(ca * g.axis[0] + sa * t[0], ca * g.axis[1] + sa * t[1], ca * g.axis[2] + sa * t[2]);
         }
-        if (over <= tiny) return angle;
+        if (clear) return angle;
         if (angle >= most) break;
         angle = Math.min(most, WINDOW_MARGIN * angle + WINDOW_PAD);
       }
@@ -3970,8 +4103,8 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
       form: (r, widen = 1) => {
         const forms = bodies.map((K) => ballForm(K, r));
         const probe = fieldOf();
-        const vals = [], kaps = [];
-        const windows = ridges.map((_, ri) => Math.min(Math.PI, widen * windowOf(forms, probe, ri, vals, kaps)));
+        const vals = [], kaps = [], offs = [], seen = new Int32Array(M + 1);
+        const windows = ridges.map((_, ri) => Math.min(Math.PI, widen * windowOf(forms, probe, ri, vals, kaps, offs, seen)));
       // How many windows hold a ray, on average: the pieces asked about it.
       let asked = 0;
       for (const w of windows) asked += 0.5 * (1 - Math.cos(w));

@@ -1568,6 +1568,96 @@ describe("Smooth as a form (dimpled shapes)", () => {
     }
   });
 
+  it("takes a piece that stands apart for the surface only where it stands above the others' blend", () => {
+    // Two blocks with flat tops, the second's `drop` under the first's.
+    const block = (top) => ballForm(insetBody([
+      { n: [0, 0, 1], d: top }, { n: [0, 0, -1], d: 20 },
+      { n: [1, 0, 0], d: 20 }, { n: [-1, 0, 0], d: 20 }, { n: [0, 1, 0], d: 20 }, { n: [0, -1, 0], d: 20 },
+    ], 0.01), 0.01);
+    const kappa = 0.8;
+    const top = (drop, widths, apart) => {
+      const form = blendedForm(
+        null,
+        [10, 10 - drop].map((t) => ({ form: block(t), kappa: 0, axis: [0, 0, 1], cosWindow: -1 })),
+        0.01,
+        { at() {}, kappa: (i) => widths[i], apart: () => apart, slope() {} },
+      );
+      return form.exit(0, 0, 1);
+    };
+    // Apart, and level with the first's top or a little under it, the
+    // second changes nothing.
+    for (const drop of [0, 0.1, 0.3, 1]) assert.ok(Math.abs(top(drop, [kappa, 0], true) - 10) < 1e-12, `${top(drop, [kappa, 0], true)} with the second ${drop} under`);
+    // Above it, it is the surface.
+    assert.ok(Math.abs(top(-0.2, [kappa, 0], true) - 10.2) < 1e-12);
+    assert.ok(Math.abs(top(-0.2, [0, 0], true) - 10.2) < 1e-12);
+    // Not apart, it is a floor, as any part with no width was: level, it
+    // takes half the weight and the two stand κ/8 up.
+    assert.ok(Math.abs(top(0, [kappa, 0], false) - (10 + 0.125 * kappa)) < 1e-12, `${top(0, [kappa, 0], false)}`);
+    assert.ok(Math.abs(top(1, [kappa, 0], false) - 10) < 1e-12);
+    // Two that both have a width blend whatever `apart` says: a quarter of the width up where level.
+    for (const apart of [false, true]) assert.ok(Math.abs(top(0, [kappa, kappa], apart) - (10 + 0.25 * kappa)) < 1e-12, `${top(0, [kappa, kappa], apart)}`);
+  });
+
+  /** The most the surface steps across the edge of any piece's window, at `places` places round each (mm). */
+  const stepAtEdges = (form, places) => {
+    let worst = 0;
+    for (const c of form.cones) {
+      const edge = Math.acos(c.cosWindow);
+      if (edge >= Math.PI - 1e-6) continue;
+      const A = c.axis, u = unitOf(Math.abs(A[0]) < 0.7 ? [0, A[2], -A[1]] : [A[2], 0, -A[0]]);
+      const w = [A[1] * u[2] - A[2] * u[1], A[2] * u[0] - A[0] * u[2], A[0] * u[1] - A[1] * u[0]];
+      for (let q = 0; q < places; q++) {
+        const az = (2 * Math.PI * (q + 0.37)) / places;
+        const along = (a) => form.exit(...[0, 1, 2].map((t) => Math.cos(a) * A[t] + Math.sin(a) * (Math.cos(az) * u[t] + Math.sin(az) * w[t])));
+        // Two looks either side of the edge: the jump across it, less the slope.
+        const h = 1e-7;
+        const a0 = along(edge - 3 * h), a1 = along(edge - h), b1 = along(edge + h), b0 = along(edge + 3 * h);
+        worst = Math.max(worst, Math.abs((b1 - a1) - 0.5 * ((a1 - a0) + (b0 - b1))));
+      }
+    }
+    return worst;
+  };
+
+  it("has no step in the surface where a piece's window ends", () => {
+    // On a rhombicosidodecahedron half the ridges' pieces lie along a face
+    // of a pit they do not border (no one plane bounds them there): as
+    // floors they lifted it by κ/8 as far as their windows went, and the
+    // surface stepped by 0.05 to 0.15 mm where those ended (none at the
+    // largest radius here). On the distorted cuboctahedron it stepped by
+    // 0.02 to 0.23 mm.
+    for (const patch of [{ base: "rhombicosidodeca", spike: 0.6 }, { base: "cuboctahedron", spike: 0.5, jitter: 10, jitterMode: "both", seed: 3 }]) {
+      const { frames, parts, rEnd } = dimpled(patch);
+      for (const share of [0.01, 0.03, 0.1, 0.3]) {
+        const R = share * rEnd;
+        const step = stepAtEdges(dimpledForms(parts, frames, R).form(R), 360);
+        assert.ok(step < 1e-6, `${patch.base} at ${share}: steps ${step} mm`);
+      }
+    }
+  });
+
+  it("rules a piece out by one of its planes only where it changes nothing", () => {
+    for (const patch of [ICOSA, { base: "icosidodeca", spike: 0.5 }, { base: "rhombicosidodeca", spike: 0.6 }, { base: "cuboctahedron", spike: 0.5, jitter: 10, jitterMode: "both", seed: 3 }]) {
+      const { skeleton, frames, parts, rEnd } = dimpled(patch);
+      for (const share of [0.03, 0.3]) {
+        const R = share * rEnd;
+        const form = dimpledForms(parts, frames, R).form(R);
+        // The same pieces and windows with every piece asked: one that
+        // reports no flat pieces is never ruled out.
+        const again = dimpledForms(parts, frames, R).form(R);
+        const all = blendedForm(null, again.cones.map((c) => ({ ...c, form: Object.assign(Object.create(c.form), { flats: 0 }) })), R, again.field);
+        for (const d of directions(skeleton, 3000)) {
+          const t = form.exit(d[0], d[1], d[2]);
+          const n = [form.nx, form.ny, form.nz];
+          const want = all.exit(d[0], d[1], d[2]);
+          assert.ok(Math.abs(t - want) < 1e-9, `${patch.base} at ${share}: ${t} for ${want}`);
+          const turn = Math.hypot(n[0] - all.nx, n[1] - all.ny, n[2] - all.nz);
+          assert.ok(turn < 1e-6, `${patch.base} at ${share}: normal off by ${turn}`);
+        }
+        assert.ok(form.ruled > 0 && all.ruled === 0, `${patch.base} at ${share}: ruled ${form.ruled} and ${all.ruled}`);
+      }
+    }
+  });
+
   it("brings a dimpled shape's peaks all the way in", () => {
     // The fillet pass left these peaks at 46.6 mm at Smooth 25 and 42.2 mm at 100.
     const peaks = [0, 10, 25, 60, 100].map((soften) => {

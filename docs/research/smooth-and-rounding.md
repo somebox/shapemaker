@@ -3384,10 +3384,10 @@ at most).
   were. On two distorted octahedra of the 350 the scan measures more
   than the form's own estimate: 138 µm for 28, and 57 µm for 23.
 - **Dimpled forms** fit the windows of their ridge pieces by other code
-  (section 9), without corners. The scan finds steps at corners on 24
-  dimpled forms of the 2,480 and on one of the sweep's: over 0.1 mm on
-  twelve, and 0.64 mm at most (the dual of a distorted
-  rhombicosidodecahedron, Spike 0.6, Smooth 40). Not looked into.
+  (section 9), without corners. *Closed in section 25.* The scan finds
+  steps at corners on 24 dimpled forms of the 2,480 and on one of the
+  sweep's: over 0.1 mm on twelve, and 0.64 mm at most (the dual of a
+  distorted rhombicosidodecahedron, Spike 0.6, Smooth 40).
 
 ## 24. A cluster's cones rolled together, however many
 
@@ -3459,5 +3459,212 @@ globes in 3% less.
 
 ### 24.4 Not done
 
-- **Cones that hold weight at every size** and **dimpled forms** are as
-  23.5 leaves them.
+- **Cones that hold weight at every size** are as 23.5 leaves them.
+  **Dimpled forms** are taken up in section 25.
+
+## 25. Dimpled forms: pieces that lifted a pit's faces
+
+Status: implemented on top of section 24, 2026-11-27. In a pit, a piece
+of another pit is no longer a floor under the pit's own pieces, and a
+piece's window is checked along 720 more directions, among the pieces
+that are sure to be asked there. No dimpled form of the 2,480 states
+steps along a window's edge now (28 of 385 did, by up to 0.24 mm on an
+outer skin and 1.7 mm on an inner one).
+
+### 25.1 Why
+
+**What showed.** A low raised patch on a flat face of a pit, beside a
+valley, that ends in a sharp step where the window of a ridge's piece
+ends. Outside the window the surface was the plain face to four
+decimals. Inside it stood above the face by the step.
+
+**How often** (2,880 places round every piece's window, on the 320
+dimpled states of the 2,480): 28 of 385 forms stepped by over 0.3 µm, on
+21 states. 25 stepped by over 10 µm and 14 by over 0.1 mm.
+
+- **Outer skins:** 0.24 mm at most (two distorted cuboctahedra, Spike
+  0.25 and 0.3, Smooth 5).
+- **Inner skins:** 1.73 mm at most (the dual of a distorted
+  rhombicosidodecahedron, Spike 0.6, Smooth 40).
+- **Regular solids:** only the rhombicosidodecahedron, and at every
+  setting tried: 60 of its 120 pieces, by 50 µm at Smooth 1 (Spike 0.6)
+  and 93 µm at Smooth 5 (Spike 0.3).
+
+(23.5 counted 24 forms and 0.64 mm from the corners of windows alone.)
+
+**Cause 1, the blend.** Along a ray through a pit only the pit's own
+ridges have a blend width (9.2). Every other piece has none, and the
+blend of 7.2 takes a part with no width for a floor: it holds whatever
+weight the others leave. A floor that lies level with a face, or within
+half a width under it, takes weight from the face's own piece, and the
+two together stand above the face: by an eighth of the width where they
+are level (49.99 µm for a width of 0.39992 mm; 97.3 µm for 0.778 mm).
+
+A piece lies exactly level with a face of a pit it does not border where
+that pit's own two faces bound it: what 9.2 falls back on where the one
+plane through the corner would pass nearer the centre than the nearest
+face. That is so for 120 of the 480 pairs of a piece and such a pit on
+every rhombicosidodecahedron tried, not on irregular hulls only.
+
+**Cause 2, the windows.** A window was widened until its piece held no
+weight on the edge, looking along 48 directions round the axis and those
+toward its pits and their corners. A piece holds weight on stretches
+between them, most of them 1° to 5° long and one 0.4°, and a window
+could end on one.
+
+The piece was also put among the pieces that share a pit or a corner
+with it, and no others. On an edge that ran through a pit further off
+nothing held it down, and it widened for nothing, sometimes all the way
+to another ring of pits (9.2).
+
+### 25.2 How
+
+- **A piece with no width that is not a ridge of the ray's pit stands
+  apart** (`apart` on the field of `blendedForm`). The others blend as
+  if it were not there, and it is the surface only where it stands above
+  that blend. Level with a face it changes nothing.
+- **A ridge of the ray's own pit with no width is still a floor.**
+  Inside the cap of an irregular peak the pit's other ridges have none,
+  and their faces meet the peak's pieces in a valley, which the peak's
+  width rounds as it did.
+- **A piece that stands apart is ruled out unasked** where one of its
+  planes lies under the highest exit so far. It no longer sets the level
+  the others are ruled out by.
+- **A window ends where the surface is the same without the piece**, to
+  5 nm on a 100 mm shape (`PIECE_STEP_MOST`). That is the step the piece
+  would leave, not its weight: a piece with a width holds a little weight
+  far past where it moves the surface.
+- **720 more directions** round the edge are looked along, after the
+  first ones (`PIECE_SPOKES_FINE`).
+- **The piece is also put among the ridges of the ray's own pit** whose
+  first window holds the ray. A window only ever widens, so those are
+  asked there whatever windows they end with. Every ray through a pit
+  lies in the first window of the ridge whose face it crosses.
+- **The others are asked one at a time**, the one that last showed the
+  piece changes nothing first. Along most rays that one shows it again
+  and the rest are not asked.
+
+### 25.3 Measured (Ø100)
+
+**Steps across a window's edge**, forms that step by more than:
+
+| | 0.3 µm | 10 µm | 0.1 mm | Most |
+|---|---|---|---|---|
+| Section 24, outer skins (243) | 13 | 12 | 6 | 0.24 mm |
+| Section 24, inner skins (142) | 15 | 13 | 8 | 1.73 mm |
+| Now, outer (244) | 0 | 0 | 0 | 0.01 µm |
+| Now, inner (143) | 0 | 0 | 0 | 0.11 µm |
+
+(The 0.11 µm is on one inner skin of a globe, and was there before.)
+
+**At the corners of two windows** (the scan of 23.3, 460,000 corners):
+18 forms stepped by over 0.1 µm, by 0.24 mm at most. Three do now, by
+0.17 µm at most.
+
+**Windows:** of 21,435 pieces on the 375 forms that keep their radius,
+35 have a wider window (on 16 forms, by 3° at the median of each form's
+most) and 906 a narrower one (on 69 forms). On 33 forms the pieces are
+bounded by fewer planes (fewer rings of pits), and on none by more. A
+ray is put to 5.65 pieces on average (5.77).
+
+**The form itself**, along 40,000 rays on each form whose mesh is on it
+and whose radius is the same:
+
+- **Outer skins:** 23 of 209 differ by over a micrometre somewhere, on
+  0.7% of rays at the median and 14% at most, by 0.1 mm at the median of
+  each form's most and 1.2 mm at most.
+- **Lower** on 16 of them and nowhere higher: the patches.
+- **Higher somewhere** on 7, all distorted or random hulls. No window
+  of theirs has to reach past the first ring of pits now, so their
+  pieces are bounded by fewer faces (by 6,507 planes in place of 10,448
+  on one), and a piece bounded by fewer faces stands higher in places.
+- **Inner skins:** 23 of 125 differ, by 1.7 mm at most.
+- **A piece that stands apart is the surface** (by over 10 µm) on none
+  of the 213 outer skins whose mesh is on the form, and on two of the
+  128 inner ones, along 4 rays of 40,000. So no valley that was rounded
+  is a crease now.
+
+**Smooth held further out.** A dimpled form that costs too much is held
+at a smaller radius (9.2). With narrower windows four of the 320 states
+are held later: at 85% in place of 70, at 70% in place of 40, and twice
+at 55% in place of 40. None is held earlier.
+
+**The sweep of 640:** 18 states' meshes differ from section 24's commit,
+all dimpled and all sound both ways. In 16 no vertex moves by a
+nanometre (the last digits differ), and one is sampled differently
+(0.1% fewer triangles).
+
+- **One loses its form** (406 on a form, 407 before): the dual of a
+  truncated cuboctahedron, Spike 0.6, Smooth 70. Its form at the radius
+  asked for cost too much before and was held at 85% of it, where it
+  stood. It is affordable now, stands proud of the solid, and the shape
+  goes to the fillet pass (25.5).
+- **Along that shape's Smooth slider:** the same radius up to 55. At 60
+  and 65 it has the radius asked for, where it was held at 51% and 55%.
+  At 70 and 75 it has no form, where it was held at 60% and 53%. From
+  80 it had none before either.
+
+**The 350 states of 19.3:** none differs.
+
+**The 2,480 earlier states:** 227 differ, all dimpled shapes (179 with
+Tapered sides, 39 Straight, 9 Through). 222 are sound both ways, four
+cross in single precision only both ways, and one that did is sound now
+(it is one of the four held later). None gains or loses its form.
+
+- **In 175 no vertex moves by a nanometre.**
+- **Of the 218 not cut Through, 33 are sampled differently** (other
+  vertices in number, six of them at another radius).
+- **In 14 more a vertex moves by over a nanometre:** by under 2 µm in
+  seven, and by over 0.1 mm in five. The most on many vertices is
+  0.24 mm, on 8,672 of 254,644 of a rhombicosidodecahedron (the patches
+  on its inner skin). The most of all is 1.3 mm, on 9 vertices of a
+  distorted cuboctahedron: its form differs by under a micrometre, so
+  they moved along it.
+
+**Build time**, dimpled states that build the same triangles both ways:
+6.5% longer over 89 (every third of the 320), 0.50 to 1.73 times per
+state. The slowest are shapes whose form is fitted at several radii
+before one stands: 207 ms to 358 ms. On the 20 states that stepped: 4.5%
+longer, 0.81 to 1.25 times. Shapes that are not dimpled build as before
+(no mesh of theirs differs).
+
+`npm test` passes (1,005), and acceptance passes on 153 STLs.
+
+### 25.4 Decisions and their costs
+
+- **Tried: every piece with no width stands apart**, a ridge of the
+  ray's own pit too. On 13 of 213 outer skins a face of the pit then met
+  the pieces of an irregular peak in a crease, inside the peak's cap,
+  where the peak's width had rounded the valley. Dropped.
+- **Tried: 720 directions with every piece asked along each.** Builds
+  took 1.53 times as long over the 20 states that stepped (1.11 to 2.54
+  times). Asking one piece at a time brought that to 1.05.
+- **Tried: fewer directions.** With 360, two inner skins of the 387
+  still step (76 µm, on a stretch of the edge 0.4° long); with 180, five
+  (0.37 mm).
+- **Tried: the piece put among those that share a pit or a corner with
+  it only**, as before. Three states were held at a smaller radius whose
+  windows had not stepped: along the 720 directions more edges ran
+  through pits where nothing held the piece down.
+- **Tried: the weight a piece holds as what ends a window.** One state
+  was held at a smaller radius for a step of 0.2 nm: a window reached
+  past the first ring of pits for the last of its piece's weight.
+- **Tried: the directions alone, with the floor as it was.** 13 of the
+  40 forms looked at still stepped: a piece that lies level with a face
+  holds weight however far its window goes.
+- **Cost:** per piece, 720 more looks along its window's edge each time
+  a form is fitted, most of them the piece's own exit and one other's
+  (1.1 to 1.4 others a look on six states). That is the 6.5%.
+
+### 25.5 Not done
+
+- **Pieces that stand proud of the solid** are as they were (9.2): a
+  pit none of whose faces can bound a piece. On 14 of 31 outer skins
+  whose form is refused for it, such a piece is the surface somewhere.
+- **A form that stands proud is not tried at a smaller radius.** It goes
+  to the fillet pass at the Smooth asked for, where one that costs too
+  much is held. One state of the sweep does that now (25.3).
+- **A window is still checked on its edge only**, along 776 directions
+  or so. A stretch shorter than half a degree can fall between two, and
+  a piece that changes nothing on the edge and stands in the blend
+  further out would not be found.
