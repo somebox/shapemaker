@@ -300,7 +300,10 @@ Subdivide is None:
   it can afford, and the status says at what setting. It stops the same way
   where the form at the radius asked for would stand proud of the faces and
   a smaller one does not
-  ([section 26](research/smooth-and-rounding.md)). The inner skin
+  ([section 26](research/smooth-and-rounding.md)). A dimpled form stands
+  proud where it rises over the plain faces by more than six tenths of its
+  widest blend: a fifth over what a blend can add
+  ([section 27](research/smooth-and-rounding.md)). The inner skin
   of an Even wall is a form at every setting, as on a spiked shape.
   A shape spiked on some faces and dimpled on others (Spike between its
   faces' distances), and a shape whose form does not hold, keep the fillet

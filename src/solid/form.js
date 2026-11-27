@@ -4170,10 +4170,11 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
 
 /**
  * How far a blended form may rise above the plain solid along a ray before
- * it counts as proud of it (`apply` says why): three quarters of its widest
- * blend, and what the blends of the valleys inside a cluster add.
+ * it counts as proud of it (`apply` says why). A dimpled form: six tenths
+ * of its widest blend. A spiked one: three quarters of its widest blend,
+ * and what the blends of the valleys inside a cluster add.
  */
-const proudSlack = (widest, fillRise, size) => 0.75 * widest + fillRise + 1e-6 * size;
+const proudSlack = (widest, fillRise, size, dimpled) => (dimpled ? 0.6 : 0.75) * widest + fillRise + 1e-6 * size;
 
 /**
  * Smooth as a form: the shell is laid out on the plain faces (borders,
@@ -4252,7 +4253,7 @@ export function smoothShaper(skeleton, frames, opts) {
   const shares = shareUnder > 1 ? [1, 0.999, 0.998, 0.995] : lower.splice(0, 1);
   /** True when a form stands proud of the solid at a place an earlier one did, as `apply` finds it. */
   const proudStill = (form, of) => {
-    const slack = proudSlack(of.widest, of.fillRise ?? 0, of.size) + (form.rolled ?? 0);
+    const slack = proudSlack(of.widest, of.fillRise ?? 0, of.size, dimples !== null) + (form.rolled ?? 0);
     return proudAt.some((p) => {
       const l = Math.hypot(p[0], p[1], p[2]);
       return form.exit(p[0] / l, p[1] / l, p[2] / l, form.last) > l + slack;
@@ -4775,7 +4776,15 @@ export function smoothShaper(skeleton, frames, opts) {
       // proud of the solid there. Such a shape cannot use this form.
       // (A valley inside a cluster has a blend of its own, which adds at
       // most half its width in turn.)
-      const proud = parts ? proudSlack(made.widest, made.fillRise, size) : Infinity;
+      // A dimpled form is allowed a fifth over that half. With three
+      // quarters of the width, a form whose pieces stood 11 mm out of the
+      // solid passed where its valleys were deep and its blends wide.
+      // (A sound one comes to four fifths of the half on a pit of five
+      // faces, and nearer the more faces a pit has: n forms level with
+      // each other rise by 1 - 1/n of it. The fifth over is for forms whose
+      // pieces stand a little out of a pit's bottom: they read as a pit
+      // filled, and the fillet path does worse on those shapes.)
+      const proud = parts ? proudSlack(made.widest, made.fillRise, size, dimples !== null) : Infinity;
       /** @param {number[]|null} at  the plain point the outer skin stands proud over (null: the inner skin is at fault) */
       const refuse = (at = null) => {
         const err = refused();

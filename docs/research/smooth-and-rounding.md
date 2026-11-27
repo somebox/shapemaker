@@ -3801,7 +3801,8 @@ metrics.
 
 ### 26.5 Not done
 
-- **What a form may rise is loose.** `apply` allows three quarters of
+- **What a form may rise is loose.** *Tightened for dimpled forms in
+  section 27.* `apply` allows three quarters of
   the widest blend. A blend adds at most half its width, and of 678
   forms that stand in the sweep and three of the earlier sets (264
   dimpled, 414 spiked, blends over 0.1 mm), 677 rise by no more than
@@ -3816,3 +3817,139 @@ metrics.
   for, as for a form held for its cost.
 - **A form refused for its inner skin** is not asked for again (none of
   the 52).
+
+## 27. Dimpled forms: how far out of the solid a form may rise
+
+Status: implemented on top of section 26, 2026-11-27. A dimpled form may
+rise over the plain solid by six tenths of its widest blend, where three
+quarters were allowed. The truncated cube of 26.5 keeps the fillet pass
+at every Smooth. Along the Smooth slider 15 of 3,822 builds change,
+on 6 of 521 dimpled shapes, and none of the 3,470 states of the sets.
+Spiked forms are as they were.
+
+### 27.1 Why
+
+26.5: a dimpled cube (Truncate 40, Spike 0.563) was built as a blob that
+stands 11.6 mm out of its faces at Smooth 20 and 30, because `apply`
+allowed a form three quarters of its widest blend over the plain solid.
+
+**What a blend can add.** The blend of 7.2 lifts $n$ forms that stand
+level by $\tfrac12\kappa\,(1 - 1/n)$: a quarter of the width where two
+cross, and never the whole half. So a form whose pieces lie inside the
+solid rises over it by less than half its widest blend, along every ray.
+
+**What the pieces do** (the highest piece along each ray of the outer
+skin, against the plain solid, before any blend):
+
+- **On a sound form** no piece ends past the plain solid: by 4e-12 mm at
+  most on 962 of 967 forms of the sets (316 dimpled, and 651 spiked ones
+  without clusters).
+- **On 53 of 2,335 dimpled forms along the slider** (27.3), on 11
+  shapes, a piece ends 0.07 to 12.4 mm past it. Nothing lies between:
+  no form has a piece out by between 1e-9 and 0.07 mm.
+- **Where:** at the bottom of a pit, where its valleys meet, on the two
+  forms looked at closely where it is more than a few vertices. That is
+  the pit none of whose faces bounds the piece (9.2). The pit is
+  shallower by as much.
+- **How much of the skin:** 39% of the outer vertices on the truncated
+  cube, 8% on the state of 25.3, 2% on a truncated rhombic
+  dodecahedron, 17 vertices of 41,783 on a random hull.
+
+The rise of such a form is its pieces' own. With next to no blend the
+truncated cube rises 11.7 mm at Smooth 30 and the state of 25.3 rises
+6.4 mm at Smooth 40, as they do with their blends. A dimpled icosahedron
+and icosidodecahedron with next to no blend rise 0.000 mm.
+
+### 27.2 How
+
+`proudSlack`, which `apply` and the asking again of section 26 share,
+allows a dimpled form six tenths of its widest blend (and a millionth of
+its size): a fifth over what a blend can add. A spiked form keeps three
+quarters, and what its clusters add.
+
+### 27.3 Measured (Ø100)
+
+**Along the Smooth slider:** the 521 dimpled shapes of the 3,120 states,
+each at Smooth 10, 20, 30, 40, 55, 70, 85 and 100 (less the setting it
+was swept at): 3,822 builds, 2,335 of them on a dimpled form before.
+
+- **Sound forms** (2,244 with a blend over 0.01 mm) rise by 0.917 of
+  half the widest blend at most: a globe whose pits have twelve faces
+  ($1 - 1/12$). Pits of five faces come to 0.80.
+- **32 forms on 9 shapes rise by more than the half.** All have a piece
+  out of the solid. They fall in two groups:
+
+| Shape | Rise, in halves of the widest blend | A piece stands out by |
+|---|---|---|
+| The state of 25.3 | 1.09 to 1.16 (six settings) | 5.6 to 7.3 mm |
+| Rhombic dodecahedron, Truncate 40, Spike 0.6 | 1.07 to 1.15 (seven) | 5.7 to 7.4 mm |
+| Distorted dodecahedron, Truncate 40, Spike 0.7 | 1.00 to 1.10 (three) | 7.7 mm |
+| Distorted rhombic triacontahedron, Spike 0.7 | 1.01 (one) | 1.4 mm |
+| Cube, Truncate 40, Spike 0.563 (three states) | 1.29 to 1.46 (ten) | 11.3 to 12.4 mm |
+| Distorted cuboctahedron, Spike 0.5 | 1.41 (one) | 9.7 mm |
+| The distorted dodecahedron again | 1.37 to 1.45 (three) | 7.7 mm |
+| Distorted icosidodecahedron, Spike 0.7 | 1.38 (one) | 5.7 mm |
+
+**With six tenths** (1.2 halves), against section 26:
+
+- **15 builds change, on 6 shapes.** The other 3,807 end as before.
+- **12 end on the fillet pass**, sound before and after: every form of
+  the three cubes (ten builds), the distorted cuboctahedron's one, and
+  the distorted dodecahedron's at Smooth 55.
+- **Two are held at a smaller radius** (section 26): the distorted
+  dodecahedron at Smooth 70 and 85, at 39% and 34% where its cost had
+  held it at 49% and 47%.
+- **One throws on the fillet pass**: the distorted icosidodecahedron at
+  Smooth 20 ("directed edge used twice", as it does at Smooth 10
+  already).
+- **The first group keeps its forms:** the state of 25.3 and the
+  truncated rhombic dodecahedron at every setting, as section 26 built
+  them.
+- **Build time of the 15:** 1.33 times at the median (the fillet pass has
+  more triangles).
+
+**The sets** (the 640, the 350 of 19.3 and the 2,480 earlier states):
+none differs, in mesh, messages or metrics. The state of 25.3 keeps the
+form section 26 holds it on.
+
+`npm test` passes (1,008), and acceptance passes on 153 STLs.
+
+### 27.4 Decisions and their costs
+
+- **Tried: half the widest blend**, which is what a blend can add. All
+  32 forms are refused: 29 builds end on the fillet pass, two are held at
+  a smaller radius (section 26) and one throws. The state of 25.3 and
+  the truncated rhombic dodecahedron lose their form at every setting.
+  Their forms show nothing to the eye (pits a few millimetres shallow),
+  and the fillet pass does worse on them: up to five times the
+  triangles on the state of 25.3 (201,312 for 63,408 at Smooth 60), and
+  on the rhombic dodecahedron a mesh that crosses itself at Smooth 70,
+  85 and 100. So the limit sits between the two groups above. It is a
+  measured figure, not a derived one.
+- **Tried: the pieces themselves held to the plain solid** (no piece
+  may end past it along a vertex's ray, to a millionth of the form's
+  size). It tells a sound form from the others with nothing between, and
+  it refuses all 53 forms of the 11 shapes at every setting. Dropped for
+  the same reason: 38 more forms go, on 7 shapes, than with six tenths.
+  A truncated rhombic dodecahedron (Spike 0.7, Smooth 100) is a ball
+  with openings whose triangle pits are 1.7 mm shallow, and the fillet
+  pass builds it with 383,040 triangles in place of 66,768.
+- **Spiked forms keep their three quarters.** Their rise has what the
+  clusters' fillets and the valleys' blends add in it, and none was
+  looked at for this. (A cone ends past the plain solid on 15 of
+  2,148 spiked forms without clusters along the slider, on 8 shapes: by
+  over 1 mm on five, and by under 0.1 mm on five.)
+- **Cost:** none on shapes whose builds do not change.
+
+### 27.5 Not done
+
+- **A piece out of the solid still passes** where the form rises by no
+  more than 1.2 halves of its widest blend: on 7 shapes of 521, by up
+  to 7.7 mm at the bottom of a pit.
+- **Some shapes change pass along the slider**: a form at some settings
+  and the fillet pass at others, as the blends widen and narrow about
+  the same piece. The distorted dodecahedron above does, and the asking
+  again of section 26 holds it at a smaller radius at two more.
+- **The throw on the fillet pass** ("directed edge used twice") is as
+  it was: two dimpled states of the 2,480, and now the distorted
+  icosidodecahedron at Smooth 20 as well as 10.

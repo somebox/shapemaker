@@ -1748,13 +1748,63 @@ describe("Smooth as a form (dimpled shapes)", () => {
     assert.equal(smoothShaper(skeleton, frames, { ...opts, shareUnder: 1, proudAt: [deep] }), null);
   });
 
+  it("holds a dimpled form to what its blends can add over the plain solid", () => {
+    /** The most a form rises over the plain solid, along rays through a grid on every face, and half its widest blend. */
+    const riseOf = (shape, share) => {
+      const { skeleton, frames, rEnd, parts } = dimpled(shape);
+      const R = share * rEnd;
+      const set = dimpledForms(parts, frames, R);
+      const form = set.form(R);
+      let most = -Infinity;
+      const N = 8;
+      for (const face of skeleton.faces) {
+        const c = [0, 0, 0];
+        for (const v of face) at(skeleton, v).forEach((x, k) => { c[k] += x / face.length; });
+        for (let e = 0; e < face.length; e++) {
+          const a = at(skeleton, face[e]), b = at(skeleton, face[(e + 1) % face.length]);
+          for (let i = 0; i <= N; i++) {
+            for (let j = 0; i + j <= N; j++) {
+              const u = i / N, v = j / N, w = 1 - u - v;
+              const q = [0, 1, 2].map((k) => u * a[k] + v * b[k] + w * c[k]);
+              const l = Math.hypot(q[0], q[1], q[2]);
+              most = Math.max(most, form.exit(q[0] / l, q[1] / l, q[2] / l, form.last) - l);
+            }
+          }
+        }
+      }
+      return { most, half: 0.5 * set.widest };
+    };
+    // A blend of n forms that stand level adds 1 - 1/n of half its width: never the whole half.
+    for (const shape of [ICOSA, CUBE, { base: "dodecahedron", spike: 0.4 }, { base: "icosidodeca", spike: 0.5 }]) {
+      for (const share of [0.2, 0.5]) {
+        const { most, half } = riseOf(shape, share);
+        assert.ok(most > 0 && most < 0.9 * half, `${shape.base} at ${share}: rises ${most} of ${half}`);
+      }
+    }
+    // A cube truncated to octagons and triangles, with deep dimples: no face
+    // of some pits bounds a piece, and it stands 12 mm out of the solid.
+    const out = riseOf({ base: "cube", truncate: 40, spike: 0.5627778 }, 0.3);
+    assert.ok(out.most > 1.2 * out.half && out.most > 10, `rises ${out.most} of ${out.half}`);
+    // Three quarters of the widest blend let that form through as a blob at
+    // Smooth 20 and 30. Six tenths do not: the fillet pass builds the shape.
+    for (const soften of [20, 30]) {
+      clearPipelineCache();
+      const r = compile({
+        base: "cube", truncate: 40, spike: 0.5627778, depth: "solid", openings: false, roundingMm: 1.5, edgeDiv: 4, soften,
+      });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      assert.equal(r.metrics.formRadiusMm, null, `Smooth ${soften}`);
+      assert.equal(r.metrics.watertight, true);
+    }
+  });
+
   it("holds Smooth back, and says so, where a dimpled form would stand proud of its shape", () => {
-    // The dual of a truncated cuboctahedron, dimpled. Its form at Smooth 70
-    // rises further over its pits than a form may, and at 60 does not. (The
-    // fillet pass built it at 70 before, with 280,000 triangles.)
+    // A distorted dodecahedron truncated to triangles and decagons, dimpled.
+    // Its form at Smooth 85 rises further over its pits than its blends
+    // can add, and at Smooth 30 does not.
     const shape = {
-      base: "cuboctahedron", truncate: 40, dual: true, spike: 0.6, wallMm: 2.4, roundingMm: 0.5,
-      borderFraction: 0.36, filletMm: 4.5, edgeDiv: 4,
+      base: "dodecahedron", truncate: 40, jitter: 20, jitterMode: "surface", seed: 2045, spike: 0.7, wallMm: 0.6,
+      roundingMm: 0, borderFraction: 0.2, filletMm: 4.5,
     };
     const build = (soften) => {
       clearPipelineCache();
@@ -1762,20 +1812,20 @@ describe("Smooth as a form (dimpled shapes)", () => {
       assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
       return r;
     };
-    const free = build(60);
+    const free = build(30);
     assert.notEqual(free.metrics.formRadiusMm, null);
     assert.equal(free.validation.warnings.some((w) => w.key === "soften"), false);
-    for (const soften of [70, 100]) {
-      const held = build(soften);
-      const label = `Smooth ${soften}`;
-      assert.notEqual(held.metrics.formRadiusMm, null, label);
-      const note = held.validation.warnings.find((w) => w.key === "soften");
-      assert.match(note?.message ?? "", /^Smooth is held at about \d+% on this shape — past that its form would bulge out/, label);
-      // Held, it is as far on as a setting that needed no holding, or nearly.
-      assert.ok(held.metrics.formRadiusMm > 0.85 * free.metrics.formRadiusMm, `${label}: ${held.metrics.formRadiusMm}`);
-      assert.equal(held.metrics.watertight, true, label);
-      assert.equal(selfIntersections({ positions: held.mesh.positions64, indices: held.mesh.indices }, 1).length, 0, label);
-    }
+    const held = build(85);
+    assert.notEqual(held.metrics.formRadiusMm, null);
+    const note = held.validation.warnings.find((w) => w.key === "soften");
+    assert.match(note?.message ?? "", /^Smooth is held at about \d+% on this shape — past that its form would bulge out/);
+    // Held, it is further on than the setting that needed no holding.
+    assert.ok(held.metrics.formRadiusMm > free.metrics.formRadiusMm, `${held.metrics.formRadiusMm}`);
+    assert.equal(held.metrics.watertight, true);
+    assert.equal(selfIntersections({ positions: held.mesh.positions64, indices: held.mesh.indices }, 1).length, 0);
+    // Where the form stands proud at a quarter of its radius too, no smaller
+    // one is tried: the fillet pass builds the shape.
+    assert.equal(build(50).metrics.formRadiusMm, null);
   });
 
   it("an Even wall inside a dimpled form is never thinner than set", () => {
