@@ -1398,8 +1398,14 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
   // inside its piece of surface its exit lies, and which piece that is.
   const reach = new Float64Array(N), room = new Float64Array(N), spots = new Float64Array(N * 7), slack = new Float64Array(N);
   const rollList = new Int32Array(N), rollKeep = new Int32Array(N), rollSet = new Int32Array(N);
-  const adj = new Int32Array(16), lamTmp = new Float64Array(N);
+  const lamTmp = new Float64Array(N);
   const bestWho = new Int32Array(N), bestLam = new Float64Array(N), bestAt = new Float64Array(3);
+  // The cones within reach along a ray (`live` of them, in `rollList`):
+  // which cross which (a square of flags), the cones of the set being
+  // tried and of the best so far (flags), and room for {@link wholeSets}.
+  let live = 0, link = new Uint8Array(64), work = new Int32Array(36);
+  const pick = new Uint8Array(N), bestPick = new Uint8Array(N);
+  let best = 0, bestCount = 0;
   // (What is read once per cone and ray: when it was last read.)
   const readAt = new Int32Array(N), spanAt = new Int32Array(N);
   let stamp = 0, kept = 0;
@@ -1656,11 +1662,11 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
    * higher of two such is their surface: only cones that do cross
    * somewhere (`crossing`) have a fillet to make, and they are rolled
    * ({@link rollOver}). Every set of cones that all cross one another is
-   * rolled together, and the highest of what those sets and the single
-   * cones give is the surface. (Rolled with a cone it does not cross, a
-   * cone that runs on a little under that one, at an angle, would raise
-   * the surface over it: the fillet is that of the two carried on as
-   * planes, and such planes do cross.)
+   * rolled together ({@link wholeSets}), and the highest of what those
+   * sets and the single cones give is the surface. (Rolled with a cone it
+   * does not cross, a cone that runs on a little under that one, at an
+   * angle, would raise the surface over it: the fillet is that of the two
+   * carried on as planes, and such planes do cross.)
    *
    * A cone's direction is read across a short span about the ray
    * ({@link spanNormal}), not at it. Its own normal turns a corner where a
@@ -1687,56 +1693,46 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
       if (val[i] > val[top]) top = i;
     }
     // The cones within reach of the highest whatever their directions,
-    // and which of them cross which.
-    let live = 0;
-    for (let q = 0; q < count && live < 12; q++) {
+    // and which of them cross which. (All of them, however many: taken up
+    // to a number, a cone came and went with the number asked, and the
+    // surface stepped where a window ended.)
+    live = 0;
+    for (let q = 0; q < count; q++) {
       const i = list[q];
       if (i === top || val[i] + 4 * roll > val[top]) rollList[live++] = i;
     }
-    let any = false;
-    for (let q = 0; q < live; q++) adj[q] = 0;
+    if (live * live > link.length) {
+      link = new Uint8Array(live * live);
+      work = new Int32Array((live * (live + 1)) / 2);
+    }
+    link.fill(0, 0, live * live);
     for (let q = 0; q < live; q++) {
       const a = which[rollList[q]];
       if (!crosses[a]) continue;
       for (let k = q + 1; k < live; k++) {
         const b = which[rollList[k]];
         if (!crosses[b] || !crossing.has(a < b ? a * M + b : b * M + a)) continue;
-        adj[q] |= 1 << k;
-        adj[k] |= 1 << q;
-        any = true;
+        link[q * live + k] = 1;
+        link[k * live + q] = 1;
       }
     }
-    if (!any) {
+    // Those that cross another: the sets are made of them, two or more
+    // to a set.
+    let some = 0;
+    for (let q = 0; q < live; q++) {
+      pick[q] = 0;
+      let any = 0;
+      for (let k = 0; k < live && !any; k++) any = link[q * live + k];
+      if (any) work[some++] = q;
+    }
+    if (some === 0) {
       lamIn[top] = 1;
       return val[top];
     }
     stamp++;
-    // Every set of them that all cross one another, and that no other
-    // crosses whole.
-    let best = val[top], bestCount = 0;
-    const all = (1 << live) - 1;
-    for (let mask = 3; mask <= all; mask++) {
-      let n = 0, whole = true;
-      for (let q = 0; q < live && whole; q++) {
-        if (!((mask >> q) & 1)) continue;
-        n++;
-        if (((adj[q] | (1 << q)) & mask) !== mask) whole = false;
-      }
-      if (!whole || n < 2) continue;
-      for (let q = 0; q < live && whole; q++) {
-        if (!((mask >> q) & 1) && (adj[q] & mask) === mask) whole = false;
-      }
-      if (!whole) continue;
-      const v = together(mask, live, dx, dy, dz);
-      if (!(v > best)) continue;
-      best = v;
-      bestCount = kept;
-      for (let q = 0; q < kept; q++) {
-        bestWho[q] = rollKeep[q];
-        bestLam[q] = lamTmp[rollKeep[q]];
-      }
-      bestAt[0] = rollAt[0]; bestAt[1] = rollAt[1]; bestAt[2] = rollAt[2];
-    }
+    best = val[top];
+    bestCount = 0;
+    wholeSets(0, some, 0, dx, dy, dz);
     if (bestCount === 0) {
       lamIn[top] = 1;
       return val[top];
@@ -1769,15 +1765,89 @@ export function blendedForm(body, cones, radius, field = null, clusters = null) 
   }
 
   /**
-   * The cones of `rollList` that `mask` names, rolled together. Leaves
+   * Every set of the cones within reach that all cross one another and
+   * that no other of them crosses whole: each is rolled ({@link together}),
+   * and the highest is left in `best`, with its cones, weights and lowest
+   * point (`bestWho`, `bestLam`, `bestAt`).
+   *
+   * `pick` marks the cones in the set so far. `work[at … at + np)` are the
+   * cones that cross all of those and may yet join them; the `nx` after
+   * them cross all of them too and have had their turn. A set is whole
+   * when neither is left. (Bron and Kerbosch's search, with a pivot: the
+   * one of those cones that crosses the most of the first kind. Every
+   * whole set holds the pivot or a cone it does not cross, so only those
+   * are tried.)
+   *
+   * Of two sets as high as one another the first in the cones' order
+   * stands, whichever is found first.
+   */
+  function wholeSets(at, np, nx, dx, dy, dz) {
+    if (np === 0) {
+      if (nx > 0) return;
+      const v = together(dx, dy, dz);
+      let higher = v > best;
+      if (!higher && v === best && bestCount > 0) {
+        for (let q = live - 1; q >= 0; q--) {
+          if (pick[q] === bestPick[q]) continue;
+          higher = bestPick[q] === 1;
+          break;
+        }
+      }
+      if (!higher) return;
+      best = v;
+      bestCount = kept;
+      for (let q = 0; q < kept; q++) {
+        bestWho[q] = rollKeep[q];
+        bestLam[q] = lamTmp[rollKeep[q]];
+      }
+      bestAt[0] = rollAt[0]; bestAt[1] = rollAt[1]; bestAt[2] = rollAt[2];
+      for (let q = 0; q < live; q++) bestPick[q] = pick[q];
+      return;
+    }
+    const total = np + nx, next = at + total;
+    let pivot = 0, most = -1;
+    for (let q = 0; q < total; q++) {
+      const row = work[at + q] * live;
+      let c = 0;
+      for (let k = 0; k < np; k++) c += link[row + work[at + k]];
+      if (c > most) {
+        most = c;
+        pivot = row;
+      }
+    }
+    for (let q = np - 1; q >= 0; q--) {
+      const v = work[at + q];
+      if (link[pivot + v]) continue;
+      const row = v * live;
+      let cp = 0, cx = 0;
+      for (let k = 0; k < np; k++) {
+        const u = work[at + k];
+        if (link[row + u]) work[next + cp++] = u;
+      }
+      for (let k = np; k < total; k++) {
+        const u = work[at + k];
+        if (link[row + u]) work[next + cp + cx++] = u;
+      }
+      pick[v] = 1;
+      wholeSets(next, cp, cx, dx, dy, dz);
+      pick[v] = 0;
+      // (It has had its turn: from the first kind to the second.)
+      np--;
+      work[at + q] = work[at + np];
+      work[at + np] = v;
+    }
+  }
+
+  /**
+   * The cones of `rollList` that `pick` marks, rolled together. Leaves
    * those that hold a bowl in `rollKeep[0 … kept)`, their weights in
    * `lamTmp` and the lowest point in `rollAt`, and returns the exit.
    */
-  function together(mask, live, dx, dy, dz) {
+  function together(dx, dy, dz) {
     const hk = rollSpan * Math.sqrt(1 + rollSpan * rollSpan);
     let n = 0;
     for (let q = 0; q < live; q++) {
-      if (!((mask >> q) & 1)) continue;
+      if (!pick[q]) continue;
       const i = rollList[q], c = which[i];
       rollSet[n++] = i;
       lamTmp[i] = 0;

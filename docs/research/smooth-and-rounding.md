@@ -3372,13 +3372,14 @@ at most).
 
 ### 23.5 Not done
 
-- **More than 12 cones of a cluster within reach along one ray.** The
-  rolling of section 22 takes the first 12 and leaves the rest out,
-  whichever they are. On a globe with Spike 1 (288 flat faces, one
-  cluster) a fillet between two cones then comes and goes as the number
-  of cones asked passes 12, and the surface steps where a window ends:
-  23 µm at Smooth 1 and 5.5 µm at Smooth 5 on two of the 2,480 states.
-  Found by the corner scan, and not looked for elsewhere on an edge.
+- **More than 12 cones of a cluster within reach along one ray.**
+  *Closed in section 24.* The rolling of section 22 takes the first 12
+  and leaves the rest out, whichever they are. On a globe with Spike 1
+  (288 flat faces, one cluster) a fillet between two cones then comes
+  and goes as the number of cones asked passes 12, and the surface steps
+  where a window ends: 23 µm at Smooth 1 and 5.5 µm at Smooth 5 on two
+  of the 2,480 states. Found by the corner scan, and not looked for
+  elsewhere on an edge.
 - **Cones that hold weight at every size** (section 17) are as they
   were. On two distorted octahedra of the 350 the scan measures more
   than the form's own estimate: 138 µm for 28, and 57 µm for 23.
@@ -3387,3 +3388,76 @@ at most).
   dimpled forms of the 2,480 and on one of the sweep's: over 0.1 mm on
   twelve, and 0.64 mm at most (the dual of a distorted
   rhombicosidodecahedron, Spike 0.6, Smooth 40). Not looked into.
+
+## 24. A cluster's cones rolled together, however many
+
+Status: implemented on top of section 23, 2026-11-27. All the cones of a
+cluster within reach of one another along a ray are rolled, however many
+they are. The steps of 23.5 on globes are closed (up to 60 µm). Of the
+sweeps' 3,470 states only two change, both such globes.
+
+### 24.1 Why
+
+The rolling of section 22 took 12 cones at most along a ray: the first 12
+within reach of the highest, in the cones' order. (The sets of cones that
+all cross one another were found by trying every subset of them, 4,096
+for 12 cones.)
+
+Round a pole of a globe with flat faces (Spike 1) every face that meets
+there is within reach: as many as the globe has meridians, 24 as it
+starts and up to 36. A cone left out came in where another's window
+ended and the number asked fell to 12. The fillet it makes came and went
+with it, and the surface stepped along that window's edge.
+
+### 24.2 How
+
+- **All the cones within reach are taken** (a cone whose exit lies within
+  four widths of the highest).
+- **The sets are found by search** (`wholeSets`: Bron and Kerbosch's,
+  with a pivot), not by trying every subset. 36 cones that all cross are
+  one set to roll, where there would be 2³⁶ subsets to try.
+- **Of two sets as high as one another the first in the cones' order
+  stands**, as it did. With 12 cones or fewer the result is what it was.
+
+### 24.3 Measured (Ø100)
+
+**Steps across a window's edge** on globes with Spike 1 (2,880 places
+round every cone's window, outer form), in µm, before and now:
+
+| Meridians | Smooth 1 | Smooth 5 | Smooth 10 | Smooth 20 |
+|---|---|---|---|---|
+| 13 | 17 → 0 | 0 | 0 | 0 |
+| 16 | 22 → 0 | 0 | 0 | 0 |
+| 24 | 23 → 0 | 17 → 0 | 0 | 0 |
+| 30 | 23 → 0 | 60 → 0 | 0 | 0 |
+| 36 | 23 → 0 | 54 → 0 | 37 → 0 | 0 |
+
+- **Within reach on one ray:** as many cones as the globe has meridians
+  (36 at most). The most sets rolled for one ray is 90.
+- **The form itself**, along 40,000 rays on each of those globes' forms:
+  it differs from section 23's on 63 rays at most (0.16%), by up to
+  49 µm, and its normal by up to 20°. On the globe with 12 meridians and
+  on twisted globes (2 cones within reach at most) no ray differs.
+
+**Those 20 globes, four more with 12 meridians and 12 twisted globes:**
+all 36 build sound and on a form both ways. Nine meshes differ, the nine
+of the table that stepped.
+
+**The sweeps:** no mesh of the sweep's 640 states differs from section
+23's commit, and none of the 350 of 19.3. Of the 2,480 earlier states
+two differ, the globes of 23.5 (24 meridians, Smooth 1 and Smooth 5):
+sound both ways, and the corner scan of 23.3 finds no step on them now
+(23 µm and 5.5 µm before). Three of the 3,470 states have more than 12
+cones within reach along some ray (of 20,000 on each form): those two,
+and one more globe whose cones do not cross there.
+
+**Build time:** the same over 102 of the sweep's states (0.0%). The nine
+globes that differ build in 13% less (0.76 to 1.03 times), and the other
+globes in 3% less.
+
+`npm test` passes (1,002), and acceptance passes on 153 STLs.
+
+### 24.4 Not done
+
+- **Cones that hold weight at every size** and **dimpled forms** are as
+  23.5 leaves them.

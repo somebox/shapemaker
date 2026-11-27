@@ -1226,6 +1226,38 @@ describe("Smooth as a form (spiked shapes)", () => {
     }
   });
 
+  it("makes one surface of a cluster's cones however many stand within reach", () => {
+    // Round a pole of a globe with flat faces, 24 cones of one cluster
+    // stand within reach of one another along a ray. Only the first 12
+    // were rolled together, whichever they were: a fillet came and went as
+    // the number of cones asked passed 12, and the surface stepped where a
+    // window ended (by 0.023 mm at Smooth 1, and 0.017 mm at Smooth 5).
+    const { skeleton, frames } = spiked({ base: "globe", spike: 1 });
+    for (const smoothFrac of [0.01, 0.05]) {
+      const form = smoothShaper(skeleton, frames, {
+        smoothFrac, roundingMm: 0, edgeDiv: DEFAULT_STATE.edgeDiv, hollow: false, even: false, wallMm: 2.4, scale: null,
+      }).outer;
+      // The cones whose windows hold the pole.
+      const round = form.cones.filter((c) => c.axis[2] >= c.cosWindow);
+      assert.equal(round.length, 24, `Smooth ${smoothFrac}`);
+      let most = 0;
+      for (const c of round) {
+        const A = c.axis, edge = Math.acos(c.cosWindow);
+        const u = unitOf([0, A[2], -A[1]]);
+        const w = [A[1] * u[2] - A[2] * u[1], A[2] * u[0] - A[0] * u[2], A[0] * u[1] - A[1] * u[0]];
+        for (let k = 0; k < 720; k++) {
+          const turn = (2 * Math.PI * (k + 0.37)) / 720, cu = Math.cos(turn), cw = Math.sin(turn);
+          const exit = (a) => form.exit(...A.map((x, q) => Math.cos(a) * x + Math.sin(a) * (cu * u[q] + cw * w[q])));
+          // The step across the window's edge, less what the slopes either side give.
+          const h = 1e-7;
+          const in2 = exit(edge - 3 * h), in1 = exit(edge - h), out1 = exit(edge + h), out2 = exit(edge + 3 * h);
+          most = Math.max(most, Math.abs(out1 - in1 - 0.5 * (in1 - in2 + out2 - out1)));
+        }
+      }
+      assert.ok(most < 1e-4, `Smooth ${smoothFrac}: the surface steps ${most} mm where a window ends`);
+    }
+  });
+
   it("asks for one sample at a crease, not a crowd of them", () => {
     // With clusters that do not blend, this solid's form has creases round
     // the corners where their cones cross one another. Most of its edges
