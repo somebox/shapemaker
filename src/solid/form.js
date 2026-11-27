@@ -4169,6 +4169,13 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
 }
 
 /**
+ * How far a blended form may rise above the plain solid along a ray before
+ * it counts as proud of it (`apply` says why): three quarters of its widest
+ * blend, and what the blends of the valleys inside a cluster add.
+ */
+const proudSlack = (widest, fillRise, size) => 0.75 * widest + fillRise + 1e-6 * size;
+
+/**
  * Smooth as a form: the shell is laid out on the plain faces (borders,
  * openings, rim roundovers, both skins), then every vertex moves along its
  * ray from the centre onto the rolling-ball form.
@@ -4195,13 +4202,22 @@ export function dimpledForms(parts, frames, R, blendR = R, like = null) {
  * @param {{
  *   smoothFrac: number, roundingMm: number, edgeDiv: number,
  *   hollow: boolean, even: boolean, wallMm: number, scale: number|null,
- * }} opts  scale: the inner skin's scale under Scaled walls
+ *   shareUnder?: number, proudAt?: number[][],
+ * }} opts  scale: the inner skin's scale under Scaled walls; shareUnder: the
+ *   share of the radius asked for that the form must stay under (the caller
+ *   found the form at that share to stand proud of the solid, see `apply`);
+ *   proudAt: the points of the plain solid where it and the forms before it
+ *   did (a dimpled form is made at the largest share at which it stands
+ *   proud at none of them)
  * @returns {null | object} null when the shape is neither convex, spiked
  *   on every face nor dimpled on every face, or its inset bodies cannot
  *   be built (the caller keeps the fillet path)
  */
 export function smoothShaper(skeleton, frames, opts) {
-  const { smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale, valleyBlends = true, blendClusters = true } = opts;
+  const {
+    smoothFrac, roundingMm, edgeDiv, hollow, even, wallMm, scale, valleyBlends = true, blendClusters = true,
+    shareUnder = Infinity, proudAt = [],
+  } = opts;
   // A convex solid is one inset body. A spiked one is a body and a cone
   // per spike, blended; a dimpled one a piece per ridge, blended. Anything
   // else keeps the fillet path.
@@ -4229,8 +4245,40 @@ export function smoothShaper(skeleton, frames, opts) {
   // Then Smooth goes as far as the largest of these shares of the radius
   // asked for at which it does not: the surface stops changing there
   // instead of falling back to the fillet path's sharper one.
-  const lower = [0.85, 0.7, 0.55, 0.4, 0.25];
-  const shares = [1, 0.999, 0.998, 0.995];
+  // A form that stood proud of its solid once the shell was on it (`apply`)
+  // is asked for again under the share it had: the next of these in turn.
+  // (Under it by more than the rounding of a share worked back from its radius.)
+  const lower = [0.85, 0.7, 0.55, 0.4, 0.25].filter((k) => k < shareUnder - 1e-6);
+  const shares = shareUnder > 1 ? [1, 0.999, 0.998, 0.995] : lower.splice(0, 1);
+  /** True when a form stands proud of the solid at a place an earlier one did, as `apply` finds it. */
+  const proudStill = (form, of) => {
+    const slack = proudSlack(of.widest, of.fillRise ?? 0, of.size) + (form.rolled ?? 0);
+    return proudAt.some((p) => {
+      const l = Math.hypot(p[0], p[1], p[2]);
+      return form.exit(p[0] / l, p[1] / l, p[2] / l, form.last) > l + slack;
+    });
+  };
+  const refused = () => {
+    const err = new Error("form: a part stands proud of the solid");
+    err.formRefused = true;
+    return err;
+  };
+  // Most dimpled forms that stand proud do so at any radius: a piece that
+  // no face of some pit bounds (`dimpledForms`). So the smallest share is
+  // looked at first, and where the form stands proud at those places even
+  // there, none of the shares is tried. (One between could pass, for what
+  // a form is allowed grows with its blends. It would bulge all the same.)
+  if (dimples && proudAt.length && lower.length) {
+    let least = null;
+    try {
+      const r = asked * lower[lower.length - 1];
+      const low = dimpledForms(dimples, frames, r);
+      least = proudStill(low.form(r), low);
+    } catch {
+      // It cannot be made, which says nothing of the larger ones.
+    }
+    if (least) return null;
+  }
   for (let at = 0; at < shares.length; at++) {
     const k = shares[at];
     try {
@@ -4256,6 +4304,8 @@ export function smoothShaper(skeleton, frames, opts) {
       // sharp.
       // (The outer skin first: a dimpled form's inner skin follows its peaks.)
       const outerForm = dimples ? form(r) : null;
+      // Proud where a larger one was: the next share down.
+      if (outerForm && proudAt.length && proudStill(outerForm, made0)) throw refused();
       let innerEven = null;
       if (hollow && even) {
         if (r > wallMm) innerEven = form(r - wallMm);
@@ -4402,6 +4452,8 @@ export function smoothShaper(skeleton, frames, opts) {
     radiusMm: R,
     /** The share of the radius asked for that the form has (under 0.99: it was held back, see above). */
     share: asked > 0 ? R / asked : 1,
+    /** True when it was held back because the form at a larger share stood proud of the solid. */
+    heldProud: shareUnder <= 1,
     /** True when the form is blended from parts: a spiked or a dimpled solid's. */
     spiked: parts !== null,
     /** True when it is a dimpled solid's (a piece per ridge). */
@@ -4704,7 +4756,8 @@ export function smoothShaper(skeleton, frames, opts) {
     /**
      * Move every laid-out vertex onto the form, in place. Throws an error
      * marked `formRefused` when a spiked form turns out to stand proud of
-     * the solid: the caller builds the shape another way.
+     * the solid: the caller builds the shape another way. (`proudAt` on the
+     * error is the plain point it stands proud over.)
      * @param {number[][]} verts
      * @param {ArrayLike<number>} kinds  0 outer skin, 1 inner skin, 2 inside the wall (rim roundovers)
      * @param {ArrayLike<number>} faceOf  the face a kind-2 vertex belongs to
@@ -4722,10 +4775,12 @@ export function smoothShaper(skeleton, frames, opts) {
       // proud of the solid there. Such a shape cannot use this form.
       // (A valley inside a cluster has a blend of its own, which adds at
       // most half its width in turn.)
-      const proud = parts ? 0.75 * made.widest + made.fillRise + 1e-6 * size : Infinity;
-      const refuse = () => {
-        const err = new Error("form: a part stands proud of the solid");
-        err.formRefused = true;
+      const proud = parts ? proudSlack(made.widest, made.fillRise, size) : Infinity;
+      /** @param {number[]|null} at  the plain point the outer skin stands proud over (null: the inner skin is at fault) */
+      const refuse = (at = null) => {
+        const err = refused();
+        // For whoever asks for this form again at a smaller radius (`proudAt`).
+        err.proudAt = at;
         throw err;
       };
       const keep = (i, form) => {
@@ -4738,7 +4793,7 @@ export function smoothShaper(skeleton, frames, opts) {
         if (kind === 0) {
           const q = onto(outer, p, 1);
           // (Cones of a cluster that roll among themselves have a fillet where they cross, which adds what it adds.)
-          if (parts && Math.hypot(q[0], q[1], q[2]) > Math.hypot(p[0], p[1], p[2]) + proud + (outer.rolled ?? 0)) refuse();
+          if (parts && Math.hypot(q[0], q[1], q[2]) > Math.hypot(p[0], p[1], p[2]) + proud + (outer.rolled ?? 0)) refuse([p[0], p[1], p[2]]);
           verts[i] = q;
           keep(i, outer);
         } else if (kind === 1) {

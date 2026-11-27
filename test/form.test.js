@@ -1722,6 +1722,62 @@ describe("Smooth as a form (dimpled shapes)", () => {
     assert.equal(ball.validation.warnings.some((w) => w.key === "soften"), false);
   });
 
+  it("asks for a form again under the share at which it stood proud, down the same shares", () => {
+    const { skeleton, frames } = dimpled(ICOSA);
+    const opts = { smoothFrac: 0.6, roundingMm: 0, edgeDiv: 10, hollow: false, even: false, wallMm: 1.4, scale: null };
+    const whole = smoothShaper(skeleton, frames, opts);
+    assert.equal(whole.share, 1);
+    assert.equal(whole.heldProud, false);
+    let last = whole;
+    for (const share of [0.85, 0.7, 0.55, 0.4, 0.25]) {
+      const next = smoothShaper(skeleton, frames, { ...opts, shareUnder: last.share });
+      assert.ok(Math.abs(next.share - share) < 1e-9, `${next.share} under ${last.share}`);
+      assert.ok(Math.abs(next.radiusMm - share * whole.radiusMm) < 1e-9);
+      assert.equal(next.heldProud, true);
+      last = next;
+    }
+    // Under the last of them there is no form: the caller builds the shape another way.
+    assert.equal(smoothShaper(skeleton, frames, { ...opts, shareUnder: last.share }), null);
+    // Places the form stood proud over come along (`proudAt`). One it clears at
+    // the next share changes nothing.
+    const next = smoothShaper(skeleton, frames, { ...opts, shareUnder: 1, proudAt: [at(skeleton, 0)] });
+    assert.ok(Math.abs(next.share - 0.85) < 1e-9);
+    // One it stands proud over even at the smallest share (here a point
+    // deep inside the solid) ends the asking: no share is tried.
+    const centre = frames[0].origin, deep = centre.map((x) => 0.2 * x);
+    assert.equal(smoothShaper(skeleton, frames, { ...opts, shareUnder: 1, proudAt: [deep] }), null);
+  });
+
+  it("holds Smooth back, and says so, where a dimpled form would stand proud of its shape", () => {
+    // The dual of a truncated cuboctahedron, dimpled. Its form at Smooth 70
+    // rises further over its pits than a form may, and at 60 does not. (The
+    // fillet pass built it at 70 before, with 280,000 triangles.)
+    const shape = {
+      base: "cuboctahedron", truncate: 40, dual: true, spike: 0.6, wallMm: 2.4, roundingMm: 0.5,
+      borderFraction: 0.36, filletMm: 4.5, edgeDiv: 4,
+    };
+    const build = (soften) => {
+      clearPipelineCache();
+      const r = compile({ ...shape, soften });
+      assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+      return r;
+    };
+    const free = build(60);
+    assert.notEqual(free.metrics.formRadiusMm, null);
+    assert.equal(free.validation.warnings.some((w) => w.key === "soften"), false);
+    for (const soften of [70, 100]) {
+      const held = build(soften);
+      const label = `Smooth ${soften}`;
+      assert.notEqual(held.metrics.formRadiusMm, null, label);
+      const note = held.validation.warnings.find((w) => w.key === "soften");
+      assert.match(note?.message ?? "", /^Smooth is held at about \d+% on this shape — past that its form would bulge out/, label);
+      // Held, it is as far on as a setting that needed no holding, or nearly.
+      assert.ok(held.metrics.formRadiusMm > 0.85 * free.metrics.formRadiusMm, `${label}: ${held.metrics.formRadiusMm}`);
+      assert.equal(held.metrics.watertight, true, label);
+      assert.equal(selfIntersections({ positions: held.mesh.positions64, indices: held.mesh.indices }, 1).length, 0, label);
+    }
+  });
+
   it("an Even wall inside a dimpled form is never thinner than set", () => {
     for (const [patch, wallMm] of [[{ ...CUBE, soften: 5 }, 1.4], [{ ...ICOSA, soften: 40 }, 1.4],
       [{ base: "dodecahedron", spike: 0.4, soften: 60 }, 2.4]]) {

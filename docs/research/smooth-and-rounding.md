@@ -3664,7 +3664,155 @@ longer, 0.81 to 1.25 times. Shapes that are not dimpled build as before
 - **A form that stands proud is not tried at a smaller radius.** It goes
   to the fillet pass at the Smooth asked for, where one that costs too
   much is held. One state of the sweep does that now (25.3).
+  *Closed in section 26.*
 - **A window is still checked on its edge only**, along 776 directions
   or so. A stretch shorter than half a degree can fall between two, and
   a piece that changes nothing on the edge and stands in the blend
   further out would not be found.
+
+## 26. Dimpled forms: a smaller radius where the form stands proud
+
+Status: implemented on top of section 25, 2026-11-27. A dimpled form that
+stands proud of its solid once the shell is on it is asked for again at a
+smaller radius, down the shares of 9.2, and the status line says where
+Smooth is held. It is asked only where the form at the smallest share no
+longer stands proud at the place where the larger one did. One state of
+the 3,120 gets its form back (the one of 25.3). 51 stand proud at any
+radius and keep the fillet pass.
+
+### 26.1 Why
+
+Section 25 left one state of the sweep on the fillet pass (25.3, 25.5):
+the dual of a truncated cuboctahedron, Spike 0.6. Its form at the radius
+asked for had become affordable, and stood proud. A form that costs too
+much is held at a smaller radius (9.2). One that stands proud was not.
+
+**How often a form is refused once the shell is on it** (the 640 states
+of the sweep and the 2,480 earlier ones, as section 25 built them): 70
+of 3,120.
+
+- **52 are dimpled**, of 521 dimpled states. All 52 stand proud on the
+  outer skin (none is refused for its inner skin). 49 at the radius
+  asked for, three at one already held for its cost.
+- **18 are spiked** (17 stand proud, one is refused for its inner skin
+  and stands on the form whose clusters of spikes do not blend).
+
+### 26.2 How
+
+- **Where it stands proud.** The shaper's `apply` names the plain point
+  over which the outer skin first stood proud.
+- **Asked again.** `buildShell` asks for the form again under the share
+  of the radius it had, with that point, and lays the shell out on what
+  comes back. Each further refusal adds its point.
+- **Down the shares.** The shaper goes down 85, 70, 55, 40 and 25% of
+  the radius asked for and takes the first at which the form does not
+  stand proud at any of the points. That costs the form and one ray a
+  point, not a layout.
+- **The smallest share first.** If the form at 25% still stands proud at
+  one of the points, no share is tried and the shape keeps the fillet
+  pass (26.4 says why).
+- **The status line** reads "Smooth is held at about N% on this shape —
+  past that its form would bulge out past the shape's own faces".
+- **Through sides:** a setting the Through hold moves to (section 13)
+  starts from its own whole radius again.
+
+### 26.3 Measured (Ø100)
+
+**Going down the shares with a whole layout each** (the first version):
+4 of the 52 dimpled states get a form. 48 stand proud at every share
+they are tried at, 45 of them at all six. The 50 that build either way
+took 3.8 times as long (0.84 to 5.53 times, 2.3 s to 9.1 s on the
+slowest).
+
+**How far the form rises over the plain solid**, along the rays of the
+outer skin's vertices, against what `apply` allows (three quarters of
+the widest blend):
+
+| | Radius | Rises | Allowed |
+|---|---|---|---|
+| Dimpled tetrahedron, Truncate 20, Spike 0.4 | 2.14 mm | 33.4 mm | 2.7 mm |
+| | 0.54 mm | 35.9 mm | 2.8 mm |
+| Dimpled cube, Truncate 15, Spike 0.5 | 0.79 mm | 18.3 mm | 3.2 mm |
+| | 0.20 mm | 18.3 mm | 1.1 mm |
+| Dimpled cube, Truncate 40, Spike 0.563 | 11.30 mm | 10.0 mm | 6.2 mm |
+| | 7.91 mm | 10.9 mm | 10.5 mm |
+| | 6.21 mm | 11.7 mm | 12.7 mm |
+| | 3.11 mm | 13.2 mm | 9.4 mm |
+| | 0.78 mm | 14.5 mm | 2.4 mm |
+| The state of 25.3 | 16.64 mm | 3.1 mm | 0.2 mm |
+| | 12.27 mm | 7.5 mm | 5.8 mm |
+| | 10.43 mm | 5.9 mm | 7.9 mm |
+| | 7.22 mm | 6.3 mm | 8.5 mm |
+| | 3.86 mm | 7.3 mm | 9.9 mm |
+
+- **The first two** rise by the same amount whatever the radius: a piece
+  that nothing bounds (9.2).
+- **The truncated cube** rises 10 to 14 mm at every radius too. What is
+  allowed grows with the blends, which are widest at a middle radius, and
+  between about 4.7 and 6.8 mm the form passes. It is a blob that stands
+  11 mm out of the faces (26.5).
+- **The state of 25.3** rises 6 to 7.5 mm at every radius from 3.9 to
+  12.3 mm, and is refused where the blends narrow toward the cap (9.2).
+
+**As built** (the smallest share first):
+
+- **One of the 52 gets a form:** the state of 25.3, held at 85% of its
+  radius (Smooth "about 60%"), as section 24 had it.
+- **51 end as before** after one refusal: the fillet pass (47), the
+  message that their Through sides would come out through a neighbour
+  (2), a throw on the fillet pass (2, "directed edge used twice").
+- **The three truncated cubes** that passed at a middle radius keep the
+  fillet pass.
+- **Along that state's Smooth slider:** the radius asked for up to 65.
+  From 70 to 100 the form is held between 9.2 and 11.5 mm (55 to 67%),
+  where section 25 built the fillet pass with 280,000 to 320,000
+  triangles. It takes about 300 to 345 ms there (210 to 320 ms before).
+- **Build time on the 50 refused states that build** (one run each):
+  1.20 times (0.81 to 1.70 times), 282 ms to 346 ms at the median,
+  0.47 s more at most.
+
+**The sweep of 640:** one state differs, the one of 25.3: sound both
+ways, 65,376 triangles on the form where the fillet pass had 277,920.
+407 states are on a form (406).
+
+**The 350 states of 19.3:** none differs.
+
+**The 2,480 earlier states:** none differs, in mesh, messages or
+metrics.
+
+`npm test` passes (1,007), and acceptance passes on 153 STLs.
+
+### 26.4 Decisions and their costs
+
+- **Tried: a whole layout at every share.** 3.8 times the build time on
+  refused shapes, for forms that 48 of 52 cannot have. Now a share costs
+  the form and a ray.
+- **Tried: every share in turn, with no look at the smallest first.**
+  Three dimpled cubes (Truncate 40, Spike 0.563) were then held at 55
+  and 85% of their radius, on forms that rise 11.4 to 11.7 mm over their
+  faces where 12.0 to 12.7 mm is allowed. At 25% the same forms rise
+  14 mm where 2.4 mm is allowed, so the smallest share finds them.
+- **Not tried at a smaller radius: spiked forms.** With a whole layout
+  at every share, 8 of the 18 refused spiked states would get a form.
+  Whether those forms are sound was not looked at.
+- **Cost:** a refused dimpled shape builds one more form, at a quarter
+  of its radius (the 1.20 times above), and a held one a form for every
+  share it passes over.
+
+### 26.5 Not done
+
+- **What a form may rise is loose.** `apply` allows three quarters of
+  the widest blend. A blend adds at most half its width, and of 678
+  forms that stand in the sweep and three of the earlier sets (264
+  dimpled, 414 spiked, blends over 0.1 mm), 677 rise by no more than
+  0.87 of that half. The one that rises further is the state of 25.3,
+  by 1.13 of it held and 1.10 to 1.41 of it at every Smooth from 20 to
+  65. The truncated cube above is built as its blob at Smooth 20 and 30
+  (at 30 it rises 11.6 mm, 1.40 of the half, where 12.5 mm is allowed)
+  and on the fillet pass at 10 and 40. It has done so since dimpled
+  forms came in (section 9).
+- **The held radius goes up and down along the slider**, between 9.2
+  and 11.5 mm on the state of 25.3: the shares are of the radius asked
+  for, as for a form held for its cost.
+- **A form refused for its inner skin** is not asked for again (none of
+  the 52).

@@ -305,6 +305,8 @@ export function createThroughMemory() {
  *   form?: boolean,  // false: never move the shell onto Smooth's form (the fillet path)
  *   formSkeleton?: object,  // for a subdivided skeleton laid out flat: the solid it was cut from, whose form Smooth is
  *   formHold?: { asked: number },  // set by buildShell itself: `soften` is held under the Smooth asked for
+ *   formShareUnder?: number,  // set by buildShell itself: the share of Smooth's radius at which a dimpled form stood proud of the solid (the form is made under it)
+ *   formProudAt?: number[][],  // set by buildShell itself: the plain points over which that form and the ones before it stood proud
  *   throughMemory?: ReturnType<typeof createThroughMemory>,  // what earlier builds found, Smooth aside
  *   straightTurn?: Map<number, Set<number>|true>,  // set by buildShell itself: Straight faces that crossed on the form as built, and what each does about it
  *   valleyBlends?: boolean,  // false, set by buildShell itself: the form without the blends of the valleys inside its clusters of spikes (it did not hold with them)
@@ -444,9 +446,13 @@ export function buildShell(skeleton, opts) {
     scale: s,
     valleyBlends: opts.valleyBlends !== false,
     blendClusters: opts.blendClusters !== false,
+    shareUnder: opts.formShareUnder ?? Infinity,
+    proudAt: opts.formProudAt ?? [],
   };
   const formWanted = opts.form !== false && smoothActive && (!through || depth === "hollow");
   const memory = opts.throughMemory ?? createThroughMemory();
+  /** For a build that starts from a setting's whole radius again. */
+  const noShare = { formShareUnder: undefined, formProudAt: undefined };
   /**
    * The shell for a Smooth whose form does not take the Through holes:
    * the one built at the setting it is held at, or the fillet path's at
@@ -454,11 +460,18 @@ export function buildShell(skeleton, opts) {
    */
   const throughHeld = (held, asked) => {
     if (!(held > 0)) {
-      return buildShell(skeleton, { ...opts, soften: asked, formHold: undefined, form: false, formFallback: "through" });
+      return buildShell(skeleton, {
+        ...opts, soften: asked, formHold: undefined, ...noShare, form: false, formFallback: "through",
+      });
     }
     if (memory.held?.setting === held) return memory.held.solid;
-    return buildShell(skeleton, { ...opts, soften: held, formHold: { asked } });
+    // (At another setting the form starts from that setting's whole radius.)
+    return buildShell(skeleton, { ...opts, soften: held, formHold: { asked }, ...noShare });
   };
+  /** The fillet path for a shape whose form does not hold (at the Smooth asked for, where this one was held under it). */
+  const filletInstead = () => buildShell(skeleton, opts.formHold
+    ? { ...opts, soften: opts.formHold.asked, formHold: undefined, ...noShare, form: false, formFallback: "through" }
+    : { ...opts, ...noShare, form: false });
   // A Smooth an earlier build found the holes not to fit: straight to what
   // that build ended on, with nothing laid out here.
   if (formWanted && through && !opts.formHold && memory.holds.has(soften)) {
@@ -466,6 +479,8 @@ export function buildShell(skeleton, opts) {
   }
   const shaper = formWanted ? makeShaper(shaperOpts) : null;
   if (formWanted && formSkeleton && !shaper) noForm();
+  // No share of the radius under the one that stood proud gives a form.
+  if (formWanted && !shaper && opts.formShareUnder != null) return filletInstead();
   const stage2Active = !shaper && (roundingActive || smoothActive);
   // Even walls under an inner form: the inner skin is laid out on the outer
   // skin's own rays (each face a copy drawn in toward the centre), not by
@@ -1264,7 +1279,7 @@ export function buildShell(skeleton, opts) {
     const fitsAt = (setting) => {
       if (!memory.fits.has(setting)) {
         // (A setting whose form cannot be built takes no holes either.)
-        const form = makeShaper({ ...shaperOpts, smoothFrac: setting / 100 });
+        const form = makeShaper({ ...shaperOpts, smoothFrac: setting / 100, shareUnder: Infinity, proudAt: [] });
         memory.fits.set(setting, Boolean(form && throughPlan(form)));
       }
       return memory.fits.get(setting);
@@ -2343,13 +2358,21 @@ export function buildShell(skeleton, opts) {
       // instead (at the Smooth asked for, where this one was held under it).
       // First, though, the form whose clusters of spikes do not blend, and
       // then the one without the blends of the valleys inside them.
+      // A dimpled form's pieces reach further the larger its radius, and
+      // one that stands proud at this radius may not at a smaller one: this
+      // shell again, on the form at the largest share of the radius under
+      // this one's that does not stand proud where this one did.
+      // (`smoothShaper` has the shares. With none left, or where the form
+      // stands proud there at any radius, the build ends on the fillet
+      // path, above.)
       if (err?.formRefused && shaper.blendClusters) return buildShell(skeleton, { ...opts, blendClusters: false });
       if (err?.formRefused && shaper.valleyBlends) return buildShell(skeleton, { ...opts, valleyBlends: false });
-      if (err?.formRefused) {
-        return buildShell(skeleton, opts.formHold
-          ? { ...opts, soften: opts.formHold.asked, formHold: undefined, form: false, formFallback: "through" }
-          : { ...opts, form: false });
+      if (err?.formRefused && err.proudAt && shaper.dimpled) {
+        return buildShell(skeleton, {
+          ...opts, formShareUnder: shaper.share, formProudAt: [...(opts.formProudAt ?? []), err.proudAt],
+        });
       }
+      if (err?.formRefused) return filletInstead();
       throw err;
     }
     // A quad on a curved skin is not flat. Of its two diagonals, one folds
@@ -2558,6 +2581,10 @@ export function buildShell(skeleton, opts) {
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
+      // True where it was held back because the form at a larger share
+      // stood proud of the solid (false: it cost too much there, or was
+      // not held back at all).
+      formHeldProud: shaper ? shaper.heldProud : null,
       // The Smooth the form was built at where its Through holes do not
       // fit the one asked for (null where Smooth is as asked).
       formHoldSmooth: shaper && opts.formHold ? soften : null,

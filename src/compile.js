@@ -246,7 +246,8 @@ export function compile(partial = {}) {
       });
     }
     // The form stops short of the Smooth asked for: where its Through holes
-    // fit no further (a whole setting), or where it costs too much to build.
+    // fit no further (a whole setting), where it costs too much to build, or
+    // where it would stand proud of the shape.
     const heldSmooth = solid.info.formHoldSmooth;
     const formShare = solid.info.formShare ?? 1;
     if (heldSmooth != null) {
@@ -263,7 +264,9 @@ export function compile(partial = {}) {
         key: "soften",
         message:
           `Smooth is held at about ${Math.round(state.soften * formShare)}% on this shape — ` +
-          `past that its form takes too long to build`,
+          (solid.info.formHeldProud
+            ? `past that its form would bulge out past the shape's own faces`
+            : `past that its form takes too long to build`),
       });
     }
     if (solid.info.formFallback === "through") {

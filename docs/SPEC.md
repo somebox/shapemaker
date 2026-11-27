@@ -297,7 +297,10 @@ Subdivide is None:
   stops short of a ball). Where peaks are
   irregular the pieces come to count far round the solid as $R$ grows and the
   form would take seconds to build; Smooth then stops at the largest radius
-  it can afford, and the status says at what setting. The inner skin
+  it can afford, and the status says at what setting. It stops the same way
+  where the form at the radius asked for would stand proud of the faces and
+  a smaller one does not
+  ([section 26](research/smooth-and-rounding.md)). The inner skin
   of an Even wall is a form at every setting, as on a spiked shape.
   A shape spiked on some faces and dimpled on others (Spike between its
   faces' distances), and a shape whose form does not hold, keep the fillet
