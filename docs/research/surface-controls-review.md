@@ -4,7 +4,8 @@ Status: written 2026-11-28 for an outside review of how ShapeMaker smooths
 and rounds its shapes, before any of the proposed experiments start. The
 full record of the current approach is
 [smooth-and-rounding.md](smooth-and-rounding.md) (27 sections). Section 9
-below is what the reviewers said and what we take from it.
+below is what the reviewers said and what we take from it. Section 10 is
+the prototype of the radius field and its bench (2026-11-29).
 
 ## 1. The product in brief
 
@@ -420,7 +421,7 @@ The points worth taking, best first. Each names who raised it.
    size. Done on 2026-11-29: see 9.6.
 2. **One prototype:** the radius field, the heat step and the bench, with
    the kill lines of 9.3.6. A wrap picture and a 3D-field picture beside
-   it.
+   it. Done on 2026-11-29: see section 10.
 3. **Walls and openings on the field** (9.3.3 to 9.3.5).
 4. **Lip roundover, then setback fillets** at Soften 0 if still wanted.
 5. **A 20-design slice, the full sweeps, then the deletion milestone.**
@@ -472,3 +473,291 @@ named Round, not Fillet, because the Openings tab already has a Fillet
    [docs/examples](../examples/) migrate with the rest. Not taken: keeping
    the current engine for version 1 links, which would block the deletion
    milestone (9.3.9).
+
+## 10. Prototype: the radius field and the heat step
+
+Status: 2026-11-29, step 2 of the plan in 9.5. Branch
+`claude/smooth-field-bench`, on top of `claude/smooth-form-first`, local
+only. Nothing in the app reads the new module: what ships is unchanged.
+
+**In short.** The heat step on the radius field passes all three kill lines
+of 9.3.6 on 20 shapes at Smooth 25, 50 and 100: no face stays flat at 50 %,
+nothing overshoots, and the p95 build time is 53 to 106 ms against a limit of
+500. One part of 9.3.2 does not hold up. A Laplacian taken on the solid's own
+surface leaves creases along the old edges that finer sampling does not
+remove. A Laplacian taken on the sphere of directions, with the solid's area
+as the mass, leaves none. Four implicit steps instead of one turn spike tips
+into round bumps at 50 %. Recommended: keep the heat step with those two
+changes (10.4, 10.9).
+
+### 10.1 What was built
+
+- **`src/solid/field.js`.** It takes the skeleton after Spike, in mm.
+  - **Samples.** Each face is fanned from its area centroid (earcut for a
+    face that is not convex). The longest edge of the whole mesh is halved
+    until none is longer than 3 mm; that edge is the longest of both
+    triangles beside it, so the mesh stays conforming. Then edges inside
+    each face are flipped to Delaunay. Every sample lies on the solid, and
+    the solid's corners are samples. At Size 100 this gives 3,074 to 19,202
+    samples, median 9,124: fewer than the 12,000 the review expected,
+    because halving leaves edges between 1.5 and 3 mm.
+  - **r and ∇r.** r0 = |p| at every sample, exact. ∇r on the unit sphere
+    comes from the area-weighted vertex normal N: ∇r = r (d − N / (N·d)),
+    with the slope |∇r| / r = tan θ. It is exact inside a face; on an edge
+    it uses the mean normal.
+  - **Smooth.** It solves (M + t·L) r = M r0, with M each sample's share of
+    the surface area (mm²) and L cotangent weights clamped at zero. The time
+    is t = (s · 0.45 · r̄)², with s the Smooth fraction and r̄ the mean
+    radius over directions (Grok's figure in the review). The solver is
+    conjugate gradients with a Jacobi preconditioner, to a relative residual
+    of 10⁻¹². Smooth 0 skips the solve and returns r0 itself.
+  - **Two Laplacians** (10.4): `surface`, cotangents on the solid's
+    triangles as 9.3.2 proposes, and `sphere`, cotangents of the directions
+    on a Delaunay triangulation of their own. The printed triangles are the
+    solid's in both.
+  - **Steps.** The same time can be taken in N equal implicit steps, each
+    from the last. Every step is still a weighted mean. The module's
+    defaults are the setup recommended in 10.9: the sphere Laplacian in
+    four steps.
+  - **Jitter.** Samples closer than 1 % of the sample length (0.03 mm)
+    share one unknown in the solve. Jitter splits some corners into pairs
+    0.001 mm apart. The slivers beside them stopped the solver at its cap of
+    5,000 iterations on the jittered cuboctahedron; merged, it takes 254.
+  - **Rescale** (decision 3): a uniform scale so that the largest radius is
+    half of Size.
+  - **Checks** (`fieldChecks`): closed and consistently wound, and
+    star-shaped, in double precision and in float32.
+- **`scripts/field-bench.mjs`** and `scripts/lib/field-bench.mjs`: the
+  bench (10.2). `node scripts/field-bench.mjs` runs both Laplacians in one
+  step; `--metric=sphere --steps=4` runs the recommended setup. Both
+  Laplacians together take about 70 s on an Apple M5 Ultra with Node 26.
+  Results go to `test/out/field-bench/` (not kept in git).
+- **`scripts/field-pictures.mjs`**: the pictures in 10.7.
+- **`test/field.test.js`**: eight tests of the invariants above (0.25 s).
+
+### 10.2 The bench
+
+Twenty shapes at Size 100, each at Smooth 25, 50 and 100:
+
+| Kind | Shapes |
+|---|---|
+| Convex (8) | cube, tetrahedron, dodecahedron, icosidodecahedron, rhombicosidodecahedron, cuboctahedron with jitter 0.35, globe, random hull |
+| Spiked (5) | stella octangula (octahedron at its first stellation), icosahedron Spike 2, dodecahedron Spike 1.4, icosahedron truncated 33 % with Spike 1.3, dodecahedron with jitter 0.3 and Spike 1.4 |
+| Dimpled (3) | cube Spike 0.35, icosidodecahedron Spike 0.6, dodecahedron Spike 0.55 |
+| Mixed (2) | cuboctahedron Spike 0.76 (squares spiked, triangles dimpled), random hull Spike 0.85 |
+| Subdivided (2) | icosahedron Subdivide 1, cube with Spike 1.2 and Subdivide 1 |
+
+The measures:
+
+- **Overshoot.** Before the rescale, r must stay between the least and
+  greatest r0. Separately, every tip (a corner of the solid higher than all
+  samples next to it) must not rise.
+- **Closed and star-shaped.** Every edge is used once each way, with Euler
+  characteristic 2. Every triangle's cone from the centre is positive, and
+  the cones cover the sphere once. Both are checked in double precision and
+  after rounding to float32, alongside the self-intersection scan of
+  `src/geom/crossings.js`.
+- **Flat.** A triangle counts as flat where the surface turns by less than
+  1/1000 rad per mm towards each of its neighbours: a radius over 1 m, or a
+  sag under 0.1 mm across 30 mm. A face is still flat when over a quarter of
+  its area is flat.
+- **Folds.** The sharpest turn between neighbouring triangles, at 3 mm and
+  at 1.5 mm samples. On a smooth surface it roughly halves when the samples
+  halve; on a crease it does not. A run counts as a crease when its fold is
+  over 10° and keeps more than 85 % of its angle at the finer samples.
+- **Time.** Field (samples and Laplacian), solve and rescale: the median of
+  5 runs after a warm-up, then the p95 over the 60 runs.
+- **Today's form.** On convex shapes, the exact rolling-ball form K_R ⊕ B_R
+  with R as `smoothShaper` sets it (the gold standard). On spiked and
+  dimpled shapes, the outer form `smoothShaper` makes. Both are sampled on
+  the field's own directions and scaled to the same Size. Mixed shapes have
+  no form: they take the fillet pass.
+
+### 10.3 Kill lines
+
+| Line (9.3.6) | Surface Laplacian, 1 step (as 9.3.2) | Sphere Laplacian, 1 step | Sphere Laplacian, 4 steps |
+|---|---|---|---|
+| Faces still flat at 50 % | **Pass**: no face on any shape; the flattest face at any setting is 2 % flat | **Pass** (1 %) | **Pass** (1 %) |
+| A spike overshoots | **Pass**: no run leaves the solid's range of radii, and no spike tip rises | **Pass** | **Pass** |
+| p95 build time under 0.5 s | **Pass**: 53 ms (median 26, max 62) | **Pass**: 70 ms (median 32, max 74) | **Pass**: 106 ms (median 46, max 117) |
+| *Creases left (not a kill line)* | 23 of 60 runs | 0 | 0 |
+| *Closed, star-shaped, no crossings, double and float32* | 60 of 60 | 60 of 60 | 60 of 60 |
+
+- **Mixed shapes.** Seven corners on the two mixed shapes are peaks only at
+  the sample spacing and do rise. They are the six square pyramids of the
+  mixed cuboctahedron, 2.6 mm high in a hollow whose rim is 12 mm higher
+  (38.0 → 38.4 mm at 25 %, 41.0 mm at 100 %), and one apex of the random
+  mixed hull. They rise because the hollow they sit in fills. They stay
+  inside the solid's range, and they are not the needle that negative
+  weights make, which is what this kill line is about.
+- **Solver.** Every solve converged. The most iterations were 427 for one
+  step and 906 for four, at 3 mm.
+- **Smooth 0** returns every sample unmoved, and Subdivide does not reach
+  the field: the subdivided shapes match their parents at the parents'
+  corners to 10⁻¹³ mm.
+
+### 10.4 The surface Laplacian leaves creases
+
+The fold at the sharpest place at Smooth 25, one step, as the samples
+shrink from 3 to 1.5 to 0.75 mm:
+
+| Shape | Surface Laplacian | Sphere Laplacian |
+|---|---|---|
+| Cube | 39° / 31° / 27° | 19° / 10° / 5° |
+| Cube, dimpled | 88° / 74° / 66° | 37° / 27° / 18° |
+| Icosahedron, Spike 2 | 102° / 100° / 99° | 64° / 47° / 31° |
+| Dodecahedron, jitter, Spike 1.4 | 26° / 22° / 20° | 14° / 7° / 4° |
+
+![Close-ups at 0.75 mm samples, one step. Columns: surface Laplacian at 25 %, sphere Laplacian at 25 %, surface at 50 %, sphere at 50 %. Rows: a cube's corner, a tip of the icosahedron with Spike 2, a corner of the dimpled cube.](images/field-creases.png)
+
+On the surface Laplacian, the cube's folds sit on its edges 4 to 16 mm from
+the corners. At the middle of an edge the profile converges (a 2.3 mm
+radius at 25 %); near the corners it does not.
+
+**Why.** The heat step takes a mean of r over the solid's own surface, in
+that surface's millimetres. The result is then drawn along the rays. Seen
+from the centre, the surface bends at every edge: a millimetre across an
+edge covers a different angle on each of its two faces. The only exception
+is where the edge is seen square-on, as at the middle of a regular solid's
+edge. So wherever r changes along an edge (towards a corner, up a spike), a
+function that is smooth on the solid's surface has a kink as a function of
+direction, and the softened surface keeps a crease there.
+
+The sphere Laplacian measures the same diffusion in the directions' own
+geometry, which has no edges. The mass, the area each sample stands for,
+keeps the length scale in millimetres. A jump in the mass leaves no crease,
+because it only weights the samples. Seen from the centre, many of the
+solid's triangles are obtuse, so the sphere Laplacian gets its own Delaunay
+triangulation, made by flips on the unit sphere. With it no weight needs
+clamping (28 of 36,000 on the globe), and the maximum principle holds as
+before. Away from the edges the two Laplacians give nearly the same shape:
+the share of its height a tip keeps differs by at most 6.4 points between
+them. That largest gap is the icosahedron with Spike 2 at 50 %, which keeps
+82.5 % on the surface Laplacian and 76.1 % on the sphere Laplacian.
+
+### 10.5 One step or four
+
+One implicit step is a resolvent, not the heat kernel: it leaves the
+curvature peaked along each old edge and at each tip. On the cube at
+Smooth 25 (sphere Laplacian), the middle of an edge has a radius of
+2.8 to 3.1 mm in one step. In 2 steps it is 4.2 mm, in 4 steps 4.9 mm and
+in 8 steps 5.3 mm. Today's rolling ball has 7.2 mm. Each figure holds at 3,
+1.5 and 0.75 mm samples. In one step the spike tips stay pointed at 50 %;
+in four they are round bumps. Four steps cost twice the solve time (p95
+106 ms in all) and make Smooth 100 rounder: r max / r min at 100 ranges
+from 1.00 to 1.35, against 1.00 to 1.51 in one step.
+
+![Columns: one step at 25 %, four steps at 25 %, one step at 50 %, four steps at 50 % (sphere Laplacian). Rows: stella octangula, icosahedron with Spike 2, cube.](images/field-steps.png)
+
+### 10.6 Against today's form
+
+At Smooth 50, sphere Laplacian, four steps (3 mm samples):
+
+| Shape | Samples | Field + solve (ms) | Fold, 3 / 1.5 mm | Flat area: today / field | Tips keep | Rescale | Today vs field, RMS (mm) |
+|---|---|---|---|---|---|---|---|
+| Cube | 6,146 | 14 + 12 | 7° / 3° | 28 % / 0 % | 82 % | 1.22 | 1.3 |
+| Tetrahedron | 3,074 | 6 + 5 | 35° / 22° | 26 % / 0 % | 80 % | 1.26 | 2.8 |
+| Dodecahedron | 11,522 | 28 + 24 | 3° / 1° | 25 % / 0 % | 89 % | 1.12 | 1.9 |
+| Icosidodecahedron | 11,522 | 30 + 36 | 2° / 1° | 22 % / 0 % | 93 % | 1.08 | 1.6 |
+| Rhombicosidodecahedron | 7,682 | 18 + 21 | 3° / 1° | 13 % / 0 % | 97 % | 1.04 | 0.8 |
+| Cuboctahedron, jitter | 11,662 | 31 + 56 | 5° / 2° | 27 % / 0 % | 86 % | 1.16 | 1.7 |
+| Globe | 12,146 | 31 + 45 | 2° / 1° | 12 % / 0 % | 99 % | 1.01 | 0.2 |
+| Random hull | 9,124 | 21 + 35 | 5° / 2° | 28 % / 0 % | 94 % | 1.07 | 2.9 |
+| Stella octangula | 4,610 | 10 + 8 | 20° / 11° | 0 % / 0 % | 77 % | 1.30 | 1.8 |
+| Icosahedron, Spike 2 | 11,522 | 32 + 36 | 30° / 17° | 0 % / 0 % | 73 % | 1.37 | 1.7 |
+| Dodecahedron, Spike 1.4 | 7,682 | 19 + 11 | 4° / 2° | 0 % / 0 % | 81 % | 1.23 | 2.2 |
+| Truncated icosahedron, Spike 1.3 | 8,642 | 18 + 25 | 3° / 2° | 0 % / 0 % | 84 % | 1.19 | 1.7 |
+| Cube, dimpled | 6,146 | 15 + 12 | 20° / 11° | 7 % / 0 % | 81 % | 1.23 | 1.8 |
+| Icosidodecahedron, dimpled | 19,202 | 60 + 47 | 9° / 5° | 0 % / 0 % | 86 % | 1.17 | 2.3 |
+| Dodecahedron, dimpled | 11,522 | 29 + 23 | 6° / 3° | 0 % / 0 % | 84 % | 1.19 | 1.3 |
+| Cuboctahedron, mixed | 10,754 | 26 + 30 | 3° / 2° | fillet pass / 0 % | 86 % | 1.16 | – |
+| Random hull, mixed | 9,422 | 22 + 37 | 9° / 4° | fillet pass / 0 % | 93 % | 1.08 | – |
+| Icosahedron, Subdivide 1 | 10,242 | 26 + 16 | 2° / 1° | 16 % / 0 % | 87 % | 1.15 | 2.3 |
+| Cube, Spike 1.2, Subdivide 1 | 6,146 | 13 + 13 | 4° / 2° | 9 % / 0 % | 83 % | 1.20 | 1.9 |
+| Dodecahedron, jitter, Spike 1.4 | 7,682 | 19 + 16 | 4° / 2° | 0 % / 0 % | 81 % | 1.23 | 2.2 |
+
+"Tips keep" is the largest radius after softening as a share of the
+solid's; the rescale is the factor that brings it back to Size.
+
+- **Today keeps flat faces.** At 50 %, 12 to 28 % of every convex shape's
+  area is flat; the field has none.
+- **Distance from the gold standard** (convex shapes, both at Size): an RMS
+  of 0.3 to 1.6 mm at 25 % and 0.2 to 2.9 mm at 50 %, and up to 6.7 mm at
+  one point (the random hull at 50 %).
+- **The same number is not the same amount.** The field setting closest to
+  today's form varies by shape. Today's 25 % is closest to the field's 20 %
+  on the cube, 12.5 % on the dodecahedron and 5 % on the random hull.
+  Today's 50 % is closest to 42.5 %, 27.5 % and 12.5 % on those shapes, and
+  to 65 % on the tetrahedron. Today's radius is a share of the nearest
+  face's distance; the field's length scale is a share of the mean radius.
+  Old links will look different, as decision 4 accepts.
+- **Smooth 100 is not a ball.** Today's form at 100 % on a convex shape is
+  the inscribed ball.
+  The field at 100 % keeps some of the shape: r max / r min is 1.04 on the
+  cube and 1.35 on the tetrahedron (four steps).
+
+### 10.7 Pictures
+
+![Columns: the plain solid, then today at 25 %, the field at 25 %, today at 50 %, the field at 50 %, today at 100 %, the field at 100 %. Rows: cube, icosidodecahedron, jittered cuboctahedron, stella octangula, icosahedron with Spike 2, truncated icosahedron with Spike 1.3, dimpled icosidodecahedron, mixed cuboctahedron.](images/field-vs-today.png)
+
+Today's pictures are `compile()` itself, closed and without openings: the
+fillet pass on the mixed cuboctahedron (last row), and the form path
+everywhere else. The field is the sphere Laplacian in four steps. Every
+part is shown at Size 100, today's too, though today's shrinks in fact.
+
+![Columns: the plain solid, today at 50 %, the field at 50 %, a wrap (opening, then closing, by a ball of radius σ), a Gaussian blur of the 3D signed distance field (standard deviation σ). σ is the field's length scale at 50 %: 7.9 mm on the cube, 6.3 mm on the icosahedron with Spike 2, 9.0 mm on the dimpled icosidodecahedron. Grid 176³, voxels of 0.78 to 0.84 mm.](images/field-wrap-blur.png)
+
+- **The wrap** keeps the cube's faces flat with rolled edges: today's look,
+  rolled a little wider. It turns spike tips into balls on necks and fills
+  the valleys; the dimpled solid becomes lumpy.
+- **The distance-field blur** at the same length eats thin features first:
+  the spikes are nearly gone and the cube is a pillow. Its strength would
+  need its own scale.
+- Both are read back along the field's rays (the outermost crossing), so
+  any overhang they make does not show. Each takes seconds a shape on this
+  grid, against the field's 10 to 120 ms. Neither gives the look the owner
+  asked for better than the field does.
+
+### 10.8 Other findings
+
+- **3 mm is too coarse near softened tips.** At Smooth 25, the
+  icosahedron with Spike 2 folds 50° between neighbouring triangles at its
+  tips at 3 mm and 35° at 1.5 mm (four steps). That is a coarse mesh, not a
+  crease, but a print would show the facets. The samples need refining
+  where the softened surface turns sharply, for example over 10° between
+  neighbours, with the solve repeated on the finer mesh. The maximum
+  principle holds on any mesh.
+- **The part grows as spikes come in.** At Smooth 100 a spike keeps 64 %
+  of its height (four steps), so the rescale grows the body by up to 1.56,
+  as decision 3 accepted.
+- **Steep flanks.** The plain icosahedron with Spike 2 has flanks at 75° to
+  the ray (tan θ 3.73), so the slope-compensated wall step of 9.3.3 there is
+  3.9 times the wall. After Smooth 25 the steepest is tan θ 2.10, a step of
+  2.3 times the wall.
+- **Half of the time is the field.** Sampling and the Laplacian (p95 34 ms)
+  do not depend on Smooth, so the app can keep them while the slider moves
+  and only solve again (p95 66 ms in four steps).
+- **Today's fillet pass** on the mixed cuboctahedron shows flat patches and
+  notches at 50 and 100 % (last row of the first picture). It is out of
+  scope here, and it goes when the new engine replaces it.
+
+### 10.9 Verdict and next step
+
+- **Keep the heat step.** None of the kill lines of 9.3.6 fires, with
+  either Laplacian.
+- **Change 9.3.2 in two ways.** Take the Laplacian on the sphere of
+  directions, with the solid's area as the mass, instead of on the solid's
+  own surface: the surface version leaves creases (10.4). Take the time in
+  four implicit steps instead of one: tips and edges come out round (10.5).
+- **Before step 3, with the owner:** look at the pictures and set the
+  strength. That covers the span (0.45 of the mean radius at 100 %),
+  whether Smooth 100 should reach a ball, and how the slider maps to time.
+  The code needs no change for any of these.
+- **Step 3 (walls and openings on the field)** needs three things the
+  prototype does not have yet. First, r and ∇r at any direction: find the
+  sample triangle a ray passes through and interpolate. Second, refinement
+  near softened tips (10.8). Third, the field build kept per shape while
+  Smooth moves.
+
+Not done here, as scoped: walls, openings, Round, the UI, link version 2,
+and removing today's form code.
