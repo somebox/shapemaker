@@ -129,6 +129,11 @@ const CROSSING = [
   // its side on the edge, and its ring kept the raw skeleton vertex ("mesh
   // is not closed"). Trims now stop short of that vertex.
   { base: "icosidodeca", seed: 3999, wallMm: 2.4, roundingMm: 3, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", wallModes: ["scaled"] },
+  // Even walls: the inner fit halved a corner's inner rounding to 1/64,
+  // and a cap a tenth of a millimetre across kept two points 1 nm apart,
+  // one point in float32 ("degenerate triangle"). Such a halving is now
+  // taken back, and the corner keeps its size.
+  { base: "icosahedron", seed: 1795, wallMm: 1.4, roundingMm: 0.5, truncate: 15, borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {

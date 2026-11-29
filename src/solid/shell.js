@@ -745,6 +745,48 @@ export function buildShell(skeleton, opts) {
   // whose inner faces all hold are untouched.
   if (stage2 && even && !sharpInner) {
     const fit = new Float64Array(nCorners).fill(1);
+    /** Corners whose inner rounding cannot halve again (see below). */
+    const held = new Set();
+    /**
+     * Corners among `halved` that move a point of an inner strip, cap or
+     * ring side that collapses in float32, where the STL holds it: a cap a
+     * tenth of a millimetre across can hold two points 70 nm apart, 1 nm
+     * apart at 1/64 of its size, and both round to the same point.
+     */
+    const collapsedBy = (halved) => {
+      const F = new Float32Array(nOuter * 3);
+      for (let i = 0; i < nOuter; i++) {
+        const p = verts[baseI + i];
+        F[i * 3] = p[0]; F[i * 3 + 1] = p[1]; F[i * 3 + 2] = p[2];
+      }
+      // The test assertMeshInvariants makes of a triangle.
+      const collapses = (a, b, c) => {
+        const ax = F[a * 3], ay = F[a * 3 + 1], az = F[a * 3 + 2];
+        const ux = F[b * 3] - ax, uy = F[b * 3 + 1] - ay, uz = F[b * 3 + 2] - az;
+        const vx = F[c * 3] - ax, vy = F[c * 3 + 1] - ay, vz = F[c * 3 + 2] - az;
+        return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) < 1e-18;
+      };
+      const blame = new Set();
+      const charge = (pts) => {
+        for (const v of pts) {
+          for (const [corner, wgt] of hosts[v]) if (wgt > 0 && halved.has(corner)) blame.add(corner);
+        }
+      };
+      // Inner copies run the other way: (d, c, b, a), and (c, b, a).
+      for (const [a, b, c, d] of stage2.quads) {
+        if (collapses(d, c, b) || collapses(d, b, a)) charge([a, b, c, d]);
+      }
+      for (const [a, b, c] of stage2.tris) if (collapses(c, b, a)) charge([a, b, c]);
+      for (const ring of stage2.faceRings.values()) {
+        for (let k = 0; k < ring.length; k++) {
+          const a = ring[k], b = ring[(k + 1) % ring.length];
+          if (F[a * 3] === F[b * 3] && F[a * 3 + 1] === F[b * 3 + 1] && F[a * 3 + 2] === F[b * 3 + 2]) {
+            charge([a, b]);
+          }
+        }
+      }
+      return blame;
+    };
     for (let pass = 0; ; pass++) {
       const tight = new Set();
       const faulty = [];
@@ -800,6 +842,7 @@ export function buildShell(skeleton, opts) {
           }
         }
       }
+      for (const corner of held) tight.delete(corner);
       // What is left after the last halving is built as it is. A ring that
       // stands off its inner face is reported here: no layout of the
       // opening changes that. A band that only folds may yet be laid out
@@ -818,6 +861,17 @@ export function buildShell(skeleton, opts) {
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
+      // A halving that leaves the inner rounding a triangle too small to
+      // hold is taken back: those corners keep the size they had, and
+      // their faces are reported with the rest if they still do not fit.
+      for (let blame = collapsedBy(tight); blame.size > 0; blame = collapsedBy(tight)) {
+        for (const corner of blame) {
+          fit[corner] *= 2;
+          held.add(corner);
+          tight.delete(corner);
+        }
+        for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
+      }
     }
   }
 

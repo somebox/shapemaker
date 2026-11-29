@@ -575,7 +575,11 @@ sides too, whose own layout comes later and differs a little. Where a
 quad fails, the inner copy of the rounding at the corners its two ring
 points move with halves about the corner, strips in between blending, and
 the faces are checked again, up to six times and once more after the
-last: towards the sharp inner corner a shape without Rounding has. The
+last: towards the sharp inner corner a shape without Rounding has. A
+halving that would leave a triangle of the inner rounding with no area
+once positions are rounded to float32 (a cap a tenth of a millimetre
+across keeps points a nanometre apart at 1/64 of its size) is taken back,
+and those corners keep the size they had. The
 outer surface takes no part in
 this, and a shape whose inner faces all hold builds the same bytes as
 before the check existed. A band that still folds, which a sliver face's
