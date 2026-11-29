@@ -542,6 +542,13 @@ on the same ray as its opening point and neighbouring lips cannot cross; if
 the inner lip's outer ring would cut a corner of the inner face, its radius
 halves until it fits, or the rim stays sharp. An internal invariant failure during rounding
 does not emit a corrupt mesh — the last valid preview stays on screen.
+Before the mesh is checked, an edge whose two ends are one point in float32
+(the STL's precision) becomes one point, and the triangles on it go: on a
+parent face Smooth has bent, two strips' ends at a corner can stay microns
+apart on nearly one ray from the face centre, and the opening's points on
+those two rays then coincide. Only along one surface: an edge through the
+wall with no length means a wall that is not there, and that mesh is still
+refused. Through's boolean makes its own mesh and is not touched.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the

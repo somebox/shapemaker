@@ -4,6 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compile.js";
+import { assertMeshInvariants, collapseFloat32Edges, toMesh } from "../src/mesh.js";
 import { selfIntersections } from "./self-intersect.js";
 
 const CASES = [
@@ -32,6 +33,12 @@ const CASES = [
   // cross themselves there, and say so.
   { base: "octahedron", seed: 60, wallMm: 2.4, roundingMm: 1, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", soften: 20, wallModes: ["scaled"] },
   { base: "octahedron", seed: 2289, wallMm: 2.4, roundingMm: 0.5, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 4.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
+  // Smooth bends a parent face, and two strips' ends at one of its corners
+  // stay microns apart, on nearly one ray from the face centre: the
+  // opening's points on those two rays were one point in float32
+  // ("degenerate triangle"). Such an edge is now collapsed.
+  { base: "sphere", points: 12, seed: 107, wallMm: 2.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 1.5, subdiv: 1, edgeDiv: 4, soften: 50, wallModes: ["scaled"] },
+  { base: "sphere", points: 12, seed: 1546, wallMm: 2.4, roundingMm: 2, truncate: 40, borderFraction: 0.6, filletMm: 0, subdiv: 1, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding regressions", () => {
@@ -158,6 +165,42 @@ describe("Stage-2 rounding does not fold through itself", () => {
       });
     }
   }
+});
+
+describe("edges float32 cannot hold", () => {
+  // A tetrahedron whose edge 1–3 is split at vertex 4, a nanometre from 3:
+  // closed, but its two triangles on edge 4–3 have no area in float32.
+  const positions = Float64Array.from([
+    0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10,
+    0, 0, 10 + 1e-9,
+  ]);
+  const indices = Uint32Array.from([0, 2, 1, 0, 1, 4, 0, 4, 3, 1, 2, 4, 4, 2, 3, 2, 0, 3]);
+  const faceId = Uint32Array.from([0, 1, 1, 2, 2, 3]);
+
+  it("become one point, and their triangles go", () => {
+    assert.throws(() => assertMeshInvariants(toMesh(positions, indices, faceId)), /degenerate triangle/);
+    const out = collapseFloat32Edges(positions, indices, faceId);
+    assert.equal(out.collapsed, 1);
+    assert.deepEqual([...out.indices], [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+    assert.deepEqual([...out.faceIds], [0, 1, 2, 3]);
+    assert.deepEqual([...out.positions], [...positions.slice(0, 12)]);
+    assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+  });
+
+  it("stay when their ends are on different surfaces", () => {
+    // 3 and 4 as an outer point and an inner one: a wall with no thickness.
+    const group = Uint8Array.from([0, 0, 0, 0, 1]);
+    const out = collapseFloat32Edges(positions, indices, faceId, group);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, indices);
+  });
+
+  it("leave a mesh without them as it is", () => {
+    const tet = Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+    const out = collapseFloat32Edges(positions.slice(0, 12), tet, faceId.slice(0, 4));
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, tet);
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to
