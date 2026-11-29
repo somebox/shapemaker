@@ -132,6 +132,24 @@ onward every release gets a full entry here, and breaking changes to the
     shorter than the length under which Even walls move an edge's two
     corners as one, and the inner surface lands on the outer one), and 8
     with Smooth on as well.
+- **Shapes with Smooth, Subdivide and Rounding that failed now build**, with
+  the "could not be fitted" warning on almost all of them. In a sweep of 300
+  random states with Smooth 20 or 50 as well, 42 failed and 2 still do, and
+  the 8 with Smooth above now build. Shapes that built before are unchanged.
+  All 48 that build now cross themselves somewhere, as 110 of the 227 that
+  already built do; 46 of the 48 carry the warning. What changed:
+  - Smooth bends a parent edge into short runs, and Truncate or Distort can
+    leave one a few microns long under a band half a millimetre wide. Where
+    a knee or a merged end moved such a run's end past its first point, its
+    rounded strip was built facing in. Strips now face the way the faces
+    beside them do. The strip still folds there.
+  - Where Smooth bends a parent face, two rounded edges can end microns
+    apart at one of its corners, on nearly one line from the face centre,
+    and the opening got two points that are one point in the STL. Such
+    points are now one point.
+  - The 2 still failing are the Even-wall fault above. It also lets 3 more
+    states build with walls hundredths of a millimetre thick, as 3 others
+    already did.
 - **The smallest opening is measured on the opening as it is built**: the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
