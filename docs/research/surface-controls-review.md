@@ -6,8 +6,8 @@ full record of the current approach is
 [smooth-and-rounding.md](smooth-and-rounding.md) (27 sections). Section 9
 below is what the reviewers said and what we take from it. Section 10 is
 the prototype of the radius field and its bench (2026-11-29); section 11
-builds the printed shell's walls and openings on it, and section 12 lays
-that shell out on the field's own samples.
+builds the printed shell's walls and openings on it, section 12 lays
+that shell out on the field's own samples, and section 13 holds its wall.
 
 ## 1. The product in brief
 
@@ -1210,6 +1210,127 @@ opening; thinned, they took the globe from 289,000 triangles to 49,000.
   and the spiked icosahedron at Smooth 10 to 25 (12.4), and it is slower
   (slider p95 555 ms on Normal).
 - **Next:** a second round of the field's own refinement on Normal, kept to
-  the tips and the sharpest ridges (12.4); then the time: the layout's own
-  work and the field's (11.7). Then step 4, the lip roundover, which the
-  sample layout does not build yet (Rounding keeps the rings).
+  the tips and the sharpest ridges (12.4; tried in section 13, not taken);
+  then the time: the layout's own work and the field's (11.7). Then step
+  4, the lip roundover, which the sample layout does not build yet
+  (Rounding keeps the rings).
+
+## 13. A finer field at the tips, and the wall held on the shell
+
+Status: 2026-11-29, the next step 12.5 named. Same branch, local only.
+
+**In short.** A second round of the field's refinement on Normal, kept to
+the tips and sharpest ridges, does not pay: it doubles the time on the
+spiked shapes and leaves the stella octangula's wall no thicker. The thin
+wall had another cause. The field's inner skin holds the wall at its
+samples, but the shell reads both skins between samples too, and beside a
+sharp valley an inner point between samples comes nearer the valley's
+flank than the wall, while the valley's floor comes nearer the inner
+skin's triangles across its corner below. So the shell now measures its
+wall as built and corrects it (9.3.3): every vertex of each skin is measured against the
+other skin's triangles where the skins bend, and the inner skin is moved
+along its rays where the wall falls short, by at most half a wall. The
+closed stella at 10 % now holds 1.255 mm (1.105 before; the ring layout
+1.35); the other thin places barely change (the dimpled cube at
+10 %, 1.32 mm, is the next thinnest), and the slider's p95 rises from 555
+to 661 ms.
+
+### 13.1 A second round of the field's refinement
+
+The field refines where neighbouring triangles of the softened skin turn
+by more than 10°: once on Normal (to 1.5 mm), twice on Fine. The rounds
+now take a limit each (`refineRounds`), and a second round on Normal was
+tried where the folds stay over 30° or 25° after the first: round the
+tips and the sharpest ridges only. On the five hardest shapes (the stella
+octangula, the spiked icosahedron, the dimpled icosidodecahedron, the
+cube and the globe, at 10, 25 and 50 %, with and without openings):
+
+| Second round | Stella: least wall / worst fold p99 | Spiked icosahedron: fold p99 median / most triangles / slowest build |
+|---|---|---|
+| None (as section 12) | 1.105 mm / 37.0° | 16.2° / 484,000 / 0.9 s |
+| Over 30° | 1.076 mm / 32.2° | 13.9° / 742,000 / 1.9 s |
+
+At a limit of 25° (tried with 13.3's correction already in) the picture
+is the same, with the slowest build at 2.8 s. The folds shrink a little,
+the triangles and the time grow a lot, and the stella's wall does not
+hold better. Not taken: Normal keeps one round.
+
+### 13.2 Why the stella's wall was thin
+
+On the closed stella at Smooth 10 the thinnest place (1.08 to 1.11 mm,
+with or without the second round) was a vertex of the inner skin beside a
+valley between two spikes. Along its own
+ray the two skins were 1.94 mm apart, 1.45 mm square to the surface. But
+the outer skin's valley floor, 1 to 2 mm to the side, came nearer. The
+field's inner skin is measured and corrected at its samples (11.1); the
+points the shell adds between samples are read on each skin on its own,
+and under a valley the inner skin has a corner that its interpolant
+rounds, toward the valley. The other way round, the valley's floor comes
+near the inner skin's flat triangles where they cut across that corner.
+
+### 13.3 The wall held on the shell
+
+`holdWall` in `src/solid/fieldshell.js`, once the shell is laid out:
+
+- every vertex of the inner skin is measured against the outer skin's
+  triangles (searched outward from those round the same point on the
+  outer skin), and one under the wall moves along its ray to 0.5 % over
+  it: by what is missing, divided by how squarely the ray meets the way to
+  the closest place. Twice more for those that moved;
+- then every vertex of the outer skin against the inner skin's triangles:
+  one nearer than the wall takes the three corners of the nearest inner
+  triangle deeper along their rays, the same way.
+
+Along its own ray an inner point stays a point of a star-shaped skin
+under the outer one, so nothing can cross.
+
+Only points where either skin bends (a normal more than 8° from a
+neighbour's) are measured: elsewhere the skins are near parallel and the
+field's wall holds as it is. No inner point moves deeper than half a wall
+in all: without that cap, corrections at a valley added up to walls of
+11 to 13 mm. The shell reports what it measured and moved
+(`info.field.wallHeld`).
+
+The lean bench of 12.2 again, on the final code:
+
+| Over 160 builds | Section 12 | With the wall held |
+|---|---|---|
+| Wall on the mesh, least: worst / 1st percentile | 1.105 / 1.289 mm | 1.255 / 1.358 mm |
+| Thickest wall (under a tip, solid) | 4.10 mm | 4.10 mm |
+| Builds under 1.35 mm | – | 10: the stella (1.26, 1.33), the dimpled cube (1.32 to 1.35), the tetrahedron (1.34) and the spiked icosahedron (1.34) |
+| Fold p99, median / worst | 5.8° / 37° | the same |
+| Slider: median / p95 / most | 97 / 555 / 1,216 ms | 97 / 661 / 1,596 ms |
+
+By Smooth the slider's p95 is 1,504 ms at 10, 820 at 25, 443 at 50 and 154
+at 100: the low settings, where both skins bend nearly everywhere, carry
+the cost. The bench's own classing of vertices was mended on the way: a
+point the shell moves deeper is still on the inner skin (it had counted
+as a rim, which left its triangles out of the wall measured).
+
+Also tried, and not taken:
+
+- **Splitting edges where the inner skin turns as well** as the outer one:
+  more triangles (758,000 against 646,000 on the dimpled icosidodecahedron
+  at 10 %) and no thicker wall.
+- **A wider search** toward the inner skin (through triangles up to two
+  walls away): the stella at 10 % holds 1.31 mm instead of 1.26, but the
+  spiked icosahedron takes 4 s and the dimpled icosidodecahedron 7 s.
+
+### 13.4 Verdict and next step
+
+- **Not taken: a second round of the field on Normal.** It costs twice
+  the time for a little less fold, and the wall does not hold better.
+- **Taken: the wall measured on the shell and mended** where the skins
+  bend. It does what 9.3.3 asks, but cannot close every gap: under a
+  sharp valley at low Smooth the inner skin's flat triangles across its
+  corner still come 5 to 10 % under the wall in a few builds, and the
+  half-wall cap stops it short. Raising the cap, or splitting the inner
+  skin's triangles there, would trade more time for the last few percent.
+- **The time is now the main thing left** for the field: the slider's p95
+  on Normal is 661 ms against the 0.5 s of 9.3.6, and over a second at
+  Smooth 10 on the heaviest shapes. Where it goes: the field's refined
+  solve and inner skin (11.7), then the layout and this wall check.
+- **For the owner:** whether a wall that comes 5 to 10 % under the one
+  asked for, at a few sharp valleys at low Smooth, is acceptable (the
+  printing floor is the wall itself), or should be held exactly at more
+  cost.
