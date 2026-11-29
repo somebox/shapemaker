@@ -425,7 +425,8 @@ The points worth taking, best first. Each names who raised it.
    the kill lines of 9.3.6. A wrap picture and a 3D-field picture beside
    it. Done on 2026-11-29: see section 10.
 3. **Walls and openings on the field** (9.3.3 to 9.3.5). Done on
-   2026-11-29, as a prototype behind an option: see section 11.
+   2026-11-29, as a prototype behind an option: see section 11; its
+   layout, its wall and its time in sections 12 to 14.
 4. **Lip roundover, then setback fillets** at Soften 0 if still wanted.
 5. **A 20-design slice, the full sweeps, then the deletion milestone.**
 
@@ -1335,3 +1336,140 @@ Also tried, and not taken:
   over holding it exactly at more cost. The half-wall cap and the bend
   filter stay as they are. Not taken: a deeper cap, or splitting the
   inner skin's triangles under valleys.
+
+## 14. Speed
+
+Status: 2026-11-29, the time left open in 13.4. Same branch, local only.
+
+**In short.** Moving Smooth on Normal now takes 83 ms (median) and 392 ms
+(p95) over the 160 builds of 12.2, against 97 and 661 ms in section 13:
+under the 0.5 s of 9.3.6. Four builds stay over it, at Smooth 10 on the
+two heaviest shapes (530 to 736 ms, against 1.1 to 1.6 s). The field,
+the skins, the layout and the wall check do what they did; most of the
+gain is the same work done with less waste. One thing changed in what is
+built: an edge is no longer halved where the skin sags from it by less
+than 0.02 mm (on Normal). That takes 15 to 25 % off the slowest builds
+and 40 % of their triangles, and raises the fold measure at sharp tips
+at Smooth 10 by 2 to 6°, which does not show close up (14.2).
+
+### 14.1 Where the time went
+
+Profiles of the slider on the two heaviest shapes (the dimpled
+icosidodecahedron and the spiked icosahedron, at 10 and 25 %), in order
+of what they gave:
+
+- **A walk that circled a sample.** Every lookup on a skin walks the
+  sphere's triangles to the direction's own. A direction exactly on a
+  sample, as the plain shell's outline points are, comes out ±1e-17
+  outside both of that sample's edges in every triangle round it, so the
+  walk went round the sample until its cap (about 1,200 steps) and then
+  tried every triangle: 552 times in one build of the dimpled
+  icosidodecahedron at 10 %, a quarter of its time. A direction within
+  1e-14 of an edge's plane now counts as inside it (`WALK_EPS` in
+  `src/solid/fieldshaper.js`). Steps walked in that build fell from 1.1
+  million to 0.28 million.
+- **Lookups started far away.** Each lookup started from the triangle the
+  last one ended in, or from the cube map when that was more than 18°
+  away. A point of the shell now starts from a triangle at itself: one of
+  its own sample's, or the one its neighbour's lookup ended in; the cube
+  map takes over beyond 2.6°. Both skins of a field share its triangles,
+  so the inner skin's lookup starts where the outer one ended.
+- **Hash maps of pairs.** The field's refinement, its Delaunay flips and
+  the solve's table of edges kept pairs of samples in JavaScript `Map`s.
+  An open table on typed arrays (`PairMap` in `src/solid/field.js`), kept
+  in the same order, builds the same field to the bit: 1.5 to 2.1 µs a
+  sample for the unrefined field, against 2.1 to 3.2. The layout's tables
+  of edges and outlines use it too.
+- **Distance searches.** The inner skin's correction (11.1) and the wall
+  check (13.3) search outward over triangles for the nearest place. They
+  now compare squared distances, and skip a queued triangle whose
+  bounding sphere is no longer nearer than the best place found since.
+  The inner skin takes half the time it did (87 ms against 174 on the
+  dimpled icosidodecahedron at 10 %).
+- **Triangulating a face again for each round of midpoints.** The
+  constrained Delaunay triangulation (`src/geom/cdt.js`) now keeps its
+  state, and a midpoint is inserted into the faces it lies on
+  (`triangulation().insert`) instead of each changed face being
+  triangulated again from scratch.
+
+Against the code of section 13, on five shapes: the fields are
+identical; the shells' points move by under 1e-12 mm; triangle counts
+differ by up to 0.7 % where the incremental triangulation breaks a tie
+between co-circular points the other way, or a split tips on a rounding
+difference.
+
+### 14.2 Not halving what does not sag
+
+Section 12's layout halves an edge wherever the outer skin's normals at
+its ends differ by more than the step (7.5° on Normal). At low Smooth
+that splits edges of a few tenths of a millimetre all round the tips and
+along the ridges. An edge of length L whose ends' normals differ by θ
+sags about L · θ / 8 from the skin; one under 0.2 / Detail mm (0.05 on
+Draft, 0.02 on Normal, 0.01 on Fine) is now left whole, well under a
+printed layer.
+
+| Slider, best of three | No floor | Floor 0.01 mm | Floor 0.02 mm (taken) |
+|---|---|---|---|
+| Dimpled icosidodecahedron, 10 % | 908 ms, 609,000 triangles | – | 766 ms, 361,000 |
+| Spiked icosahedron, 10 % | 704 to 743 ms, 463,000 | 676 to 700 ms | 530 to 577 ms, 260,000 |
+| Fold p99 at 10 %: stella closed / open | 37° / 29° | 37° / 29° | 42° / 31° |
+| Fold p99 at 10 %: dimpled cube / spiked icosahedron | 23° / 16° | 23° / 16° | 29° / 18° |
+
+The fold measure is the angle between neighbouring triangles, so the
+same turn over fewer triangles reads larger. Close up (6 to 8 mm across,
+the stella's tip and valley, the dimpled cube's corner and the spiked
+icosahedron's tip at 10 %), the shaded skins with and without the floor
+cannot be told apart; only their wireframes differ. The least wall is
+the same either way (the stella 1.255 mm). A floor half as high gives
+back the folds and almost none of the time: the time saved and the fold
+come from the same edges, those that sag 0.01 to 0.02 mm.
+
+### 14.3 The bench
+
+The lean bench of 12.2 on the final code. The machine was shared with
+other work, so times are best of three, wall clock.
+
+| Over 160 builds | Section 13 | Now |
+|---|---|---|
+| Slider: median / p95 / most | 97 / 661 / 1,596 ms | 83 / 392 / 736 ms |
+| Slider p95 at Smooth 10 / 25 / 50 / 100 | 1,504 / 820 / 443 / 154 ms | 731 / 475 / 308 / 132 ms |
+| Cold: median / p95 / most | – | 109 / 441 / 787 ms |
+| Triangles: median / p95 / most | 43,000 / 268,000 / 646,000 | 43,000 / 177,000 / 391,000 |
+| Wall on the mesh, least: worst / 1st percentile | 1.255 / 1.358 mm | 1.255 / 1.359 mm |
+| Fold p99: median / p95 / worst | 5.8° / 17.5° / 37° | 5.8° / 18.0° / 42° |
+| Crossings, double / float32 | none | none |
+
+The same eight slow cases timed one after the other, under the same load:
+
+| Slider, best of three | Section 13 | Now |
+|---|---|---|
+| Spiked icosahedron, 10 % / 25 % | 1,074 / 815 ms | 577 / 518 ms |
+| Dimpled icosidodecahedron, 10 % / 25 % | 1,505 / 592 ms | 766 / 430 ms |
+| Stella octangula, 10 % | 254 ms | 179 ms |
+| Dimpled cube, 10 % | 281 ms | 196 ms |
+| Cube, 25 % / dodecahedron, 50 % | 162 / 65 ms | 103 / 56 ms |
+| All eight | 4,748 ms | 2,826 ms |
+
+In a fresh process the first few builds take about twice as long, while
+the JavaScript engine compiles the code; the bench, like the app after
+a few moves of the slider, is past that.
+
+### 14.4 Verdict and next step
+
+- **Taken: the speed work of 14.1.** The slider's p95 on Normal is
+  392 ms, within 9.3.6. Over 0.5 s remain the dimpled icosidodecahedron
+  (0.73 s) and the spiked icosahedron (0.53 s) at Smooth 10.
+- **Taken, open for the owner: the sag floor of 14.2.** It trades a fold
+  measure that reads 2 to 6° worse at sharp tips at Smooth 10, which
+  does not show close up, for 15 to 25 % of the time and 40 % of the
+  triangles on the heaviest builds. Setting it to 0 in
+  `src/solid/fieldshell.js` (`splitSagLeast`) undoes it.
+- **Where the rest goes**, on the slowest build (0.77 s): the refined
+  field and its solve 240 ms, the inner skin 90, the layout, the wall
+  check and the mesh's own checks the rest. Not tried yet: starting the
+  refined solve from the coarser field's answer (11.7), and measuring
+  the wall only where the outer skin is concave.
+- **Next, by 9.5:** the field now meets the kill lines of 9.3.6 on the
+  bench, so step 5's slice of 20 designs and the full sweeps can run on
+  it; step 4 (lip roundover and setback fillets at Smooth 0) only if
+  still wanted.
