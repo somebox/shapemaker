@@ -30,6 +30,7 @@ import { PRINTABLE_BORDER_MM } from "../limits.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { smoothShaper } from "./form.js";
 import { fieldShaper } from "./fieldshaper.js";
+import { fieldShell } from "./fieldshell.js";
 import { subtractAll } from "./csg.js";
 import {
   polysNear, rimDrop, rimRadius, ringMiters, surfacePolys, throughCutter, throughDepth,
@@ -315,6 +316,7 @@ export function createThroughMemory() {
  *   blendClusters?: boolean,  // false, set by buildShell itself: the form with clusters of spikes that do not blend (it did not hold with ones that do)
  *   smoothEngine?: 'form'|'field',  // 'field': Smooth is the radius field (fieldshaper.js, a prototype); every side is Tapered and the wall has one rule under it
  *   fieldBorderRule?: 'measure'|'widen',  // under the field: only measure the borders (the default), or widen one that comes out too thin
+ *   fieldLayout?: 'samples'|'rings',  // under the field: lay the shell out on the field's samples (the default, fieldshell.js), or as rings round each face moved onto it
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -504,6 +506,44 @@ export function buildShell(skeleton, opts) {
   const widenBorders = opts.fieldBorderRule === "widen";
   /** Faces given a wider border so, and faces closed because none was wide enough. */
   let widenedFaces = 0, narrowClosedFaces = 0;
+  // Under the field, the shell is laid out on its samples (fieldshell.js),
+  // but for what that layout does not do yet: rim roundovers (Rounding)
+  // and widening borders, which keep the ring layout below.
+  if (fieldEngine && shaper && !roundingActive && !widenBorders && opts.fieldLayout !== "rings") {
+    const built = fieldShell(skeleton, frames, shaper, {
+      openings, hollow: depth === "hollow", borderMm, borderFraction, filletMm,
+      filletSegments: filletSegmentsFor(edgeDiv), openingGenerator, openingMinMm: OPENING_MIN_MM, edgeDiv,
+    });
+    const mesh = toMesh(built.positions, built.indices, built.faceIds);
+    const inv = assertMeshInvariants(mesh);
+    const open = built.faceMetrics.filter((f) => !f.closed);
+    return {
+      mesh,
+      info: {
+        inradiusMm: inradius,
+        scale: s,
+        faceMetrics: built.faceMetrics,
+        borderMm: range(open, (f) => [f.borderMinMm, f.borderMaxMm]),
+        filletMm: range(open, (f) => [f.filletUsedMm, f.filletUsedMm]),
+        roundingMm: { min: 0, max: 0 },
+        openingMinDiameterMm: open.length ? Math.min(...open.map((f) => f.openingMinDiameterMm)) : null,
+        axisLeanFaces: null, axisCentreFaces: null, axisFlatFaces: null, axisTiltMaxDeg: null, normalStraightWallMm: null,
+        throughSpillFaces: null, throughClosedFaces: null,
+        closedFaces: openings ? built.closedFaces : null,
+        throughBreakOutFaces: null, looseDropped: null, looseVolumeMm3: null,
+        wall: depth === "hollow" ? { min: shaper.wallMinMm, max: shaper.wallMaxMm } : { min: null, max: null },
+        formRadiusMm: shaper.radiusMm,
+        formShare: shaper.share,
+        formHeldProud: false,
+        formHoldSmooth: null,
+        formFallback: null,
+        field: { ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples" },
+        volume: inv.volume,
+        triangleCount: inv.triangleCount,
+        watertight: inv.ok,
+      },
+    };
+  }
   // Even walls under an inner form: the inner skin is laid out on the outer
   // skin's own rays (each face a copy drawn in toward the centre), not by
   // the corner offsets. The form decides where each ray ends, so only the

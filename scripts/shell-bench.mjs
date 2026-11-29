@@ -20,6 +20,10 @@
  *   shape whose field is kept (what moving the slider costs).
  *
  * Usage: node scripts/shell-bench.mjs [--out=test/out/shell-bench] [--only=cube,stella] [--smooth=10,25,50,100] [--runs=3] [--fine]
+ *   [--layout=samples|rings] [--lean]
+ * --layout: how the shell is laid out on the field (fieldshell.js, the
+ * default, or rings round each face); --lean: without the widening rule and
+ * today's form (half the time).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +42,8 @@ const only = flags.only ? String(flags.only).split(",") : null;
 const smooths = String(flags.smooth ?? "10,25,50,100").split(",").map(Number);
 const runs = Number(flags.runs ?? 3);
 const edgeDiv = flags.fine ? 20 : 10;
+const layout = String(flags.layout ?? "samples");
+const lean = Boolean(flags.lean);
 const shapes = SHAPES.filter((s) => !only || only.includes(s.id));
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const pct = (xs, f) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(f * xs.length))];
@@ -51,7 +57,7 @@ for (const shape of shapes) {
     for (const openings of [true, false]) {
       const row = { id: shape.id, kind: shape.kind, smooth: s, openings };
       // Cold: nothing kept.
-      const cold = buildFor(shape, { soften: s, openings, edgeDiv, cold: true });
+      const cold = buildFor(shape, { soften: s, openings, edgeDiv, cold: true, layout });
       if (cold.error) {
         row.error = cold.error;
         results.push(row);
@@ -64,11 +70,11 @@ for (const shape of shapes) {
       for (let k = 0; k < runs; k++) {
         clearPipelineCache();
         clearFieldCache();
-        buildFor(shape, { soften: s - 0.5, openings, edgeDiv, cold: false });
-        slider.push(buildFor(shape, { soften: s, openings, edgeDiv, cold: false }).ms);
+        buildFor(shape, { soften: s - 0.5, openings, edgeDiv, cold: false, layout });
+        slider.push(buildFor(shape, { soften: s, openings, edgeDiv, cold: false, layout }).ms);
       }
       row.sliderMs = median(slider);
-      const b = buildFor(shape, { soften: s, openings, edgeDiv });
+      const b = buildFor(shape, { soften: s, openings, edgeDiv, layout });
       const mesh = b.solid.mesh;
       const { outer, inner } = skinsFor(shape, s, { edgeDiv });
       const { vk, tk } = classify(mesh, outer, inner);
@@ -83,14 +89,14 @@ for (const shape of shapes) {
         const ops = openingsOf(mesh, tk);
         row.openings = { open: ops.size, plain: plainOps.size, width: least(ops, "width"), border: least(ops, "border"),
           plainWidth: least(plainOps, "width"), plainBorder: least(plainOps, "border") };
-        const w = buildFor(shape, { soften: s, openings, edgeDiv, borders: "widen" });
+        const w = lean ? b : buildFor(shape, { soften: s, openings, edgeDiv, borders: "widen" });
         const wt = classify(w.solid.mesh, outer, inner).tk;
         const wops = openingsOf(w.solid.mesh, wt);
         row.widen = { open: wops.size, width: least(wops, "width"), border: least(wops, "border"),
           widened: w.solid.info.field.widenedFaces, closed: w.solid.info.field.narrowClosedFaces };
       }
       // Today's engine, for comparison.
-      const today = buildFor(shape, { soften: s, openings, edgeDiv, engine: "form", cold: true });
+      const today = lean ? { error: "lean" } : buildFor(shape, { soften: s, openings, edgeDiv, engine: "form", cold: true });
       if (!today.error) {
         row.today = { ms: today.ms, tris: today.solid.mesh.indices.length / 3, fallback: today.solid.info.formFallback, share: today.solid.info.formShare };
         const exit = todayForm(shape, s / 100);
@@ -119,7 +125,7 @@ for (const shape of shapes) {
 }
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, `results${edgeDiv === 20 ? "-fine" : ""}.json`), JSON.stringify(results, null, 1));
+writeFileSync(join(outDir, `results${edgeDiv === 20 ? "-fine" : ""}${layout === "samples" ? "" : `-${layout}`}${lean ? "-lean" : ""}.json`), JSON.stringify(results, null, 1));
 
 // Summary.
 const ok = results.filter((r) => !r.error);
@@ -134,7 +140,7 @@ const slider = ok.map((r) => r.sliderMs), cold = ok.map((r) => r.coldMs);
 line("Time, slider: median, p95, max (ms)", `${median(slider).toFixed(0)}, ${pct(slider, 0.95).toFixed(0)}, ${Math.max(...slider).toFixed(0)}`);
 line("Time, cold: median, p95, max (ms)", `${median(cold).toFixed(0)}, ${pct(cold, 0.95).toFixed(0)}, ${Math.max(...cold).toFixed(0)}`);
 const tms = ok.filter((r) => r.today?.ms).map((r) => r.today.ms);
-line("Today, cold: median, p95, max (ms)", `${median(tms).toFixed(0)}, ${pct(tms, 0.95).toFixed(0)}, ${Math.max(...tms).toFixed(0)}`);
+if (tms.length) line("Today, cold: median, p95, max (ms)", `${median(tms).toFixed(0)}, ${pct(tms, 0.95).toFixed(0)}, ${Math.max(...tms).toFixed(0)}`);
 const op = ok.filter((r) => r.openings);
 line("Builds with openings closed: measure / widen", `${op.filter((r) => r.openings.open < r.openings.plain).length} / ${op.filter((r) => r.widen.open < r.openings.plain).length} of ${op.length}`);
 line("Thinnest border: measure / widen / today", `${Math.min(...op.map((r) => r.openings.border)).toFixed(2)} / ${Math.min(...op.map((r) => r.widen.border)).toFixed(2)} / ${Math.min(...op.filter((r) => r.today?.border != null).map((r) => r.today.border)).toFixed(2)} mm`);

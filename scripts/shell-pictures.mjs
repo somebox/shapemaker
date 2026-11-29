@@ -17,12 +17,19 @@
  *   show the wall and the rim;
  * - shell-borders.png: the two border rules at 25 and 50 %: today, the
  *   field measuring its borders only, the field widening the ones it makes
- *   too thin.
+ *   too thin;
+ * - shell-layout.png: the field's two layouts close up (rings round each
+ *   face, and the field's own samples, section 12), shaded and with every
+ *   edge drawn.
+ *
+ * The field's shells are laid out the default way (on its samples, section
+ * 12); the pictures of section 11 were made with the rings layout, before
+ * that was the default.
  *
  * The outer skin is drawn in the engine's colour, the inner skin darker and
  * the rims lighter.
  *
- * Usage: node scripts/shell-pictures.mjs [--out=docs/research/images] [--only=vs,closeups,sections,cutaways,borders]
+ * Usage: node scripts/shell-pictures.mjs [--out=docs/research/images] [--only=vs,closeups,sections,cutaways,borders,layout]
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +41,7 @@ import { buildFor, classify, classifyForm, classifyPlain, skinsFor } from "./lib
 
 const { flags } = parseArgs(process.argv.slice(2));
 const out = flags.out ?? "docs/research/images";
-const only = String(flags.only ?? "vs,closeups,sections,cutaways,borders").split(",");
+const only = String(flags.only ?? "vs,closeups,sections,cutaways,borders,layout").split(",");
 const shapeById = (id) => SHAPES.find((s) => s.id === id);
 
 const VIEW = [1.0, -1.7, 0.85];
@@ -44,8 +51,8 @@ const PLAIN = [200, 200, 196];
 const shadeOf = (base, kind) => (kind === 0 ? base : kind === 1 ? base.map((x) => x * 0.62) : base.map((x) => Math.min(255, x * 0.6 + 100)));
 
 /** A shell's mesh, its triangles' kinds (0 outer, 1 inner, 2 rim), and its colour. */
-function shellOf(shape, soften, engine, { edgeDiv = 10, openings = true, borders = "measure" } = {}) {
-  const b = buildFor(shape, { soften, engine, edgeDiv, openings, borders });
+function shellOf(shape, soften, engine, { edgeDiv = 10, openings = true, borders = "measure", layout = "samples" } = {}) {
+  const b = buildFor(shape, { soften, engine, edgeDiv, openings, borders, layout });
   if (b.error) throw new Error(`${shape.id} ${engine} ${soften}: ${b.error}`);
   const mesh = b.solid.mesh;
   let tk;
@@ -277,4 +284,42 @@ if (only.includes("borders")) {
     process.stderr.write(`borders: ${id}\n`);
   }
   writeFileSync(join(out, "shell-borders.png"), sheet(rows, size));
+}
+
+if (only.includes("layout")) {
+  // The two layouts on the field, close: the rings round each face, and
+  // the field's own samples. Shaded, then the same with every edge drawn.
+  const rowsAt = [
+    ["icosidodeca-dimple", cornerOf(shapeById("icosidodeca-dimple"), true), 9, true],
+    ["icosidodeca-dimple", cornerOf(shapeById("icosidodeca-dimple"), false), 9, true],
+    ["icosa-spike2", cornerOf(shapeById("icosa-spike2"), true), 9, true],
+    ["cube-dimple", cornerOf(shapeById("cube-dimple"), true), 12, false],
+    ["random-mixed", [0.3, -0.5, 0.8], 12, true],
+  ];
+  const size = 280;
+  const rows = [];
+  const wire = (sc, centre, reach) => {
+    const lines = [];
+    for (const t of sc.tris) {
+      if (Math.hypot(...t.pts[0].map((x, i) => x - centre[i])) > 2 * reach) continue;
+      for (let q = 0; q < 3; q++) lines.push({ a: t.pts[q], b: t.pts[(q + 1) % 3], color: [40, 44, 52] });
+    }
+    return { tris: sc.tris, lines };
+  };
+  for (const [id, d0, reach, openings] of rowsAt) {
+    const shape = shapeById(id);
+    const dl = Math.hypot(...d0), d = d0.map((x) => x / dl);
+    const row = [];
+    for (const layout of ["rings", "samples"]) {
+      const sh = shellOf(shape, 25, "field", { layout, openings });
+      const depth = surfaceAlong(sh, d) - 0.3 * reach;
+      const cam = closeCam(d, depth, reach);
+      const sc = sceneOf(sh);
+      row.push(tile(sc, cam, size));
+      row.push(renderPng(wire(sc, d.map((x) => x * (depth + 0.3 * reach)), reach), cam, { width: size, height: size, lineWidth: 0.7 }));
+    }
+    rows.push(row);
+    process.stderr.write(`layout: ${id}\n`);
+  }
+  writeFileSync(join(out, "shell-layout.png"), sheet(rows, size));
 }

@@ -53,7 +53,7 @@ const RING_BASE = 1;
 const RINGS_MAX = 32;
 const EDGE_SAMPLES_MAX = 96;
 /** Cube-map cells per side, for a first guess at a direction's triangle. */
-const SEED_CELLS = 32;
+const SEED_CELLS = 64;
 
 const KEY = 2 ** 21;
 
@@ -841,6 +841,45 @@ export function fieldShaper(skeleton, frames, opts) {
       scale: made.scale,
       sigmaMm: made.sigmaMm,
       ms: { ...made.ms, wall: walled?.ms ?? 0, shaper: performance.now() - t0 },
+    },
+
+    /** The field the skins come from: its samples lie on the solid's faces (fieldshell.js lays the shell out on them). */
+    field: made.field,
+
+    /** How far apart the field's samples are round sample v (mm): the longest edge of a triangle of it. */
+    spacingAtSample(v) {
+      const t = outer.geo.vtList[outer.geo.vtStart[v]];
+      const P = made.field.positions, T = outer.geo.tris;
+      const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      return Math.sqrt(Math.max(
+        (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2,
+        (P[b] - P[c]) ** 2 + (P[b + 1] - P[c + 1]) ** 2 + (P[b + 2] - P[c + 2]) ** 2,
+        (P[c] - P[a]) ** 2 + (P[c + 1] - P[a + 1]) ** 2 + (P[c + 2] - P[a + 2]) ** 2,
+      ));
+    },
+
+    /** Sample v of the field on the outer skin, and on the inner one (null for a solid shell): its own radius, no lookup. */
+    outerSample: (v) => {
+      const d = outer.geo.dirs, r = outer.r[v];
+      return [d[v * 3] * r, d[v * 3 + 1] * r, d[v * 3 + 2] * r];
+    },
+    innerSample: (v) => {
+      if (!inner) return null;
+      const d = inner.geo.dirs, r = inner.r[v];
+      return [d[v * 3] * r, d[v * 3 + 1] * r, d[v * 3 + 2] * r];
+    },
+
+    /** How far apart the field's samples are round a point of the solid (mm): the longest edge of its triangle there. */
+    spacingAt(p) {
+      radiusAt(outer, p);
+      const t = outer.last;
+      const P = made.field.positions, T = outer.geo.tris;
+      const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      return Math.sqrt(Math.max(
+        (P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2,
+        (P[b] - P[c]) ** 2 + (P[b + 1] - P[c + 1]) ** 2 + (P[b + 2] - P[c + 2]) ** 2,
+        (P[c] - P[a]) ** 2 + (P[c + 1] - P[a + 1]) ** 2 + (P[c + 2] - P[a + 2]) ** 2,
+      ));
     },
 
     edgeFractions(a, b) {

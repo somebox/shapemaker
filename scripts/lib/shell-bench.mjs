@@ -21,14 +21,14 @@ export const WALL_MM = DEFAULT_STATE.wallMm;
  * One shell: `engine` "field" or "form" (today's), at a Smooth (0 to 100).
  * Returns the solid, or the validation error that refused it.
  */
-export function buildFor(shape, { soften, engine = "field", openings = true, edgeDiv = 10, wallMm = WALL_MM, cold = false, borders = "measure" }) {
+export function buildFor(shape, { soften, engine = "field", openings = true, edgeDiv = 10, wallMm = WALL_MM, cold = false, borders = "measure", layout = "samples" }) {
   if (cold) {
     clearPipelineCache();
     clearFieldCache();
   }
   const state = {
     ...DEFAULT_STATE, base: shape.base, ...shape.state, soften, openings, edgeDiv, wallMm,
-    ...(engine === "field" ? { smoothEngine: "field", fieldBorderRule: borders } : {}),
+    ...(engine === "field" ? { smoothEngine: "field", fieldBorderRule: borders, fieldLayout: layout } : {}),
   };
   const t0 = performance.now();
   try {

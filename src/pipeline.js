@@ -289,6 +289,7 @@ function createPipeline() {
         // Not a state key: a caller's choice of Smooth engine (a prototype).
         ...(state.smoothEngine ? { smoothEngine: state.smoothEngine } : {}),
         ...(state.fieldBorderRule ? { fieldBorderRule: state.fieldBorderRule } : {}),
+        ...(state.fieldLayout ? { fieldLayout: state.fieldLayout } : {}),
       };
       const solidKey = JSON.stringify(solidParams);
 
@@ -316,6 +317,7 @@ function createPipeline() {
           wallMode: state.wallMode ?? DEFAULT_STATE.wallMode,
           smoothEngine: state.smoothEngine,
           fieldBorderRule: state.fieldBorderRule,
+          fieldLayout: state.fieldLayout,
           throughMemory,
           ...more,
         });
