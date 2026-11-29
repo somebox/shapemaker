@@ -18,11 +18,16 @@ const CASES = [
   // An untrimmed sharp strip end and an inset corner on the same point.
   { base: "twistedglobe", jitter: 12.5, roundingMm: 0.5, openings: false },
   { base: "twistedglobe", jitter: 30, jitterMode: "both", roundingMm: 1 },
+  // Subdivide 2 on a globe: a rounded strip ends at a corner whose other
+  // spokes are sharp, and the flat fill closing its end stands edge-on to
+  // the origin. Wound by its normal it ran with the face rings beside it
+  // ("directed edge used twice"); it now winds against them.
+  { base: "globe", points: 14, seed: 2919, wallMm: 2.4, roundingMm: 0.5, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 0, subdiv: 2, edgeDiv: 4 },
 ];
 
 describe("Stage-2 rounding regressions", () => {
-  for (const c of CASES) {
-    for (const wallMode of ["even", "scaled"]) {
+  for (const { wallModes = ["even", "scaled"], ...c } of CASES) {
+    for (const wallMode of wallModes) {
       it(`${JSON.stringify(c)} (${wallMode})`, () => {
         const r = compile({ ...c, wallMode });
         assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);

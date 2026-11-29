@@ -898,6 +898,10 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   /**
    * Flat-fill one simple loop (no repeated index) with outward winding
    * in its best-fit plane. Used for the lobes of a pinched corner.
+   * Outward is the way the face rings and strips beside it say, where it
+   * shares an edge with them: a lobe can stand edge-on to the origin (the
+   * end of a rounded strip butting into a sharp corner, its plane square
+   * to the strip), and its normal then says nothing.
    */
   const capLobe = (lobe, fid) => {
     let nx = 0, ny = 0, nz = 0, sx = 0, sy = 0, sz = 0;
@@ -910,8 +914,10 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       sx += a[0]; sy += a[1]; sz += a[2];
     }
     if (!(Math.hypot(nx, ny, nz) > 0)) return;
-    const ordered = nx * sx + ny * sy + nz * sz > 0 ? lobe : [...lobe].reverse();
-    const nrm = norm(nx * sx + ny * sy + nz * sz > 0 ? [nx, ny, nz] : [-nx, -ny, -nz]);
+    const shared = windingBeside(lobe);
+    const keep = shared !== 0 ? shared > 0 : nx * sx + ny * sy + nz * sz > 0;
+    const ordered = keep ? lobe : [...lobe].reverse();
+    const nrm = norm(keep ? [nx, ny, nz] : [-nx, -ny, -nz]);
     const axis = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
     const e1 = norm(cross(nrm, axis));
     const e2 = cross(nrm, e1);
@@ -965,6 +971,37 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     stripDirected.add(c * 0x100000 + d);
     stripDirected.add(d * 0x100000 + a);
   }
+
+  /**
+   * Directed edges of the face rings and the strips, which the corner caps
+   * close against and must run the other way (keyed a·2²⁶ + b: dense
+   * meshes pass 2²⁰ vertices). Made on first use.
+   */
+  const SIDE_KEY = 2 ** 26;
+  let besideCaps = null;
+  /**
+   * How a cap loop shares edges with the surface beside it: 1 when it runs
+   * against it as given, −1 when it runs with it (it must be reversed), 0
+   * when it shares no edge.
+   */
+  const windingBeside = (loop) => {
+    if (!besideCaps) {
+      besideCaps = new Set();
+      for (const ring of faceRings.values()) {
+        for (let k = 0; k < ring.length; k++) besideCaps.add(ring[k] * SIDE_KEY + ring[(k + 1) % ring.length]);
+      }
+      for (const q of quads) {
+        for (let k = 0; k < 4; k++) besideCaps.add(q[k] * SIDE_KEY + q[(k + 1) % 4]);
+      }
+    }
+    let vote = 0;
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i], b = loop[(i + 1) % loop.length];
+      if (besideCaps.has(a * SIDE_KEY + b)) vote--;
+      else if (besideCaps.has(b * SIDE_KEY + a)) vote++;
+    }
+    return Math.sign(vote);
+  };
 
   /**
    * Mitre between two strips meeting end-on at a vertex: pair their end

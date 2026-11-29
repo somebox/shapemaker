@@ -616,7 +616,11 @@ crosses it once the STL rounds positions to float32. A flat fill (ear-clipped, e
 from its centroid) keeps its ear-clip only if no triangle faces the
 origin by more than 60° past edge-on: the surface is star-shaped about the
 origin, and on a strongly bent loop the best-fit projection can turn a
-reflex corner into an ear lying back across a face. A face outline that
+reflex corner into an ear lying back across a face. Where sharp spokes
+leave the raw corner in the loop more than once, each lobe between them is
+filled flat on its own, wound against the face rings and strips it shares
+edges with: the end of a rounded strip butting into a sharp corner stands
+edge-on to the origin, where its normal picks neither side. A face outline that
 steps out to a sharp strip end and straight back (a spur of a few microns
 where Jitter leaves two faces almost coplanar) drops the spur, whose two
 edges only pair with each other; left in, the rim lips on its rays cross.
