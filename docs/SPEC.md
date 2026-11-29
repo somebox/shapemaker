@@ -526,7 +526,12 @@ only.
 Smooth bends those parent groups out of plane, but they remain one macro
 face: Smooth already rounded the creases between siblings, so Rounding fillets
 only the parent edges — bent chains, one strip per straight run, mitred at
-each subdivision knee by averaging the two strip columns. As a safety net any
+each subdivision knee by averaging the two strip columns. A strip's quads
+wind against the face rings beside it, not by their own normal: Truncate
+and Distort can leave a run a few microns long under a band half a
+millimetre wide, and a knee mitre or an end-row merge can move its end
+column past its first sample, which turns that quad over. (Such a strip
+still folds, and the shape may cross itself there.) As a safety net any
 crease whose rolling-ball band would be narrower than 0.1 % of the
 circumradius stays sharp (a micrometre strip is degenerate in float32). Rim
 lips are rolling-ball fillets between the face plane and the actual opening

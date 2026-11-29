@@ -812,6 +812,36 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     return dot(n, g) < -0.5 * Math.hypot(...n) * Math.hypot(...g);
   };
 
+  /**
+   * Whether a strip's quads, as its grid lists them, must be reversed. The
+   * faces beside it say: the ring of `fa` runs along row 0 and that of `fb`
+   * along row J, and the quads must run the other way. The first quad's
+   * normal says the same on an ordinary strip, but Smooth can leave a run a
+   * few microns long whose end column a knee mitre or an end-row merge has
+   * moved past its first sample; that quad is turned over, and the whole
+   * strip came out running with its faces. The normal decides only where
+   * neither ring holds two neighbouring points of the strip.
+   */
+  const stripFlips = (e) => {
+    let vote = 0;
+    const tally = (ring, row, sign) => {
+      if (!ring) return;
+      const at = new Map();
+      ring.forEach((v, i) => at.set(v, i));
+      const n = ring.length;
+      for (let t = 0; t + 1 < row.length; t++) {
+        const a = at.get(row[t]), b = at.get(row[t + 1]);
+        if (a === undefined || b === undefined || row[t] === row[t + 1]) continue;
+        if ((a + 1) % n === b) vote += sign;
+        else if ((b + 1) % n === a) vote -= sign;
+      }
+    };
+    // Unflipped, a quad runs row 0 from column t to t + 1, and row J back.
+    tally(faceRings.get(e.fa), e.grid[0], 1);
+    tally(faceRings.get(e.fb), e.grid[J], -1);
+    return vote !== 0 ? vote > 0 : !outward(e.grid[0][0], e.grid[0][1], e.grid[1][1]);
+  };
+
   let radiusMin = Infinity;
   let radiusMax = 0;
   for (const e of edges) {
@@ -821,7 +851,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     }
     if (e.r === 0) continue;
     if (e.cols < 2) continue;
-    const flip = !outward(e.grid[0][0], e.grid[0][1], e.grid[1][1]);
+    const flip = stripFlips(e);
     for (let j = 0; j < J; j++) {
       for (let t = 0; t < e.cols - 1; t++) {
         let q = [e.grid[j][t], e.grid[j][t + 1], e.grid[j + 1][t + 1], e.grid[j + 1][t]];

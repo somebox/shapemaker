@@ -23,6 +23,15 @@ const CASES = [
   // the origin. Wound by its normal it ran with the face rings beside it
   // ("directed edge used twice"); it now winds against them.
   { base: "globe", points: 14, seed: 2919, wallMm: 2.4, roundingMm: 0.5, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 0, subdiv: 2, edgeDiv: 4 },
+  // Smooth with Subdivide bends a parent edge into runs; Truncate and
+  // Distort leave some a few microns long under a band half a millimetre
+  // wide. A knee mitre (first) or an end-row merge (second) moved an end
+  // column past the run's first sample, the strip's first quad turned
+  // over, and the strip, wound by that quad, ran with its faces ("directed
+  // edge used twice"). Strips now wind against the face rings. Both still
+  // cross themselves there, and say so.
+  { base: "octahedron", seed: 60, wallMm: 2.4, roundingMm: 1, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", soften: 20, wallModes: ["scaled"] },
+  { base: "octahedron", seed: 2289, wallMm: 2.4, roundingMm: 0.5, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 4.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding regressions", () => {
