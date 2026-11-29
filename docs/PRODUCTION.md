@@ -3,8 +3,9 @@
 Status: design for the first release with new outputs, written 2026-10-31.
 [SPEC.md](SPEC.md) stays binding for what ships today. This file holds the
 architecture, which is built, and the decisions for that release, which are
-not shipped yet: Cut and Fold still run only behind `?sheet`. When they ship,
-§4 moves into the spec.
+not shipped yet. Since 2026-11-29 Cut and Fold are in the app without a flag,
+through the Print / Cut / Fold switch in the Build tab. When they ship, §4 moves
+into the spec.
 
 The research behind it is in
 [research/sheet-output.md](research/sheet-output.md). Designs that build today
@@ -52,7 +53,7 @@ Each layer may use the ones above it, never the ones below.
 | Shape | `compile.js`, `pipeline.js`, `points/`, `dual.js`, … | State to skeleton, and the printed shell | Know about production |
 | Sheet engine | `src/sheet/` | Skeleton and options to parts, boards and plates | Know about jobs, files or the DOM |
 | Production | `src/production/` | Job to finished production, file list, status words | Touch the DOM, a file system or a viewer |
-| Adapters | Web: `main.js`, `sheet-mockup.js`, `flat-view.js`, `viewer.js`. CLI: `scripts/shapemaker.mjs` | Input, display, download or write | Compute geometry, or decide what files exist |
+| Adapters | Web: `main.js`, `sheet-mode.js`, `flat-view.js`, `viewer.js`. CLI: `scripts/shapemaker.mjs` | Input, display, download or write | Compute geometry, or decide what files exist |
 
 `test/production.test.js` enforces these import rules, including that the
 adapters reach the engine only through `src/production/`, and that the CLI
@@ -272,7 +273,7 @@ Written to move into the spec:
    phones get a usable app sooner. It ships for Print alone, with Cut and Fold
    still behind `?sheet`. What's left is to try it on a new user.
 3. **Ship Cut and Fold.** Needs steps 1 and 2. Move the Build switch and rows
-   out of `sheet-mockup.js` into `ui.js`, the styles into `index.html`, and
+   out of `sheet-mode.js` into `ui.js`, the styles into `index.html`, and
    drop `?sheet`. Have `main.js` call `compileShape()` in Cut and Fold, take
    Print's files from `listArtifacts()`, and count job edits as changes to the
    project. Fix the Fold click.

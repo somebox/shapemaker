@@ -60,7 +60,7 @@ general CAD.
   ranks session-only print poses; click-to-rest stays a face pick).
 - Toolpaths, Gerber generation, or slicer output. Laser-cut and folded
   output is designed in [`PRODUCTION.md`](PRODUCTION.md) and joins this
-  specification when it ships; until then it runs only behind `?sheet`.
+  specification when it ships; the app offers it as Cut and Fold in the Build tab.
 - Opening styles beyond polygon and ellipse, several openings per face, or
   editable operator stacks.
 - Valley / concave fillets, or resin drain-hole design. Convex dihedral

@@ -1,6 +1,6 @@
 /**
- * Clickable mockup of the Cut and Fold modes, mounted over the real app
- * when the URL carries ?sheet. It adds the switch to the Build tab, swaps the
+ * The Cut and Fold modes in the panel. It adds the Print / Cut / Fold switch
+ * to the Build tab, swaps the
  * rows each mode doesn't use for its own, shows the cut parts put together
  * in the viewer, adds a Flat view of the boards, and lists each mode's files
  * in the Files tab.
@@ -8,7 +8,7 @@
  * This file is only the panel. The rows come from JOB_DEFS and everything
  * they make comes from src/production/, the same path the CLI runs. It
  * touches only the DOM the app already built, and keeps its settings in
- * localStorage, so the app itself is unchanged without the flag. Design and
+ * localStorage. Each visit starts in Print; a project with a job opens into it. Design and
  * what ships: docs/PRODUCTION.md.
  */
 
@@ -20,7 +20,7 @@ import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
 import { el, isWideField } from "./controls.js";
 
-const STORE_KEY = "shapemaker.sheetMockup";
+const STORE_KEY = "shapemaker.sheetMockup"; // old name kept: settings survive
 
 const COLORS = {
   panel: 0xcfa874,
@@ -38,7 +38,7 @@ const COLORS = {
   pick: 0xffcc44,
 };
 
-/** The job, plus which view of it the mockup shows. */
+/** The job, plus which view of it the panel shows. */
 function loadSettings() {
   let saved = null;
   try {
@@ -46,8 +46,9 @@ function loadSettings() {
   } catch {
     /* private window, blocked storage or bad JSON: defaults */
   }
-  const job = normalizeJob(saved?.job);
-  return { job, flat: saved?.flat === true && job.process !== "print" };
+  // Settings are remembered; the process isn't, so a visit starts in Print.
+  const job = normalizeJob({ ...saved?.job, process: "print" });
+  return { job, flat: false };
 }
 
 function saveSettings(s) {
@@ -68,7 +69,7 @@ function saveSettings(s) {
  *   printFiles: () => object[],
  * }} app
  */
-export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, printFiles }) {
+export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, printFiles }) {
   const S = loadSettings();
   /** The latest production; null in Print. @type {any} */
   let prod = null;
@@ -97,11 +98,6 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
   // its state) and Print risk and Section switched back on the way in.
   const overlayInputs = ["[data-print-risk]", "[data-section-on]", "[data-split-on]"].map((q) => hud?.querySelector(q)).filter(Boolean);
   let printOverlays = [];
-
-  // ── Header chip ──
-  const header = document.querySelector("#app > header, #app header");
-  const chip = el("span", { className: "sheet-chip", textContent: "Sheet mockup", title: "Cut and Fold modes, mocked up over the real app (?sheet)" });
-  header?.querySelector("h1, .brand, .title")?.after(chip) ?? header?.prepend(chip);
 
   // ── Build: the switch and each mode's rows ──
   const buildRow = segControl("Build", PROCESSES.map((p) => [p, p[0].toUpperCase() + p.slice(1)]), () => S.job.process, (v) => {
@@ -218,7 +214,7 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
     try {
       viewer.setAltModel(prod.ok ? assemblyModel(prod) : null);
     } catch (err) {
-      console.error("sheet mockup:", err);
+      console.error("sheet:", err);
       prod = { ...prod, ok: false, error: `Couldn't put this shape together: ${err.message}` };
       viewer.setAltModel(null);
     }
@@ -477,7 +473,7 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
       return Object.keys(saved).length > 1 || saved.process !== "print" ? saved : null;
     },
     /**
-     * A project's job; none means Print, as it does without the mockup. The
+     * A project's job; none means Print, as in a file without one. The
      * file decides its own process and whatever it sets of the others; the
      * browser keeps the rest.
      */
@@ -500,11 +496,6 @@ function injectStyles() {
 .sheet-control[hidden], .sheet-custom[hidden], .sheet-flat[hidden], .sheet-flat-tip[hidden],
 .section-hud.sheet-mode > :not(.sheet-flat-toggle), .section-hud:not(.sheet-mode) > .sheet-flat-toggle,
 .sheet-material[hidden] { display: none; }
-@media (max-width: 899px) { .sheet-chip { display: none; } }
-.sheet-chip {
-  margin-left: 10px; padding: 1px 7px; border: 1px solid var(--accent); border-radius: 3px;
-  font: 500 0.62rem var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent);
-}
 .sheet-build .control-row { margin-bottom: 2px; }
 .sheet-material { margin: 0 0 6px; }
 .sheet-custom { grid-template-columns: 4.5rem 1fr auto 1fr auto; align-items: center; gap: 6px; margin-top: 4px; }

@@ -84,8 +84,8 @@ let sessionPushDepth = 0;
 let splitActive = false;
 /** A project's production block, kept so saving it again doesn't lose it. */
 let openedProduction = null;
-/** The Cut and Fold mockup, with ?sheet in the URL. */
-let sheetMockup = null;
+/** The Cut and Fold modes in the Build and Files tabs. */
+let sheetMode = null;
 /** @type {{ a: object, b: object, planeZ: number, gapMm: number } | null} */
 let splitData = null;
 /** @type {{ list: object[], index: number } | null} session reorient cycle */
@@ -192,7 +192,7 @@ ui = createPanel(panelEl, {
     const text = serializeProjectV1({
       name: projectName,
       state: last.state,
-      production: sheetMockup ? sheetMockup.savedJob() : openedProduction,
+      production: sheetMode ? sheetMode.savedJob() : openedProduction,
     });
     downloadText(text, `${safeName(projectName)}.shapemaker.json`);
     cleanState = normalizeState(last.state);
@@ -278,14 +278,14 @@ function printFiles() {
   }));
 }
 
-/** In Cut and Fold the mockup owns the list. */
+/** In Cut and Fold the sheet mode owns the list. */
 function refreshFiles() {
-  if (!sheetMockup?.job()) ui.setFiles({ files: printFiles() });
+  if (!sheetMode?.job()) ui.setFiles({ files: printFiles() });
 }
 
 /** A failed rebuild: no files are offered for the last good model. */
 function dropFiles() {
-  if (sheetMockup?.job()) sheetMockup.onInvalid();
+  if (sheetMode?.job()) sheetMode.onInvalid();
   else refreshFiles();
 }
 
@@ -377,7 +377,7 @@ function applyStart(id) {
   const text = serializeProjectV1({
     name: start.name,
     state: start.state,
-    production: sheetMockup?.job(),
+    production: sheetMode?.job(),
   });
   openProjectText(text);
 }
@@ -427,11 +427,11 @@ function openParsed(parsed) {
   const prevClean = cleanState;
   const prevCleanName = cleanName;
   const prevProduction = openedProduction;
-  const prevJob = sheetMockup?.job();
+  const prevJob = sheetMode?.job();
 
   projectName = parsed.project.name || "Untitled";
   openedProduction = parsed.project.production ?? null;
-  sheetMockup?.setJob(openedProduction);
+  sheetMode?.setJob(openedProduction);
   draft = normalizeState(parsed.state);
   const depthBefore = sessionPushDepth;
   regenerate({ forceFrame: true, commit: true });
@@ -456,7 +456,7 @@ function openParsed(parsed) {
   cleanState = prevClean;
   cleanName = prevCleanName;
   openedProduction = prevProduction;
-  sheetMockup?.setJob(prevJob);
+  sheetMode?.setJob(prevJob);
   updateProjectStatus();
 }
 
@@ -480,7 +480,7 @@ window.addEventListener("popstate", () => {
       cleanState = normalizeState(restored.cleanState);
       const production = restored.production ?? null;
       // Only across an Open: other entries leave the job as it was set.
-      if (JSON.stringify(production) !== JSON.stringify(openedProduction)) sheetMockup?.setJob(production);
+      if (JSON.stringify(production) !== JSON.stringify(openedProduction)) sheetMode?.setJob(production);
       openedProduction = production;
     }
     regenerate({ forceFrame: false, fromHistory: true });
@@ -816,7 +816,7 @@ function regenerate({
   });
   ui.setResult(stable, { limits: lastLimits, warnings, warningKeys: reduced });
   ui.setEmptyNote(null);
-  sheetMockup?.onResult();
+  sheetMode?.onResult();
   // Focus on frame or deliberate face pick — not on distort remaps.
   const facePick =
     prevFace != null &&
@@ -921,11 +921,10 @@ function fallbackCopy(url) {
   return ok;
 }
 
-// Cut and Fold mockup over the real panel, only with ?sheet in the URL
-// (docs/PRODUCTION.md).
-if (new URLSearchParams(location.search).has("sheet")) {
-  const { mountSheetMockup } = await import("./sheet-mockup.js");
-  sheetMockup = mountSheetMockup({
+// Cut and Fold in the Build and Files tabs (docs/PRODUCTION.md).
+{
+  const { mountSheetMode } = await import("./sheet-mode.js");
+  sheetMode = mountSheetMode({
     viewer,
     ui,
     getLast: () => last,

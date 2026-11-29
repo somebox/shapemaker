@@ -11,6 +11,10 @@ onward every release gets a full entry here, and breaking changes to the
 
 ### Changed
 
+- Cut and Fold are back in the app without `?sheet`: a Print / Cut / Fold
+  switch at the top of the Build tab shows each process's settings, and the
+  Files tab lists its files. Each visit starts in Print; projects saved with a
+  job reopen into it.
 - Sides option **Cut** is now **Through**, to leave the word Cut for laser
   cutting. Saved designs and links are unaffected: the stored value was
   already `through`.

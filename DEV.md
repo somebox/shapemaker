@@ -98,9 +98,9 @@ Exit codes: 0 done, 1 the design doesn't build, 2 usage.
 
 `compile()` makes the shape and printed shell; `src/production/` turns a shape
 and a job into files; `src/sheet/` is the laser and fold engine under it. In
-the app, Cut and Fold run only as a mockup: add `?sheet` to the URL to get the
-Build switch, the Flat view and their files in the Files tab
-(`src/sheet-mockup.js`). The
+the app, the Print / Cut / Fold switch at the top of the Build tab picks the
+process; Cut and Fold add their rows, the Flat view and their files in the
+Files tab (`src/sheet-mode.js`). The
 design, the layer rules and the decisions for the first release are in
 [docs/PRODUCTION.md](docs/PRODUCTION.md). To add a setting, add a row to
 `JOB_DEFS` in `src/production/job.js`: the panel, flags and file format follow.
@@ -178,7 +178,7 @@ src/
   export/svg.js     camera-projected SVG
   sheet/            laser and fold engine: panels, cut, fold, unfold, seams, layout, svg, assembly
   production/       shape + job → files: job schema, produce(), listArtifacts(), summarize()
-  sheet-mockup.js   Cut and Fold panel behind ?sheet; flat-view.js draws the boards
+  sheet-mode.js     Cut and Fold rows, Flat toggle and files; flat-view.js draws the boards
   viewer.js         only module that imports Three.js
 prototype/          Python reference (meshcheck, original generator)
 test/               node --test + fixtures; mini-dom.js runs the real panel

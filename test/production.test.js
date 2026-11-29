@@ -411,13 +411,13 @@ describe("layers", () => {
   it("keeps the engine and production free of the DOM and the viewer", () => {
     for (const [file, text] of [...sources("src/sheet"), ...sources("src/production")]) {
       assert.doesNotMatch(text.replace(/^\s*(\*|\/\/).*$/gm, ""), /\b(document|window|localStorage|location)\./, file);
-      assert.doesNotMatch(text, /from ".*(viewer|main|ui|controls|sheet-mockup|flat-view)\.js"/, file);
+      assert.doesNotMatch(text, /from ".*(viewer|main|ui|controls|sheet-mode|flat-view)\.js"/, file);
       assert.doesNotMatch(text, /from "three"/, file);
     }
   });
 
   it("keeps adapters on the production API", () => {
-    for (const file of ["src/sheet-mockup.js", "src/flat-view.js", "src/main.js", "scripts/shapemaker.mjs", "scripts/lib/flags.mjs", "scripts/build-examples.mjs"]) {
+    for (const file of ["src/sheet-mode.js", "src/flat-view.js", "src/main.js", "scripts/shapemaker.mjs", "scripts/lib/flags.mjs", "scripts/build-examples.mjs"]) {
       assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /from "[^"]*\/sheet\//, file);
     }
   });
