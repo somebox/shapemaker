@@ -27,11 +27,16 @@ import { edgeInteriorFractions } from "../geom/edgesub.js";
 /** Neighbouring triangles of the softened surface that turn by more than this (degrees) get finer samples. */
 const FOLD_DEG = 10;
 /**
- * Rounds of that refinement, each halving the edge length there, by
- * Quality: Draft none (3 mm), Normal one (1.5 mm), Fine two (0.75 mm).
+ * Rounds of that refinement by Quality, each halving the edge length where
+ * neighbouring triangles turn by more than its limit (degrees): Draft none
+ * (3 mm), Normal one (1.5 mm), Fine two (0.75 mm). A second round on Normal
+ * kept to the tips and sharpest ridges (over 25° after the first) was
+ * tried: it cost twice the time and did not hold the wall better (section
+ * 13 of the document).
  * @param {number} edgeDiv
+ * @returns {number[]}
  */
-const refineLevels = (edgeDiv) => (edgeDiv <= 4 ? 0 : edgeDiv <= 10 ? 1 : 2);
+export const refineRounds = (edgeDiv) => (edgeDiv <= 4 ? [] : edgeDiv <= 10 ? [FOLD_DEG] : [FOLD_DEG, FOLD_DEG]);
 /** How fast the finer edge length grows back to the usual one away from where it is needed (mm per mm). */
 const GRADE = 0.5;
 /** No more refinement once the field has this many samples. */
@@ -442,7 +447,8 @@ function sizingFrom(P, H, edgeMm, reach) {
       }
     }
   }
-  const least = Math.min(...H);
+  let least = Infinity;
+  for (const h of H) least = Math.min(least, h);
   return (x, y, z) => {
     const i = Math.floor((x - lo) / cell), j = Math.floor((y - lo) / cell), k = Math.floor((z - lo) / cell);
     if (i < 0 || j < 0 || k < 0 || i >= n || j >= n || k >= n) return edgeMm;
@@ -458,16 +464,17 @@ function sizingFrom(P, H, edgeMm, reach) {
  *
  * @param {{ positions: ArrayLike<number>, faces: number[][] }} skeleton  in mm
  * @param {number} smoothFrac  0 to 1
- * @param {{ edgeMm?: number, foldDeg?: number, levels?: number, base?: ReturnType<typeof radiusField> | null }} [opts]
+ * @param {{ edgeMm?: number, rounds?: number[], base?: ReturnType<typeof radiusField> | null }} [opts]
+ *   rounds: each round's fold limit in degrees (`refineRounds`)
  *   base: the field at `edgeMm` with no refinement, where the caller has it
  */
-export function softenedField(skeleton, smoothFrac, { edgeMm = FIELD_EDGE_MM, foldDeg = FOLD_DEG, levels = 1, base = null } = {}) {
+export function softenedField(skeleton, smoothFrac, { edgeMm = FIELD_EDGE_MM, rounds = [FOLD_DEG], base = null } = {}) {
   let field = base ?? radiusField(skeleton, { edgeMm });
   let { r, iterations } = softenRadius(field, smoothFrac, { tol: SOLVE_TOL });
   const fineP = [], fineH = [];
   let level = 0;
-  for (; level < levels && smoothFrac > 0 && field.count < SAMPLES_MOST; level++) {
-    const marks = foldedSamples(field, r, foldDeg);
+  for (; level < rounds.length && smoothFrac > 0 && field.count < SAMPLES_MOST; level++) {
+    const marks = foldedSamples(field, r, rounds[level]);
     if (!marks.length) break;
     const h = edgeMm / 2 ** (level + 1);
     for (const i of marks) {
@@ -684,17 +691,17 @@ export function clearFieldCache() {
  * The outer skin for a shape and a Smooth (kept), and what it took.
  * @param {{ positions: ArrayLike<number>, faces: number[][] }} skeleton
  * @param {number} smoothFrac
- * @param {number} [levels]  rounds of refinement (`refineLevels`)
+ * @param {number[]} [rounds]  the refinement's rounds (`refineRounds`)
  */
-export function fieldSkins(skeleton, smoothFrac, levels = 1) {
+export function fieldSkins(skeleton, smoothFrac, rounds = [FOLD_DEG]) {
   const shape = remember(kept, fingerprint(skeleton), SHAPES_KEPT, () => {
     const t0 = performance.now();
     const base = radiusField(skeleton);
     return { base, baseMs: performance.now() - t0, smooths: new Map() };
   });
-  return remember(shape.smooths, `${smoothFrac}:${levels}`, SMOOTHS_KEPT, () => {
+  return remember(shape.smooths, `${smoothFrac}:${rounds.join("/")}`, SMOOTHS_KEPT, () => {
     const t0 = performance.now();
-    const soft = softenedField(skeleton, smoothFrac, { base: shape.base, levels });
+    const soft = softenedField(skeleton, smoothFrac, { base: shape.base, rounds });
     const t1 = performance.now();
     const geo = skinGeometry(soft.field);
     // Decision 3: the largest radius is the solid's.
@@ -738,7 +745,7 @@ export function fieldWall(made, wallMm) {
 export function fieldShaper(skeleton, frames, opts) {
   const { smoothFrac, edgeDiv, hollow, wallMm } = opts;
   const t0 = performance.now();
-  const made = fieldSkins(skeleton, smoothFrac, refineLevels(edgeDiv));
+  const made = fieldSkins(skeleton, smoothFrac, refineRounds(edgeDiv));
   const outer = made.outer;
   const walled = hollow ? fieldWall(made, wallMm) : null;
   const inner = walled?.skin ?? null;

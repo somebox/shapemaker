@@ -10,7 +10,7 @@
  */
 import { runPipeline, clearPipelineCache } from "../../src/pipeline.js";
 import { DEFAULT_STATE } from "../../src/schema.js";
-import { fieldSkins, fieldWall, clearFieldCache } from "../../src/solid/fieldshaper.js";
+import { fieldSkins, fieldWall, clearFieldCache, refineRounds } from "../../src/solid/fieldshaper.js";
 import { selfIntersections } from "../../src/geom/crossings.js";
 import { skeletonOf, parentOf } from "./field-bench.mjs";
 
@@ -43,14 +43,15 @@ export function buildFor(shape, { soften, engine = "field", openings = true, edg
 /** The field's skins a field shell was moved onto (kept by fieldshaper.js, so this is a lookup). */
 export function skinsFor(shape, soften, { edgeDiv = 10, wallMm = WALL_MM } = {}) {
   const sk = shape.state.subdiv > 0 ? parentOf(shape) : skeletonOf(shape);
-  const levels = edgeDiv <= 4 ? 0 : edgeDiv <= 10 ? 1 : 2;
-  const made = fieldSkins(sk, soften / 100, levels);
+  const made = fieldSkins(sk, soften / 100, refineRounds(edgeDiv));
   return { outer: made.outer, inner: fieldWall(made, wallMm).skin, made };
 }
 
 /**
- * Each vertex as 0 (on the outer skin), 1 (on the inner skin) or 2 (on
- * neither: a rim roundover), by its radius against the skins along its ray;
+ * Each vertex as 0 (on the outer skin), 1 (on the inner skin, or under it:
+ * the shell can move an inner point deeper to hold the wall,
+ * fieldshell.js's holdWall) or 2 (between them: a rim roundover), by its
+ * radius against the skins along its ray;
  * each triangle as 0 or 1 when all its corners are on that skin, else 2 (a
  * rim).
  */
@@ -64,7 +65,7 @@ export function classify(mesh, outer, inner) {
     const ro = outer.exit(x / l, y / l, z / l);
     if (Math.abs(ro - l) < 1e-7 * ro) { vk[i] = 0; continue; }
     const ri = inner ? inner.exit(x / l, y / l, z / l) : -1;
-    vk[i] = inner && Math.abs(ri - l) < 1e-7 * ro ? 1 : 2;
+    vk[i] = inner && l < ri + 1e-7 * ro ? 1 : 2;
   }
   const tk = new Uint8Array(T);
   for (let t = 0; t < T; t++) {

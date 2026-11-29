@@ -69,14 +69,14 @@ describe("field shaper", () => {
 
   it("keeps a plane a plane and a ball within its samples", () => {
     const cube = scaleSkeleton(hullSkeletonForBase("cube", {}), 50);
-    const made = fieldSkins(cube, 1e-6, 0);
+    const made = fieldSkins(cube, 1e-6, []);
     const h = 50 / Math.sqrt(3);
     for (let k = 0; k < 2000; k++) {
       const u = Math.sin(k * 1.7) * 0.8, v = Math.cos(k * 2.3) * 0.8;
       const l = Math.hypot(1, u, v);
       assert.ok(Math.abs(made.outer.exit(1 / l, u / l, v / l) - h * l) < 1e-9);
     }
-    const globe = fieldSkins(scaleSkeleton(hullSkeletonForBase("globe", {}), 50), 1, 0);
+    const globe = fieldSkins(scaleSkeleton(hullSkeletonForBase("globe", {}), 50), 1, []);
     let lo = Infinity, hi = 0;
     for (const r of globe.outer.r) { lo = Math.min(lo, r); hi = Math.max(hi, r); }
     for (let k = 0; k < 2000; k++) {
@@ -88,7 +88,7 @@ describe("field shaper", () => {
   });
 
   it("is smooth across the edges of its triangles", () => {
-    const made = fieldSkins(scaleSkeleton(hullSkeletonForBase("icosahedron", { spike: 2 }), 50), 0.5, 0);
+    const made = fieldSkins(scaleSkeleton(hullSkeletonForBase("icosahedron", { spike: 2 }), 50), 0.5, []);
     const { outer } = made;
     const { tris, dirs } = outer.geo;
     // Across the middle of an edge: the radius from either side, and its slope.
@@ -123,7 +123,7 @@ describe("field shaper", () => {
   });
 
   it("keeps an inner skin a wall under the outer one", () => {
-    const made = fieldSkins(scaleSkeleton(hullSkeletonForBase("icosahedron", { spike: 2 }), 50), 0.25, 0);
+    const made = fieldSkins(scaleSkeleton(hullSkeletonForBase("icosahedron", { spike: 2 }), 50), 0.25, []);
     const wall = fieldWall(made, 1.4);
     assert.ok(wall.wallMinMm >= 1.4 - 1e-9 && wall.wallMinMm < 1.42, `least ${wall.wallMinMm}`);
     for (let i = 0; i < made.outer.r.length; i++) assert.ok(wall.skin.r[i] < made.outer.r[i] - 0.7);

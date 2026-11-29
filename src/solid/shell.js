@@ -512,7 +512,7 @@ export function buildShell(skeleton, opts) {
   if (fieldEngine && shaper && !roundingActive && !widenBorders && opts.fieldLayout !== "rings") {
     const built = fieldShell(skeleton, frames, shaper, {
       openings, hollow: depth === "hollow", borderMm, borderFraction, filletMm,
-      filletSegments: filletSegmentsFor(edgeDiv), openingGenerator, openingMinMm: OPENING_MIN_MM, edgeDiv,
+      filletSegments: filletSegmentsFor(edgeDiv), openingGenerator, openingMinMm: OPENING_MIN_MM, edgeDiv, wallMm,
     });
     const mesh = toMesh(built.positions, built.indices, built.faceIds);
     const inv = assertMeshInvariants(mesh);
@@ -537,7 +537,7 @@ export function buildShell(skeleton, opts) {
         formHeldProud: false,
         formHoldSmooth: null,
         formFallback: null,
-        field: { ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples" },
+        field: { ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples", wallHeld: built.wall },
         volume: inv.volume,
         triangleCount: inv.triangleCount,
         watertight: inv.ok,

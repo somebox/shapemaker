@@ -65,12 +65,12 @@ const cellOf = (i, j, k = 0) => ((i + 32768) * 65536 + (j + 32768)) * 65536 + (k
  * @param {{
  *   openings: boolean, hollow: boolean, borderMm: number|null, borderFraction: number|null,
  *   filletMm: number, filletSegments: number, openingGenerator: { generate: Function }, openingMinMm: number,
- *   edgeDiv: number,
+ *   edgeDiv: number, wallMm: number,
  * }} opts
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array, faceMetrics: object[], closedFaces: number }}
  */
 export function fieldShell(skeleton, frames, shaper, opts) {
-  const { openings, hollow, borderMm, borderFraction, filletMm, filletSegments, openingGenerator, openingMinMm, edgeDiv } = opts;
+  const { openings, hollow, borderMm, borderFraction, filletMm, filletSegments, openingGenerator, openingMinMm, edgeDiv, wallMm } = opts;
   const field = shaper.field;
   const FP = field.positions;
   const corners = skeleton.positions;
@@ -171,7 +171,8 @@ export function fieldShell(skeleton, frames, shaper, opts) {
   });
 
   // The field's samples by face of the field's solid (vertices of its triangles there), and those faces' planes.
-  const fieldFaceCount = Math.max(...field.triFace) + 1;
+  let fieldFaceCount = 0;
+  for (let t = 0; t < field.triFace.length; t++) fieldFaceCount = Math.max(fieldFaceCount, field.triFace[t] + 1);
   const byFieldFace = Array.from({ length: fieldFaceCount }, () => new Set());
   for (let t = 0; t < field.triFace.length; t++) {
     for (let q = 0; q < 3; q++) byFieldFace[field.triFace[t]].add(field.tris[t * 3 + q]);
@@ -528,6 +529,7 @@ export function fieldShell(skeleton, frames, shaper, opts) {
       positions[(P + i) * 3] = q[0]; positions[(P + i) * 3 + 1] = q[1]; positions[(P + i) * 3 + 2] = q[2];
     }
   }
+  const wall = hollow ? holdWall(positions, P, tris, wallMm) : null;
   const indices = [];
   const faceIds = [];
   for (let t = 0; t < tris.length; t += 3) {
@@ -560,5 +562,230 @@ export function fieldShell(skeleton, frames, shaper, opts) {
     pointCount: P,
     /** For each point, the field's sample it is (−1: none). */
     sampleOf,
+    /** The wall from the inner skin's vertices to the outer skin's triangles, as built (`holdWall`). */
+    wall,
   };
+}
+
+/** Closest point of triangle abc (offsets into P) to p; into out (Ericson, as fieldshaper.js). */
+function closest(px, py, pz, P, a, b, c, out) {
+  const ax = P[a], ay = P[a + 1], az = P[a + 2];
+  const abx = P[b] - ax, aby = P[b + 1] - ay, abz = P[b + 2] - az;
+  const acx = P[c] - ax, acy = P[c + 1] - ay, acz = P[c + 2] - az;
+  const apx = px - ax, apy = py - ay, apz = pz - az;
+  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) { out[0] = ax; out[1] = ay; out[2] = az; return; }
+  const bpx = px - P[b], bpy = py - P[b + 1], bpz = pz - P[b + 2];
+  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) { out[0] = P[b]; out[1] = P[b + 1]; out[2] = P[b + 2]; return; }
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); out[0] = ax + v * abx; out[1] = ay + v * aby; out[2] = az + v * abz; return; }
+  const cpx = px - P[c], cpy = py - P[c + 1], cpz = pz - P[c + 2];
+  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) { out[0] = P[c]; out[1] = P[c + 1]; out[2] = P[c + 2]; return; }
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); out[0] = ax + w * acx; out[1] = ay + w * acy; out[2] = az + w * acz; return; }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    out[0] = P[b] + w * (P[c] - P[b]); out[1] = P[b + 1] + w * (P[c + 1] - P[b + 1]); out[2] = P[b + 2] + w * (P[c + 2] - P[b + 2]);
+    return;
+  }
+  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
+  out[0] = ax + abx * v + acx * w; out[1] = ay + aby * v + acy * w; out[2] = az + abz * v + acz * w;
+}
+
+/** A sample of the inner skin left under the wall moves to this share over it. */
+const WALL_OVER = 0.005;
+/** No inner point moves deeper than this share of the wall in all (the field's inner skin holds the wall at its samples; this only mends what lies between). */
+const WALL_MEND_MOST = 0.5;
+/** Only where a skin's normals turn by more than this (degrees) from a point to its neighbours is the wall measured there. */
+const WALL_BEND_DEG = 8;
+
+/**
+ * The wall as built (9.3.3: measured between the skins' triangles, and
+ * corrected once where it falls short). The field's inner skin holds the
+ * wall at its samples; between them, both skins are read on their own, and
+ * beside a sharp valley of the outer skin an inner point read between
+ * samples can come nearer to the valley's flank than the wall (section 13
+ * of the document). So every inner vertex is measured against the outer
+ * skin's triangles (searched outward from those round the same point on
+ * the outer skin), and one under the wall moves along its ray, in place,
+ * until it is not: by what is missing, divided by how squarely the ray
+ * meets the way to the closest place; then once more for those that moved.
+ * Only points where either skin bends are measured (WALL_BEND_DEG), and no
+ * inner point moves deeper than WALL_MEND_MOST of the wall in all. Along
+ * its own ray an inner point stays a point of a star-shaped skin under the
+ * outer one, so nothing can cross.
+ * @param {Float64Array} positions  outer points 0 … P − 1, inner P … 2P − 1 (moved in place)
+ * @param {number} P
+ * @param {number[]} tris  the outer skin's triangles
+ * @param {number} wallMm
+ * @returns {{ min: number, moved: number }}  the least wall from an inner vertex after, and how many moved
+ */
+function holdWall(positions, P, tris, wallMm) {
+  const T = tris.length / 3;
+  // Triangles round each point, and each triangle's neighbours.
+  const start = new Int32Array(P + 1);
+  for (const v of tris) start[v + 1]++;
+  for (let i = 0; i < P; i++) start[i + 1] += start[i];
+  const fill = start.slice(0, P);
+  const round = new Int32Array(tris.length);
+  for (let k = 0; k < tris.length; k++) round[fill[tris[k]]++] = Math.floor(k / 3);
+  const PAIR = 2 ** 26;
+  const open = new Map();
+  const adj = new Int32Array(T * 3).fill(-1);
+  for (let t = 0; t < T; t++) {
+    for (let q = 0; q < 3; q++) {
+      const a = tris[t * 3 + q], b = tris[t * 3 + ((q + 1) % 3)];
+      const k = a < b ? a * PAIR + b : b * PAIR + a;
+      const o = open.get(k);
+      if (o === undefined) open.set(k, t * 3 + q);
+      else {
+        adj[t * 3 + q] = Math.floor(o / 3);
+        adj[o] = t;
+        open.delete(k);
+      }
+    }
+  }
+  /** Each triangle's bounding sphere on a skin (`off` 0: outer, P: inner). */
+  const spheres = (off) => {
+    const cx = new Float64Array(T), cy = new Float64Array(T), cz = new Float64Array(T), cr = new Float64Array(T);
+    for (let t = 0; t < T; t++) {
+      const a = (off + tris[t * 3]) * 3, b = (off + tris[t * 3 + 1]) * 3, c = (off + tris[t * 3 + 2]) * 3;
+      cx[t] = (positions[a] + positions[b] + positions[c]) / 3;
+      cy[t] = (positions[a + 1] + positions[b + 1] + positions[c + 1]) / 3;
+      cz[t] = (positions[a + 2] + positions[b + 2] + positions[c + 2]) / 3;
+      cr[t] = Math.sqrt(Math.max(
+        (positions[a] - cx[t]) ** 2 + (positions[a + 1] - cy[t]) ** 2 + (positions[a + 2] - cz[t]) ** 2,
+        (positions[b] - cx[t]) ** 2 + (positions[b + 1] - cy[t]) ** 2 + (positions[b + 2] - cz[t]) ** 2,
+        (positions[c] - cx[t]) ** 2 + (positions[c + 1] - cy[t]) ** 2 + (positions[c + 2] - cz[t]) ** 2,
+      ));
+    }
+    return { cx, cy, cz, cr };
+  };
+  let ball = spheres(0);
+  const seen = new Int32Array(T).fill(-1);
+  const queue = new Int32Array(T);
+  const q = [0, 0, 0];
+  let stamp = 0;
+  /**
+   * Distance from point i of one skin (`from` 0: outer, P: inner) to the
+   * other skin's triangles (`to` P or 0, whose spheres are in `ball`),
+   * searched from the triangles round point i there; the way to the
+   * closest place, and its triangle.
+   */
+  const measure = (i, from = P, to = 0) => {
+    stamp++;
+    const px = positions[(from + i) * 3], py = positions[(from + i) * 3 + 1], pz = positions[(from + i) * 3 + 2];
+    let best = Infinity, bx = 0, by = 0, bz = 0, bt = -1, head = 0, tail = 0;
+    for (let k = start[i]; k < start[i + 1]; k++) {
+      const t = round[k];
+      if (seen[t] !== stamp) { seen[t] = stamp; queue[tail++] = t; }
+    }
+    const { cx, cy, cz, cr } = ball;
+    while (head < tail) {
+      const t = queue[head++];
+      closest(px, py, pz, positions, (to + tris[t * 3]) * 3, (to + tris[t * 3 + 1]) * 3, (to + tris[t * 3 + 2]) * 3, q);
+      const d = Math.hypot(q[0] - px, q[1] - py, q[2] - pz);
+      if (d < best) { best = d; bx = q[0]; by = q[1]; bz = q[2]; bt = t; }
+      for (let e = 0; e < 3; e++) {
+        const u = adj[t * 3 + e];
+        if (u < 0 || seen[u] === stamp) continue;
+        if (Math.hypot(cx[u] - px, cy[u] - py, cz[u] - pz) - cr[u] < Math.min(best, wallMm)) { seen[u] = stamp; queue[tail++] = u; }
+      }
+    }
+    return { d: best, bx, by, bz, bt, px, py, pz };
+  };
+  /** How much deeper each inner point has gone. */
+  const pushed = new Float64Array(P);
+  /** Move inner point i along its ray, deeper by `by` mm (in all no more than WALL_MEND_MOST of the wall). */
+  const deeper = (i, by) => {
+    const step = Math.min(by, WALL_MEND_MOST * wallMm - pushed[i]);
+    if (!(step > 0)) return;
+    pushed[i] += step;
+    const o = (P + i) * 3;
+    const l = Math.hypot(positions[o], positions[o + 1], positions[o + 2]);
+    const r = Math.max(0.05 * l, l - step);
+    positions[o] *= r / l; positions[o + 1] *= r / l; positions[o + 2] *= r / l;
+  };
+  // Where either skin bends: a point whose normal differs from a
+  // neighbour's by more than WALL_BEND_DEG. Elsewhere the two skins are
+  // near parallel planes and the field's wall holds as it is.
+  const bends = new Uint8Array(P);
+  {
+    const cosBend = Math.cos((WALL_BEND_DEG * Math.PI) / 180);
+    for (const off of [0, P]) {
+      const N = new Float64Array(P * 3);
+      for (let t = 0; t < T; t++) {
+        const a = (off + tris[t * 3]) * 3, b = (off + tris[t * 3 + 1]) * 3, c = (off + tris[t * 3 + 2]) * 3;
+        const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+        const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        for (let k = 0; k < 3; k++) {
+          const v = tris[t * 3 + k];
+          N[v * 3] += nx; N[v * 3 + 1] += ny; N[v * 3 + 2] += nz;
+        }
+      }
+      for (let i = 0; i < P; i++) {
+        const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1;
+        N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l;
+      }
+      for (let t = 0; t < T; t++) {
+        for (let k = 0; k < 3; k++) {
+          const a = tris[t * 3 + k], b = tris[t * 3 + ((k + 1) % 3)];
+          if (N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2] < cosBend) bends[a] = bends[b] = 1;
+        }
+      }
+    }
+  }
+  const bending = [];
+  for (let i = 0; i < P; i++) if (bends[i]) bending.push(i);
+  let which = bending;
+  let least = Infinity, moved = 0;
+  for (let pass = 0; pass < 3 && which.length; pass++) {
+    const next = [];
+    for (const i of which) {
+      const { d, bx, by, bz, px, py, pz } = measure(i);
+      if (pass === 2 || d >= wallMm) {
+        if (pass === 2 || pass === 0) least = Math.min(least, d);
+        continue;
+      }
+      const l = Math.hypot(px, py, pz);
+      const dx = px / l, dy = py / l, dz = pz / l;
+      const along = ((bx - px) * dx + (by - py) * dy + (bz - pz) * dz) / (d || 1);
+      deeper(i, ((1 + WALL_OVER) * wallMm - d) / Math.max(0.2, along));
+      moved++;
+      next.push(i);
+    }
+    which = next;
+  }
+  // And the other way: an outer point nearer the inner skin's triangles
+  // than the wall (at a valley's floor, over the inner skin's corner, which
+  // the triangles cut across) takes the corners of the nearest one deeper.
+  let outerLeast = Infinity;
+  ball = spheres(P);
+  which = bending;
+  for (let pass = 0; pass < 3 && which.length; pass++) {
+    const next = [];
+    for (const i of which) {
+      const { d, bt, px, py, pz, bx, by, bz } = measure(i, 0, P);
+      if (pass === 2 || d >= wallMm) {
+        if (pass === 2 || pass === 0) outerLeast = Math.min(outerLeast, d);
+        continue;
+      }
+      // The way from the outer point down to the closest place, against each corner's ray.
+      const ux = (bx - px) / (d || 1), uy = (by - py) / (d || 1), uz = (bz - pz) / (d || 1);
+      for (let k = 0; k < 3; k++) {
+        const v = tris[bt * 3 + k], o = (P + v) * 3;
+        const l = Math.hypot(positions[o], positions[o + 1], positions[o + 2]);
+        const down = -(ux * positions[o] + uy * positions[o + 1] + uz * positions[o + 2]) / l;
+        deeper(v, ((1 + WALL_OVER) * wallMm - d) / Math.max(0.5, down));
+      }
+      moved++;
+      next.push(i);
+    }
+    which = next;
+  }
+  return { min: Math.min(least, outerLeast), moved, measured: bending.length };
 }

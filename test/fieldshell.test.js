@@ -5,7 +5,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_STATE } from "../src/schema.js";
-import { runPipeline } from "../src/pipeline.js";
+import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
+import { firstStellationT } from "../src/solid/spike.js";
+import { fieldSkins, fieldWall, refineRounds } from "../src/solid/fieldshaper.js";
 import { meshTopology } from "../src/mesh.js";
 import { selfIntersections } from "../src/geom/crossings.js";
 
@@ -40,6 +42,29 @@ describe("field shell on the samples", () => {
     const field = build({ ...state, soften: 50 });
     assert.equal(field.info.closedFaces, plain.info.closedFaces ?? 0);
     assert.ok(field.info.borderMm.min < plain.info.borderMm.min);
+  });
+
+  it("measures its wall between the skins' triangles and mends it, by no more than half a wall", () => {
+    const stella = firstStellationT(hullSkeletonForBase("octahedron", {}));
+    for (const [base, extra] of [["octahedron", { spike: stella }], ["cube", { spike: 0.35 }]]) {
+      for (const soften of [10, 25]) {
+        const solid = build({ base, ...extra, soften, openings: false });
+        const held = solid.info.field.wallHeld;
+        assert.ok(held.measured > 0 && held.moved > 0);
+        // Under a sharp valley at low Smooth a point can stay a little short, never by much.
+        assert.ok(held.min > 0.95 * DEFAULT_STATE.wallMm, `${base} ${soften}: ${held.min}`);
+        // No inner point is more than half a wall under the field's inner skin on its ray.
+        const sk = scaleSkeleton(hullSkeletonForBase(base, extra), 50);
+        const inner = fieldWall(fieldSkins(sk, soften / 100, refineRounds(4)), DEFAULT_STATE.wallMm).skin;
+        const Q = solid.mesh.positions64, P = Q.length / 6;
+        let deepest = 0;
+        for (let i = P; i < 2 * P; i++) {
+          const l = Math.hypot(Q[i * 3], Q[i * 3 + 1], Q[i * 3 + 2]);
+          deepest = Math.max(deepest, inner.exit(Q[i * 3] / l, Q[i * 3 + 1] / l, Q[i * 3 + 2] / l) - l);
+        }
+        assert.ok(deepest <= 0.5 * DEFAULT_STATE.wallMm + 1e-9, `${base} ${soften}: ${deepest}`);
+      }
+    }
   });
 
   it("builds a closed shell without openings, and a solid one", () => {
