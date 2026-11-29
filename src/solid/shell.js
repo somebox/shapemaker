@@ -1332,21 +1332,35 @@ export function buildShell(skeleton, opts) {
       // opening pushed out along each ray by the inner tangent length. Where
       // that ring would cut a corner of the inner face between samples, the
       // rim radius halves until it fits, or the rim stays sharp.
+      // The outer band, from the boundary ring to the lip's first ring, is
+      // paired index for index, but off the centroid the lip rays are not
+      // the boundary's rays: on a needle face a lip point can come so close
+      // to the boundary edge that one of the quad's triangles turns over.
+      // That quad takes its other diagonal (`bandSplits`); only where
+      // neither holds does the radius halve with the inner band's.
       if (straight && rFace > 0) {
-        const { Qx, Qy, Bx, By, ox, oy } = straight;
+        const { Qx, Qy, Bx, By, Px, Py, ox, oy } = straight;
+        const Bo = Array.from(B2x, (x, k) => [x, B2y[k]]);
         const Fx = new Float64Array(m), Fy = new Float64Array(m);
-        let tris = null;
-        for (let tries = 0; tries < 4 && !tris; tries++, rFace *= 0.5) {
+        let tris = null, flips = null;
+        for (let tries = 0; tries < 4; tries++, rFace *= 0.5) {
           for (let k = 0; k < m; k++) {
             const w = rFace * lips[k].cotI;
             Fx[k] = Qx[k] + w * lips[k].ca;
             Fy[k] = Qy[k] + w * lips[k].sa;
           }
           tris = zipperBand(Bx, By, Fx, Fy, ox, oy);
-          if (tris) break;
+          const Fo = tris && lips.map((l, k) => {
+            const w = rFace * l.cotO;
+            return [Px[k] + w * l.ca, Py[k] + w * l.sa];
+          });
+          flips = Fo && bandSplits(Bo, Fo, lay.turn);
+          if (flips) break;
         }
-        if (tris && rFace > rEps) straight.tris = tris;
-        else rFace = 0;
+        if (flips && rFace > rEps) {
+          straight.tris = tris;
+          straight.flips = flips;
+        } else rFace = 0;
       }
       // Even walls move the inner boundary and the inner opening by
       // different blends, so on a tiny face the lip's last ring can fit
@@ -1426,12 +1440,15 @@ export function buildShell(skeleton, opts) {
         ? [BO, ...outerRings, ...innerRings]
         : [BO, ...outerRings, ...innerRings, BI];
 
+      const flips = straight?.flips;
       for (let b = 0; b < chain.length - 1; b++) {
         const R0 = chain[b];
         const R1 = chain[b + 1];
         for (let k = 0; k < m; k++) {
           const k2 = (k + 1) % m;
-          pushQuad(triIdx, faceIds, R0[k], R0[k2], R1[k2], R1[k], fi);
+          // Same quad, same winding, split on the other diagonal.
+          if (b === 0 && flips?.[k]) pushQuad(triIdx, faceIds, R0[k2], R1[k2], R1[k], R0[k], fi);
+          else pushQuad(triIdx, faceIds, R0[k], R0[k2], R1[k2], R1[k], fi);
         }
       }
       if (straight) zipInner(BI, innerRings[J]);
@@ -1711,6 +1728,38 @@ export function bandFaults(B, F, fan = false, turn = 0) {
     faults.push(k);
   }
   return faults;
+}
+
+/**
+ * How to split each quad k → k + 1 of the band from a face ring B to a ring
+ * F inside it (flat [x, y] points, paired index for index) so that both its
+ * triangles turn the way the ring does. The band is emitted as
+ * (B[k], B[k+1], F[k+1]) and (B[k], F[k+1], F[k]); where one of those turns
+ * over, the quad takes its other diagonal, (B[k+1], F[k+1], F[k]) and
+ * (B[k+1], F[k], B[k]). Both rings lie in the face plane, so this changes
+ * how the band is cut, not its shape. `turn` is the ring's winding (the
+ * sign of its area). Unlike `bandFaults`, which tests the band split on the
+ * other diagonal first, this is for the band from the outer boundary to the
+ * rim lip. Exported for tests.
+ * @param {number[][]} B
+ * @param {number[][]} F
+ * @param {number} turn
+ * @returns {boolean[] | null} per quad, whether it takes the other
+ *   diagonal; null when some quad turns over on either
+ */
+export function bandSplits(B, F, turn) {
+  const m = B.length;
+  const tol = 1e-12 * Math.abs(ringArea2(B));
+  const turns = (p, q, r) =>
+    turn * ((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) > tol;
+  const flips = new Array(m).fill(false);
+  for (let k = 0; k < m; k++) {
+    const k2 = (k + 1) % m;
+    if (turns(B[k], B[k2], F[k2]) && turns(B[k], F[k2], F[k])) continue;
+    if (!(turns(B[k2], F[k2], F[k]) && turns(B[k2], F[k], B[k]))) return null;
+    flips[k] = true;
+  }
+  return flips;
 }
 
 function pushQuad(triIdx, faceIds, p0, p1, p2, p3, fi) {

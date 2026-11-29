@@ -17,7 +17,7 @@ import {
 import { radialSample } from "../src/geom/annulus.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import {
-  bandFaults, buildShell, fanPoint, filletSegmentsFor, insetFillet, rimClearance,
+  bandFaults, bandSplits, buildShell, fanPoint, filletSegmentsFor, insetFillet, rimClearance,
 } from "../src/solid/shell.js";
 import { selfIntersections } from "./self-intersect.js";
 
@@ -873,6 +873,30 @@ describe("bandFaults", () => {
   it("checks a fan from one point", () => {
     assert.deepEqual(bandFaults(square(2), [0, 0], true), []);
     assert.deepEqual(bandFaults(square(2), [5, 0], true), [1]);
+  });
+});
+
+describe("bandSplits", () => {
+  it("keeps the emitted diagonal where the band holds, whichever way it winds", () => {
+    assert.deepEqual(bandSplits(square(2), square(1), 1), [false, false, false, false]);
+    assert.deepEqual(bandSplits(mirrored(square(2)), mirrored(square(1)), -1), [false, false, false, false]);
+  });
+
+  it("takes the other diagonal of a quad whose lip point comes close to the edge", () => {
+    // The point sits below the line from the quad's first boundary point to
+    // the next lip point, as on a needle face whose lip rays leave from a
+    // zip centre off the centroid: (B0, F1, F0) turns over, (B1, F1, F0)
+    // and (B1, F0, B0) do not.
+    const lip = square(1);
+    lip[0] = [-1, -1.9];
+    assert.deepEqual(bandSplits(square(2), lip, 1), [true, false, false, false]);
+    assert.deepEqual(bandSplits(mirrored(square(2)), mirrored(lip), -1), [true, false, false, false]);
+  });
+
+  it("gives up where neither diagonal holds", () => {
+    const lip = square(1);
+    lip[0] = [-2.5, -1];
+    assert.equal(bandSplits(square(2), lip, 1), null);
   });
 });
 

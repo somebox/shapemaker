@@ -118,6 +118,12 @@ const CROSSING = [
   // laid out along rays from the centroid, folded ("degenerate triangle").
   // Those faces now stay closed.
   { base: "cuboctahedron", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 4.5, seed: 2600, edgeDiv: 4, subdiv: 1, openingAxis: "normal", soften: 50, wallModes: ["scaled"] },
+  // Straight sides on needle faces from Subdivide: the zip centre sits
+  // 1.1 mm off the centroid of a face 0.3 mm wide, so the rim lips leave on
+  // rays the boundary does not share. The band from the boundary to the
+  // lip's first ring folded in the face plane (one quad's triangle turned
+  // over against its neighbour), and the float32 scan saw it cross the lip.
+  { base: "random", wallMm: 2.4, roundingMm: 0.5, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.6, filletMm: 0, seed: 1483, points: 12, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", wallModes: ["scaled"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {
