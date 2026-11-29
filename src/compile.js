@@ -287,6 +287,16 @@ export function compile(partial = {}) {
           "subdivided shape are cut from the facets, not from a curved form",
       });
     }
+    // The radius field (a prototype): borders Smooth would make too thin are
+    // wider. (Faces left with no room for an opening are in closedFaces.)
+    const widened = solid.info.field?.widenedFaces ?? 0;
+    if (widened > 0) {
+      validation.warnings.push({
+        stage: "solid",
+        key: "soften",
+        message: `Smooth narrows ${widened} of ${skeleton.faces.length} borders — they are wider to keep their struts`,
+      });
+    }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;
       const cm3 = v < 0.01 ? "< 0.01" : v.toFixed(2);

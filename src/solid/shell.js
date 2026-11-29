@@ -26,8 +26,10 @@ import {
 import { faceFrames } from "../faceframe.js";
 import { assertMeshInvariants, meshTopology, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
+import { PRINTABLE_BORDER_MM } from "../limits.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { smoothShaper } from "./form.js";
+import { fieldShaper } from "./fieldshaper.js";
 import { subtractAll } from "./csg.js";
 import {
   polysNear, rimDrop, rimRadius, ringMiters, surfacePolys, throughCutter, throughDepth,
@@ -311,6 +313,8 @@ export function createThroughMemory() {
  *   straightTurn?: Map<number, Set<number>|true>,  // set by buildShell itself: Straight faces that crossed on the form as built, and what each does about it
  *   valleyBlends?: boolean,  // false, set by buildShell itself: the form without the blends of the valleys inside its clusters of spikes (it did not hold with them)
  *   blendClusters?: boolean,  // false, set by buildShell itself: the form with clusters of spikes that do not blend (it did not hold with ones that do)
+ *   smoothEngine?: 'form'|'field',  // 'field': Smooth is the radius field (fieldshaper.js, a prototype); every side is Tapered and the wall has one rule under it
+ *   fieldBorderRule?: 'widen'|'measure',  // under the field: widen a border that comes out too thin (the default), or only measure it
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -325,10 +329,17 @@ export function buildShell(skeleton, opts) {
     openings = true,
     depth = "hollow",
     openingGenerator = insetFillet,
-    openingAxis = "center",
+    openingAxis: askedAxis = "center",
     breakOut = false,
-    wallMode = "scaled",
+    wallMode: askedWallMode = "scaled",
   } = opts;
+  // The radius field (a prototype, section 11 of
+  // docs/research/surface-controls-review.md): above Smooth 0 every side is
+  // Tapered (decision 2 of section 9.6) and the wall is measured square to
+  // the surface (one rule: the inner skin lies on the outer skin's rays).
+  const fieldEngine = opts.smoothEngine === "field" && (soften ?? 0) > 1e-4;
+  const openingAxis = fieldEngine ? "center" : askedAxis;
+  const wallMode = fieldEngine ? "scaled" : askedWallMode;
 
   if (openings && depth !== "hollow") {
     throw validationError("solid", "openings", "Openings require a hollow shell", {
@@ -430,7 +441,9 @@ export function buildShell(skeleton, opts) {
   if (smoothActive && formSkeleton && (opts.form === false || through)) noForm();
   const formFrames = formSkeleton ? faceFrames(formSkeleton) : frames;
   /** Smooth's form for this shape (null: it has none). */
-  const makeShaper = (o) => smoothShaper(formSkeleton ?? skeleton, formFrames, o);
+  const makeShaper = (o) => fieldEngine
+    ? fieldShaper(formSkeleton ?? skeleton, formFrames, o)
+    : smoothShaper(formSkeleton ?? skeleton, formFrames, o);
   // Smooth on a convex, spiked or dimpled shape is a form: the shell is
   // laid out below on the plain faces and every vertex then moves onto the
   // form (solid/form.js). A shape the form does not hold on keeps the
@@ -482,6 +495,11 @@ export function buildShell(skeleton, opts) {
   // No share of the radius under the one that stood proud gives a form.
   if (formWanted && !shaper && opts.formShareUnder != null) return filletInstead();
   const stage2Active = !shaper && (roundingActive || smoothActive);
+  /** Under the field engine, borders are measured on it and widened where too thin (`layoutFace`). */
+  const fieldBorders = Boolean(fieldEngine && shaper && openings && !through);
+  const widenBorders = opts.fieldBorderRule !== "measure";
+  /** Faces given a wider border so, and faces closed because none was wide enough. */
+  let widenedFaces = 0, narrowClosedFaces = 0;
   // Even walls under an inner form: the inner skin is laid out on the outer
   // skin's own rays (each face a copy drawn in toward the centre), not by
   // the corner offsets. The form decides where each ray ends, so only the
@@ -729,7 +747,7 @@ export function buildShell(skeleton, opts) {
     const [cx, cy, cz] = frame.origin;
     const [ux, uy, uz] = frame.u;
     const [wx, wy, wz] = frame.w;
-    const frac = borderMm != null ? borderMm / frame.edgeDistMin : borderFraction;
+    const frac0 = borderMm != null ? borderMm / frame.edgeDistMin : borderFraction;
     const m = BOr.length;
 
     const B2x = new Float64Array(m);
@@ -751,71 +769,129 @@ export function buildShell(skeleton, opts) {
     // opening can be too narrow to be one.
     const mid = stage2 ? fanPoint(B2x, B2y) : null;
     if (mid) return { B2x, B2y, ang, closed: true, mid };
-    if (!through && 2 * (1 - frac) * frame.edgeDistMin < OPENING_MIN_MM) {
+    if (!through && 2 * (1 - frac0) * frame.edgeDistMin < OPENING_MIN_MM) {
       return { B2x, B2y, ang, closed: true, mid: null };
     }
 
-    // The authored opening derives from the ORIGINAL face corners — Smooth and
-    // Rounding fillet the outer form and border without contracting the opening.
-    const corner2d = new Float64Array(ring.length * 2);
-    for (let k = 0; k < ring.length; k++) {
-      if (stage2) {
-        const p = verts[ring[k]];
-        const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
-        corner2d[k * 2] = dx * ux + dy * uy + dz * uz;
-        corner2d[k * 2 + 1] = dx * wx + dy * wy + dz * wz;
-      } else {
-        const idx = cornerAt[k];
-        corner2d[k * 2] = B2x[idx];
-        corner2d[k * 2 + 1] = B2y[idx];
-      }
-    }
+    /** The opening at a border fraction (null: closed, see Stage 2 below). */
+    const openAt = (frac) => {
 
-    let { opening, radiusUsed } = openingGenerator.generate(
-      corner2d,
-      frac,
-      filletMm,
-      filletSegmentsFor(edgeDiv),
-    );
-
-    // Sample the opening along the same rays as the boundary points: both
-    // rings are convex and contain the centroid, so the rays are in strict
-    // angular order and consecutive rays bound exactly one quad.
-    let rad;
-    try {
-      rad = radialSample(opening, ang);
-    } catch {
-      // Sliver faces (perturbed subdivision can produce them): a near-max
-      // fillet approaches a circle about the incenter, which can exclude
-      // the area centroid. The unfilleted inset ring is star-shaped about
-      // the centroid by construction — drop the fillet on this face only.
-      // If the retry still throws, the face is truly degenerate: that is an
-      // internal invariant, so let it propagate.
-      ({ opening, radiusUsed } = openingGenerator.generate(corner2d, frac, 0, 1));
-      rad = radialSample(opening, ang);
-    }
-    // ... or reach past the outline the rounding leaves it.
-    if (stage2 && !through) {
-      for (let k = 0; k < m; k++) {
-        if (!(rad[k] < Math.hypot(B2x[k], B2y[k]))) {
-          return { B2x, B2y, ang, closed: true, mid: null };
+      // The authored opening derives from the ORIGINAL face corners — Smooth and
+      // Rounding fillet the outer form and border without contracting the opening.
+      const corner2d = new Float64Array(ring.length * 2);
+      for (let k = 0; k < ring.length; k++) {
+        if (stage2) {
+          const p = verts[ring[k]];
+          const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+          corner2d[k * 2] = dx * ux + dy * uy + dz * uz;
+          corner2d[k * 2 + 1] = dx * wx + dy * wy + dz * wz;
+        } else {
+          const idx = cornerAt[k];
+          corner2d[k * 2] = B2x[idx];
+          corner2d[k * 2 + 1] = B2y[idx];
         }
       }
+
+      let { opening, radiusUsed } = openingGenerator.generate(
+        corner2d,
+        frac,
+        filletMm,
+        filletSegmentsFor(edgeDiv),
+      );
+
+      // Sample the opening along the same rays as the boundary points: both
+      // rings are convex and contain the centroid, so the rays are in strict
+      // angular order and consecutive rays bound exactly one quad.
+      let rad;
+      try {
+        rad = radialSample(opening, ang);
+      } catch {
+        // Sliver faces (perturbed subdivision can produce them): a near-max
+        // fillet approaches a circle about the incenter, which can exclude
+        // the area centroid. The unfilleted inset ring is star-shaped about
+        // the centroid by construction — drop the fillet on this face only.
+        // If the retry still throws, the face is truly degenerate: that is an
+        // internal invariant, so let it propagate.
+        ({ opening, radiusUsed } = openingGenerator.generate(corner2d, frac, 0, 1));
+        rad = radialSample(opening, ang);
+      }
+      // ... or reach past the outline the rounding leaves it.
+      if (stage2 && !through) {
+        for (let k = 0; k < m; k++) {
+          if (!(rad[k] < Math.hypot(B2x[k], B2y[k]))) return null;
+        }
+      }
+      let minR = Infinity;
+      /** @type {number[][]} virtual outer-lip corners (not always pushed) */
+      const ooPts = [];
+      for (let k = 0; k < m; k++) {
+        minR = Math.min(minR, rad[k]);
+        const ox = rad[k] * Math.cos(ang[k]);
+        const oy = rad[k] * Math.sin(ang[k]);
+        ooPts.push([
+          cx + ox * ux + oy * wx,
+          cy + ox * uy + oy * wy,
+          cz + ox * uz + oy * wz,
+        ]);
+      }
+      return { opening, radiusUsed, rad, minR, ooPts };
+    };
+
+    let frac = frac0;
+    let at = openAt(frac);
+    if (!at) return { B2x, B2y, ang, closed: true, mid: null };
+    if (!fieldBorders) return { B2x, B2y, ang, ...at, frac };
+    // The field (section 11 of docs/research/surface-controls-review.md):
+    // the border is measured as the field puts it, from each outline point
+    // to the face's outline. A face whose border would come out thinner
+    // than both its unsmoothed width and the printable floor gets a wider
+    // border, up to that, or stays closed where no opening is left.
+    const target = Math.min(frac0 * frame.edgeDistMin, PRINTABLE_BORDER_MM);
+    const fracMost = 1 - OPENING_MIN_MM / (2 * frame.edgeDistMin);
+    const edge = BOr.map((v) => shaper.outerPoint(verts[v]));
+    const measure = (ooPts) => {
+      let lo = Infinity, hi = 0;
+      for (const p of ooPts) {
+        const q = shaper.outerPoint(p);
+        let near = Infinity;
+        for (let k = 0; k < m; k++) {
+          const a = edge[k], b = edge[(k + 1) % m];
+          const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+          const apx = q[0] - a[0], apy = q[1] - a[1], apz = q[2] - a[2];
+          const ll = abx * abx + aby * aby + abz * abz;
+          const u = ll > 0 ? Math.max(0, Math.min(1, (abx * apx + aby * apy + abz * apz) / ll)) : 0;
+          near = Math.min(near, Math.hypot(apx - u * abx, apy - u * aby, apz - u * abz));
+        }
+        lo = Math.min(lo, near);
+        hi = Math.max(hi, near);
+      }
+      return { min: lo, max: hi };
+    };
+    let border = measure(at.ooPts);
+    for (let it = 0; it < 4 && widenBorders && border.min < 0.98 * target; it++) {
+      const next = Math.min(fracMost, frac * (target / Math.max(border.min, 1e-6 * target)));
+      if (!(next > frac + 1e-9)) break;
+      const wider = openAt(next);
+      if (!wider) break;
+      frac = next;
+      at = wider;
+      border = measure(at.ooPts);
     }
-    let minR = Infinity;
-    /** @type {number[][]} virtual outer-lip corners (not always pushed) */
-    const ooPts = [];
-    for (let k = 0; k < m; k++) {
-      minR = Math.min(minR, rad[k]);
-      const ox = rad[k] * Math.cos(ang[k]);
-      const oy = rad[k] * Math.sin(ang[k]);
-      ooPts.push([
-        cx + ox * ux + oy * wx,
-        cy + ox * uy + oy * wy,
-        cz + ox * uz + oy * wz,
-      ]);
+    if (widenBorders && border.min < 0.98 * target && frac >= fracMost - 1e-9) {
+      return { B2x, B2y, ang, closed: true, mid: null, narrow: true };
     }
-    return { B2x, B2y, ang, opening, radiusUsed, rad, minR, ooPts };
+    // An opening too small to print as the field puts it stays closed too
+    // (its width across the line through the centre and the face's middle).
+    const cl = Math.hypot(cx, cy, cz);
+    const axx = cx / cl, axy = cy / cl, axz = cz / cl;
+    let across = Infinity;
+    for (const p of at.ooPts) {
+      const q = shaper.outerPoint(p);
+      const along = q[0] * axx + q[1] * axy + q[2] * axz;
+      across = Math.min(across, 2 * Math.hypot(q[0] - along * axx, q[1] - along * axy, q[2] - along * axz));
+    }
+    if (across < OPENING_MIN_MM) return { B2x, B2y, ang, closed: true, mid: null, narrow: true };
+    return { B2x, B2y, ang, ...at, frac, borderMapped: border, widened: frac > frac0 + 1e-9 };
   };
   /** Layouts the inner-fit pass already made, for the face loop to reuse. */
   const layouts = new Array(faces.length);
@@ -1359,8 +1435,8 @@ export function buildShell(skeleton, opts) {
     // scale from edgeDistMin makes borderMm the *minimum* frame width on the
     // face, never an average that could go thinner somewhere.
     const frac = borderMm != null ? borderMm / frame.edgeDistMin : borderFraction;
-    const borderMinMm = frac * frame.edgeDistMin;
-    const borderMaxMm = frac * frame.edgeDistMax;
+    let borderMinMm = frac * frame.edgeDistMin;
+    let borderMaxMm = frac * frame.edgeDistMax;
 
     if (openings && frac >= 1.0 - 1e-12) {
       throw validationError(
@@ -1491,6 +1567,12 @@ export function buildShell(skeleton, opts) {
 
     const lay = layouts[fi] ?? layoutFace(fi, BOr, cornerAt);
     layouts[fi] = undefined;
+    if (lay.borderMapped) {
+      borderMinMm = lay.borderMapped.min;
+      borderMaxMm = lay.borderMapped.max;
+      if (lay.widened) widenedFaces++;
+    }
+    if (lay.narrow) narrowClosedFaces++;
     if (lay.closed) {
       closeFace(lay.mid);
       if (through) throughClosedFaces++;
@@ -2567,6 +2649,8 @@ export function buildShell(skeleton, opts) {
       looseVolumeMm3: through ? looseVolume : null,
       wall: !(depth === "hollow")
         ? { min: null, max: null }
+        : fieldEngine && shaper
+          ? { min: shaper.wallMinMm, max: shaper.wallMaxMm }
         : even
           // Inside a form deeper than the wall, the inner skin is the form
           // moved in by exactly the wall. A spiked form's is no thinner,
@@ -2591,6 +2675,10 @@ export function buildShell(skeleton, opts) {
       // Why a shape Smooth would have given a form has the fillet instead
       // ("through": its Through holes fit no form), or null.
       formFallback: opts.formFallback ?? null,
+      // Under the field engine: its samples, refinement, scale and timings,
+      // and the faces whose border was widened (or that were closed) to
+      // keep it printable as the field puts it.
+      field: fieldEngine && shaper ? { ...shaper.fieldInfo, widenedFaces, narrowClosedFaces } : null,
       volume: inv.volume,
       triangleCount: inv.triangleCount,
       watertight: inv.ok,

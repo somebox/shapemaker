@@ -68,10 +68,15 @@ const keyOf = (a, b) => (a < b ? a * KEY + b : b * KEY + a);
  * Last, edges inside one face are flipped until each face is Delaunay in
  * its plane. New points are midpoints, so every vertex lies on the solid.
  *
+ * With `sizing`, an edge is halved while it is longer than sizing(x, y, z)
+ * at its midpoint (no more than `edgeMm` anywhere): finer samples where the
+ * softened surface turns sharply (`softenedField`).
+ *
  * @param {{ positions: ArrayLike<number>, faces: number[][] }} skeleton
  * @param {number} edgeMm
+ * @param {((x: number, y: number, z: number) => number) | null} [sizing]
  */
-function refine(skeleton, edgeMm) {
+function refine(skeleton, edgeMm, sizing = null) {
   const P = Array.from(skeleton.positions);
   const corners = P.length / 3;
   /** Flat triangle corners, and the face each triangle lies in. */
@@ -190,7 +195,11 @@ function refine(skeleton, edgeMm) {
   };
   const push = (a, b) => {
     const l = len2(a, b);
-    if (!(l > edgeMm * edgeMm)) return;
+    if (!(l > edgeMm * edgeMm)) {
+      if (!sizing) return;
+      const h = sizing((P[a * 3] + P[b * 3]) / 2, (P[a * 3 + 1] + P[b * 3 + 1]) / 2, (P[a * 3 + 2] + P[b * 3 + 2]) / 2);
+      if (!(l > h * h)) return;
+    }
     let i = hl.length;
     hl.push(l); hk.push(keyOf(a, b)); ha.push(a); hb.push(b);
     while (i > 0) {
@@ -342,10 +351,11 @@ function delaunayFlips(X, T, group) {
  *
  * @param {{ positions: ArrayLike<number>, faces: number[][] }} skeleton  in
  *   mm, star-shaped from the origin (the skeleton after Spike)
- * @param {{ edgeMm?: number, metric?: "surface" | "sphere" }} [opts]
+ * @param {{ edgeMm?: number, metric?: "surface" | "sphere", sizing?: ((x: number, y: number, z: number) => number) | null }} [opts]
+ *   sizing: a finer edge length by place (see `refine`)
  */
-export function radiusField(skeleton, { edgeMm = FIELD_EDGE_MM, metric = "sphere" } = {}) {
-  const mesh = refine(skeleton, edgeMm);
+export function radiusField(skeleton, { edgeMm = FIELD_EDGE_MM, metric = "sphere", sizing = null } = {}) {
+  const mesh = refine(skeleton, edgeMm, sizing);
   const { positions, tris, triFace } = mesh;
   const V = positions.length / 3;
   const T = tris.length / 3;
@@ -428,13 +438,12 @@ export function radiusField(skeleton, { edgeMm = FIELD_EDGE_MM, metric = "sphere
   }
   // On the sphere the stiffness has a triangulation of its own, Delaunay
   // on the sphere: the solid's triangles seen from the centre are often
-  // obtuse. The surface keeps the solid's triangles.
-  let stiffness = tris, sphereFlips = 0;
-  if (metric === "sphere") {
-    const S = Array.from(tris);
-    sphereFlips = delaunayFlips(dirs, S, null);
-    stiffness = Uint32Array.from(S);
-  }
+  // obtuse. The surface keeps the solid's triangles. (The softened surface
+  // is looked up on the sphere's triangulation either way: fieldshaper.js.)
+  const S = Array.from(tris);
+  const sphereFlips = delaunayFlips(dirs, S, null);
+  const sphereTris = Uint32Array.from(S);
+  const stiffness = metric === "sphere" ? sphereTris : tris;
   for (let t = 0; t < T; t++) {
     const a = stiffness[t * 3], b = stiffness[t * 3 + 1], c = stiffness[t * 3 + 2];
     addWeight(b, c, cotAt(a, b, c) / 2);
@@ -490,6 +499,8 @@ export function radiusField(skeleton, { edgeMm = FIELD_EDGE_MM, metric = "sphere
     r0,
     tris,
     triFace,
+    /** The same samples triangulated Delaunay on the sphere of directions. */
+    sphereTris,
     mass,
     /** The unknown of each sample in the solve, and how many there are. */
     node,

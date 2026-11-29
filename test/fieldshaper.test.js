@@ -1,0 +1,131 @@
+// Walls and openings on the radius field (src/solid/fieldshaper.js), the
+// prototype behind `smoothEngine: "field"`. Not wired into the app; see
+// docs/research/surface-controls-review.md section 11.
+
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_STATE } from "../src/schema.js";
+import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
+import { selfIntersections } from "../src/geom/crossings.js";
+import { fieldSkins, fieldWall } from "../src/solid/fieldshaper.js";
+
+const build = (state) => runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, ...state }).solid;
+const reach = (mesh) => {
+  let m = 0;
+  for (let i = 0; i < mesh.positions64.length; i += 3) {
+    m = Math.max(m, Math.hypot(mesh.positions64[i], mesh.positions64[i + 1], mesh.positions64[i + 2]));
+  }
+  return m;
+};
+
+describe("field shaper", () => {
+  it("leaves Smooth 0 to the plain shell, byte for byte", () => {
+    for (const state of [{ base: "cube" }, { base: "icosahedron", spike: 2 }]) {
+      const plain = build({ ...state, soften: 0 });
+      const field = build({ ...state, soften: 0, smoothEngine: "field" });
+      assert.deepEqual(Array.from(field.mesh.positions64), Array.from(plain.mesh.positions64));
+      assert.deepEqual(Array.from(field.mesh.indices), Array.from(plain.mesh.indices));
+      assert.equal(field.info.field, null);
+    }
+  });
+
+  for (const [label, state] of [
+    ["cube", { base: "cube" }],
+    ["spiked icosahedron", { base: "icosahedron", spike: 2 }],
+    ["dimpled cube", { base: "cube", spike: 0.35 }],
+    ["mixed cuboctahedron", { base: "cuboctahedron", spike: 0.76 }],
+    ["subdivided spiked cube", { base: "cube", spike: 1.2, subdiv: 1 }],
+  ]) {
+    it(`builds a closed shell at Size with no crossings (${label})`, () => {
+      for (const soften of [25, 100]) {
+        const solid = build({ ...state, soften, smoothEngine: "field" });
+        assert.ok(solid.info.watertight);
+        assert.ok(Math.abs(reach(solid.mesh) - 50) < 0.01, `${label} ${soften}: reach ${reach(solid.mesh)}`);
+        assert.equal(selfIntersections({ positions: solid.mesh.positions64, indices: solid.mesh.indices }, 1).length, 0);
+        assert.equal(selfIntersections({ positions: solid.mesh.positions, indices: solid.mesh.indices }, 1).length, 0);
+        // Measured at the field's samples: never under the wall, at most 1 % over where it can be.
+        assert.ok(solid.info.wall.min >= DEFAULT_STATE.wallMm - 1e-9, `${label} ${soften}: wall ${solid.info.wall.min}`);
+      }
+    });
+  }
+
+  it("turns Straight and Through sides Tapered above Smooth 0", () => {
+    const tapered = build({ base: "dodecahedron", soften: 40, smoothEngine: "field" });
+    for (const openingAxis of ["normal", "through"]) {
+      const solid = build({ base: "dodecahedron", soften: 40, smoothEngine: "field", openingAxis });
+      assert.deepEqual(Array.from(solid.mesh.indices), Array.from(tapered.mesh.indices));
+    }
+  });
+
+  it("widens a border that the field makes too thin, or only measures it", () => {
+    const state = { base: "icosidodeca", spike: 0.6, soften: 50, smoothEngine: "field" };
+    const widened = build(state);
+    const measured = build({ ...state, fieldBorderRule: "measure" });
+    const f = widened.info.field;
+    assert.ok(f.widenedFaces + f.narrowClosedFaces > 0);
+    assert.ok(widened.info.borderMm.min > measured.info.borderMm.min);
+    assert.equal(measured.info.field.widenedFaces, 0);
+  });
+
+  it("keeps a plane a plane and a ball within its samples", () => {
+    const cube = scaleSkeleton(hullSkeletonForBase("cube", {}), 50);
+    const made = fieldSkins(cube, 1e-6, 0);
+    const h = 50 / Math.sqrt(3);
+    for (let k = 0; k < 2000; k++) {
+      const u = Math.sin(k * 1.7) * 0.8, v = Math.cos(k * 2.3) * 0.8;
+      const l = Math.hypot(1, u, v);
+      assert.ok(Math.abs(made.outer.exit(1 / l, u / l, v / l) - h * l) < 1e-9);
+    }
+    const globe = fieldSkins(scaleSkeleton(hullSkeletonForBase("globe", {}), 50), 1, 0);
+    let lo = Infinity, hi = 0;
+    for (const r of globe.outer.r) { lo = Math.min(lo, r); hi = Math.max(hi, r); }
+    for (let k = 0; k < 2000; k++) {
+      const d = [Math.sin(k * 0.37), Math.cos(k * 0.91), Math.sin(k * 1.31 + 0.5)];
+      const l = Math.hypot(...d);
+      const r = globe.outer.exit(d[0] / l, d[1] / l, d[2] / l);
+      assert.ok(r > lo - 0.01 && r < hi + 0.01, `${r} outside ${lo}–${hi}`);
+    }
+  });
+
+  it("is smooth across the edges of its triangles", () => {
+    const made = fieldSkins(scaleSkeleton(hullSkeletonForBase("icosahedron", { spike: 2 }), 50), 0.5, 0);
+    const { outer } = made;
+    const { tris, dirs } = outer.geo;
+    // Across the middle of an edge: the radius from either side, and its slope.
+    let worstJump = 0, worstKink = 0;
+    for (let t = 0; t < tris.length / 3; t += 37) {
+      const a = tris[t * 3], b = tris[t * 3 + 1];
+      const m = [0, 1, 2].map((c) => dirs[a * 3 + c] + dirs[b * 3 + c]);
+      const ml = Math.hypot(...m);
+      const mid = m.map((x) => x / ml);
+      const along = [0, 1, 2].map((c) => dirs[b * 3 + c] - dirs[a * 3 + c]);
+      const across = [mid[1] * along[2] - mid[2] * along[1], mid[2] * along[0] - mid[0] * along[2], mid[0] * along[1] - mid[1] * along[0]];
+      const al = Math.hypot(...across);
+      const at = (s) => {
+        const d = mid.map((x, i) => x + (s * across[i]) / al);
+        const l = Math.hypot(...d);
+        return outer.exit(d[0] / l, d[1] / l, d[2] / l);
+      };
+      // The change of slope across the edge over steps of h and of 2h. Where
+      // the radius only curves it doubles with the step; a kink keeps it. So
+      // 2·k1 − k2 is the kink alone.
+      const h = 1e-5;
+      const r0 = at(0);
+      const k1 = (at(2 * h) - at(h) - (at(-h) - at(-2 * h))) / h;
+      const k2 = (at(4 * h) - at(2 * h) - (at(-2 * h) - at(-4 * h))) / (2 * h);
+      const slope = Math.abs(at(h) - at(-h)) / (2 * h);
+      worstJump = Math.max(worstJump, Math.abs(at(1e-9) - at(-1e-9)));
+      worstKink = Math.max(worstKink, Math.abs(2 * k1 - k2) / Math.max(1, slope));
+      assert.ok(Number.isFinite(r0));
+    }
+    assert.ok(worstJump < 1e-6, `value jump ${worstJump}`);
+    assert.ok(worstKink < 1e-3, `slope jump ${worstKink}`);
+  });
+
+  it("keeps an inner skin a wall under the outer one", () => {
+    const made = fieldSkins(scaleSkeleton(hullSkeletonForBase("icosahedron", { spike: 2 }), 50), 0.25, 0);
+    const wall = fieldWall(made, 1.4);
+    assert.ok(wall.wallMinMm >= 1.4 - 1e-9 && wall.wallMinMm < 1.42, `least ${wall.wallMinMm}`);
+    for (let i = 0; i < made.outer.r.length; i++) assert.ok(wall.skin.r[i] < made.outer.r[i] - 0.7);
+  });
+});

@@ -286,6 +286,9 @@ function createPipeline() {
         breakOut: state.breakOut ?? DEFAULT_STATE.breakOut,
         wallMode: state.wallMode ?? DEFAULT_STATE.wallMode,
         depth: state.depth,
+        // Not a state key: a caller's choice of Smooth engine (a prototype).
+        ...(state.smoothEngine ? { smoothEngine: state.smoothEngine } : {}),
+        ...(state.fieldBorderRule ? { fieldBorderRule: state.fieldBorderRule } : {}),
       };
       const solidKey = JSON.stringify(solidParams);
 
@@ -311,6 +314,8 @@ function createPipeline() {
           openingAxis: state.openingAxis ?? DEFAULT_STATE.openingAxis,
           breakOut: state.breakOut ?? DEFAULT_STATE.breakOut,
           wallMode: state.wallMode ?? DEFAULT_STATE.wallMode,
+          smoothEngine: state.smoothEngine,
+          fieldBorderRule: state.fieldBorderRule,
           throughMemory,
           ...more,
         });
