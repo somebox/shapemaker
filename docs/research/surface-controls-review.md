@@ -778,14 +778,14 @@ crossings in double precision or after rounding to float32, and the size is
 as decision 3 asks. No wall is under the 1.4 mm asked for at the field's
 samples. On the mesh the thinnest is 1.29 mm, between samples on a sharp
 shape at low Smooth (11.4). Over all builds, moving Smooth costs 78 ms
-(median) and 422 ms (p95) on Normal, under the 0.5 s of 9.3.6, against
-28 and 160 ms for today's form. It is over 0.5 s at Smooth 10 on the two
-heaviest shapes (11.7). Openings warp with the surface as today's do, and
+(median) and 428 ms (p95) on Normal, under the 0.5 s of 9.3.6, against
+29 and 156 ms for today's form. It is over 0.5 s at Smooth 10 and 25 on the
+two heaviest shapes (11.7). Openings warp with the surface as today's do, and
 their borders are now measured in millimetres where the field puts them.
-Widening the ones that come out too thin (9.3.5) closes half the faces of
-the dimpled icosidodecahedron: a choice for the owner (11.5). The field's
-surface is smooth, and the streaks seen close up come from the shell's
-layout, which today's form shares (11.6).
+Widening the ones that come out too thin (9.3.5) would close half the faces
+of the dimpled icosidodecahedron, so the owner chose to measure only
+(11.5). The field's surface is smooth, and the streaks seen close up come
+from the shell's layout, which today's form shares (11.6).
 
 ### 11.1 What was built
 
@@ -827,10 +827,10 @@ layout, which today's form shares (11.6).
   Smooth 0 every side is Tapered (decision 2) and the wall has one rule
   (Even and Scaled give way to it); at Smooth 0 the shell is today's,
   byte for byte. Each face's border is measured where the field puts it
-  (11.5), with a rule for borders that come out too thin
-  (`fieldBorderRule`): widen them (9.3.5, the default) or only measure them.
-  A face whose opening would come out under 0.2 mm stays closed under
-  either.
+  and reported as printed (11.5). Asked to (`fieldBorderRule: "widen"`),
+  the shell widens borders that come out too thin, as 9.3.5 proposed; by
+  default it only measures them. A face whose opening would come out under
+  0.2 mm stays closed either way.
 - **`src/pipeline.js`** passes `smoothEngine` and `fieldBorderRule` to the
   shell. **`src/solid/field.js`** takes a finer edge length by place and
   keeps its sphere triangulation.
@@ -853,8 +853,8 @@ Everything is measured on the finished mesh:
   the other, against 1.4 mm; and as the field measured it at its samples.
 - **Openings**: how many stay open against the unsmoothed shell, the
   narrowest (across its own plane), and the thinnest border (from the
-  outline to the face's outline on the outer skin); then the same under
-  the rule that only measures.
+  outline to the face's outline on the outer skin), with the borders only
+  measured (the default); then the same with the rule that widens them.
 - **Folds** of the outer skin: the turn between neighbouring triangles,
   leaving out slivers under 0.01 mm wide as seen from the centre (11.8).
 - **Time**: a cold build (nothing kept), and a build at a new Smooth on a
@@ -865,30 +865,30 @@ Everything is measured on the finished mesh:
 
 On Normal, with openings, against today's form (11.2 for the measures):
 
-| Shape | Samples | Slider / cold (ms) | Today (ms) | Wall on the mesh, least / median / most (mm) | Folds p99: field / today | Open (of plain) | Thinnest border: widen / measure / today (mm) |
+| Shape | Samples | Slider / cold (ms) | Today (ms) | Wall on the mesh, least / median / most (mm) | Folds p99: field / today | Open (of plain) | Thinnest border: measure / widen / today (mm) |
 |---|---|---|---|---|---|---|---|
-| Cube | 6,146 | 25 / 42 | 7 | 1.39 / 1.42 / 1.53 | 7° / 5° | 6 (6) | 9.5 / 9.5 / 7.5 |
-| Tetrahedron | 7,892 | 72 / 82 | 5 | 1.35 / 1.42 / 2.16 | 8° / 6° | 4 (4) | 7.0 / 7.0 / 5.0 |
-| Dodecahedron | 11,522 | 48 / 83 | 8 | 1.40 / 1.41 / 1.42 | 5° / 6° | 12 (12) | 8.6 / 8.6 / 7.6 |
-| Icosidodecahedron | 11,522 | 54 / 91 | 12 | 1.40 / 1.41 / 1.41 | 6° / 5° | 32 (32) | 3.3 / 3.3 / 3.1 |
-| Rhombicosidodecahedron | 7,682 | 42 / 71 | 20 | 1.41 / 1.41 / 1.41 | 5° / 6° | 62 (62) | 2.4 / 2.4 / 2.4 |
-| Cuboctahedron, jitter | 11,662 | 79 / 116 | 11 | 1.37 / 1.41 / 1.44 | 7° / 6° | 14 (14) | 5.6 / 5.6 / 4.8 |
-| Globe | 12,146 | 123 / 167 | 58 | 1.40 / 1.41 / 1.41 | 13° / 12° | 288 (288) | 0.4 / 0.4 / 0.4 |
-| Random hull | 9,124 | 56 / 90 | 19 | 1.34 / 1.41 / 1.51 | 17° / 14° | 44 (44) | 1.0 / 1.0 / 1.0 |
-| Stella octangula | 8,306 | 77 / 104 | 24 | 1.38 / 1.41 / 1.92 | 8° / 12° | 24 (24) | 3.1 / 3.1 / 2.2 |
-| Icosahedron, Spike 2 | 20,279 | 302 / 339 | 73 | 1.37 / 1.41 / 2.02 | 8° / 14° | 60 (60) | 2.5 / 2.1 / 1.4 |
-| Dodecahedron, Spike 1.4 | 7,682 | 38 / 70 | 32 | 1.40 / 1.41 / 1.46 | 6° / 7° | 60 (60) | 3.0 / 3.0 / 2.4 |
-| Truncated icosahedron, Spike 1.3 | 8,642 | 66 / 102 | 109 | 1.40 / 1.41 / 1.41 | 6° / 7° | 180 (180) | 1.7 / 1.7 / 1.4 |
-| Cube, dimpled | 11,618 | 129 / 156 | 26 | 1.37 / 1.41 / 1.66 | 20° / 11° | 24 (24) | 2.6 / 1.7 / 1.1 |
-| Icosidodecahedron, dimpled | 19,202 | 115 / 191 | 228 | 1.39 / 1.41 / 1.43 | 34° / 21° | 60 (120) | 2.6 / 0.7 / 0.6 |
-| Dodecahedron, dimpled | 11,522 | 62 / 104 | 60 | 1.39 / 1.41 / 1.46 | 10° / 18° | 60 (60) | 2.6 / 1.9 / 1.4 |
-| Cuboctahedron, mixed | 10,754 | 57 / 97 | 64 | 1.38 / 1.41 / 1.42 | 15° / fillet pass | 48 (48) | 1.8 / 1.7 / – |
-| Random hull, mixed | 9,422 | 82 / 123 | 147 | 1.31 / 1.41 / 1.46 | 34° / fillet pass | 132 (132) | 0.5 / 0.3 / – |
-| Icosahedron, Subdivide 1 | 10,242 | 47 / 93 | 20 | 1.40 / 1.41 / 1.42 | 6° / 7° | 80 (80) | 2.9 / 2.9 / 2.5 |
-| Cube, Spike 1.2, Subdivide 1 | 6,146 | 40 / 65 | 30 | 1.38 / 1.41 / 1.46 | 7° / 8° | 96 (96) | 2.3 / 2.3 / 1.9 |
-| Dodecahedron, jitter, Spike 1.4 | 7,682 | 41 / 77 | 34 | 1.40 / 1.41 / 1.46 | 6° / 7° | 60 (60) | 3.0 / 3.0 / 2.4 |
+| Cube | 6,146 | 25 / 41 | 7 | 1.39 / 1.42 / 1.53 | 7° / 5° | 6 (6) | 9.5 / 9.5 / 7.5 |
+| Tetrahedron | 7,892 | 75 / 93 | 6 | 1.35 / 1.42 / 2.16 | 8° / 6° | 4 (4) | 7.0 / 7.0 / 5.0 |
+| Dodecahedron | 11,522 | 52 / 89 | 9 | 1.40 / 1.41 / 1.42 | 5° / 6° | 12 (12) | 8.6 / 8.6 / 7.6 |
+| Icosidodecahedron | 11,522 | 56 / 100 | 13 | 1.40 / 1.41 / 1.41 | 6° / 5° | 32 (32) | 3.3 / 3.3 / 3.1 |
+| Rhombicosidodecahedron | 7,682 | 44 / 68 | 21 | 1.41 / 1.41 / 1.41 | 5° / 6° | 62 (62) | 2.4 / 2.4 / 2.4 |
+| Cuboctahedron, jitter | 11,662 | 84 / 114 | 10 | 1.37 / 1.41 / 1.44 | 7° / 6° | 14 (14) | 5.6 / 5.6 / 4.8 |
+| Globe | 12,146 | 143 / 181 | 63 | 1.40 / 1.41 / 1.41 | 13° / 12° | 288 (288) | 0.4 / 0.4 / 0.4 |
+| Random hull | 9,124 | 62 / 83 | 19 | 1.34 / 1.41 / 1.51 | 17° / 14° | 44 (44) | 1.0 / 1.0 / 1.0 |
+| Stella octangula | 8,306 | 78 / 93 | 23 | 1.38 / 1.41 / 1.92 | 8° / 12° | 24 (24) | 3.1 / 3.1 / 2.2 |
+| Icosahedron, Spike 2 | 20,279 | 296 / 326 | 72 | 1.37 / 1.41 / 2.02 | 8° / 14° | 60 (60) | 2.1 / 2.5 / 1.4 |
+| Dodecahedron, Spike 1.4 | 7,682 | 41 / 64 | 33 | 1.40 / 1.41 / 1.46 | 6° / 7° | 60 (60) | 3.0 / 3.0 / 2.4 |
+| Truncated icosahedron, Spike 1.3 | 8,642 | 69 / 108 | 113 | 1.40 / 1.41 / 1.41 | 6° / 7° | 180 (180) | 1.7 / 1.7 / 1.4 |
+| Cube, dimpled | 11,618 | 123 / 142 | 25 | 1.37 / 1.41 / 1.71 | 21° / 11° | 24 (24) | 1.7 / 2.6 / 1.1 |
+| Icosidodecahedron, dimpled | 19,202 | 116 / 207 | 232 | 1.38 / 1.41 / 1.43 | 19° / 21° | 120 (120) | 0.7 / 2.6 / 0.6 |
+| Dodecahedron, dimpled | 11,522 | 62 / 108 | 67 | 1.39 / 1.41 / 1.45 | 8° / 18° | 60 (60) | 1.9 / 2.6 / 1.4 |
+| Cuboctahedron, mixed | 10,754 | 72 / 100 | 66 | 1.38 / 1.41 / 1.42 | 15° / fillet pass | 48 (48) | 1.7 / 1.8 / – |
+| Random hull, mixed | 9,422 | 84 / 133 | 165 | 1.31 / 1.41 / 1.46 | 32° / fillet pass | 132 (132) | 0.3 / 0.5 / – |
+| Icosahedron, Subdivide 1 | 10,242 | 50 / 92 | 21 | 1.40 / 1.41 / 1.42 | 6° / 7° | 80 (80) | 2.9 / 2.9 / 2.5 |
+| Cube, Spike 1.2, Subdivide 1 | 6,146 | 41 / 67 | 34 | 1.38 / 1.41 / 1.46 | 7° / 8° | 96 (96) | 2.3 / 2.3 / 1.9 |
+| Dodecahedron, jitter, Spike 1.4 | 7,682 | 42 / 74 | 38 | 1.40 / 1.41 / 1.46 | 6° / 7° | 60 (60) | 3.0 / 3.0 / 2.4 |
 
-![Printed shells with their openings, every part at Size 100. Columns: today at 25 %, the field at 25 %, today at 50 %, the field at 50 %, today at 100 %, the field at 100 %. Rows: cube, icosidodecahedron, jittered cuboctahedron, stella octangula, icosahedron with Spike 2, truncated icosahedron with Spike 1.3, dimpled icosidodecahedron, mixed cuboctahedron, cube with Spike 1.2 and Subdivide 1. The field widens thin borders (11.5).](images/shell-vs-today.png)
+![Printed shells with their openings, every part at Size 100. Columns: today at 25 %, the field at 25 %, today at 50 %, the field at 50 %, today at 100 %, the field at 100 %. Rows: cube, icosidodecahedron, jittered cuboctahedron, stella octangula, icosahedron with Spike 2, truncated icosahedron with Spike 1.3, dimpled icosidodecahedron, mixed cuboctahedron, cube with Spike 1.2 and Subdivide 1. The field only measures its borders (11.5).](images/shell-vs-today.png)
 
 Over all 160 builds:
 
@@ -898,12 +898,12 @@ Over all 160 builds:
 | Crossings, double / float32 | none / none |
 | Largest radius | closed shells within 0.014 mm of Size / 2 (over it between samples); open shells up to 0.04 mm under, where the farthest place is an opening |
 | Wall at the field's samples | 1.400 to 1.414 mm |
-| Wall on the mesh | least 1.29 mm; 1st percentile at least 1.32; medians 1.40 to 1.43; most 4.06 (a spike's tip, solid) |
-| Time on Normal, slider / cold | median 78 / 106 ms, p95 422 / 494 ms, most 785 / 872 ms |
-| Today's form, cold | median 28 ms, p95 160 ms, most 265 ms |
-| Folds p99, outer skin | median 10.1° against today's 8.7° (the 144 builds where both are measured); over all 160, 90th percentile 26°, most 51° |
+| Wall on the mesh | least 1.29 mm; 1st percentile at least 1.32; medians 1.40 to 1.43; most 4.13 (a spike's tip, solid) |
+| Time on Normal, slider / cold | median 78 / 112 ms, p95 428 / 485 ms, most 770 / 839 ms |
+| Today's form, cold | median 29 ms, p95 156 ms, most 269 ms |
+| Folds p99, outer skin | median 10.1° against today's 8.7° (the 144 builds where both are measured); over all 160, 90th percentile 24°, most 51° |
 | Triangles | median 40,800 (today's 53,200) |
-| Faces closed by the border rule | 60 of 120 on the dimpled icosidodecahedron at 25, 50 and 100 %; none elsewhere, and none when only measuring |
+| Faces closed | none when only measuring (the default); widening closes 60 of 120 on the dimpled icosidodecahedron at 25, 50 and 100 %, none elsewhere |
 
 
 ### 11.4 Walls
@@ -943,22 +943,28 @@ out narrower than unsmoothed, as today's do. The dimpled icosidodecahedron's
 thinnest border goes from 2.3 mm unsmoothed to 0.7 mm at 50 % (today
 0.6 mm). The spiked icosahedron's goes from 2.9 mm to 2.1 (today 1.4).
 
-The widening rule of 9.3.5 is the default, and buildShell can be told to
-only measure instead (`fieldBorderRule: "measure"`). Under it, a face whose
-border would be thinner than both its unsmoothed width and the 2.5 mm floor
-gets a wider border, up to that. A face that then has no opening left stays
-closed, and so does one whose opening would come out under 0.2 mm wide.
-Across the bench it widens 283 to 451 faces at each setting, and a status
-line says how many. It closes 60 faces: half of the dimpled
-icosidodecahedron's, at 25, 50 and 100 %. On the random mixed hull, whose
-unsmoothed borders are already 0.46 mm, it leaves openings 0.34 mm across
-where they were 2.5 mm.
+The widening rule of 9.3.5 was built as well (`fieldBorderRule: "widen"`).
+Under it, a face whose border would be thinner than both its unsmoothed
+width and the 2.5 mm floor gets a wider border, up to that, with a status
+line. A face that then has no opening left stays closed. Across the bench
+it widens 283 to 451 faces at each setting and closes 60: half of the
+dimpled icosidodecahedron's, at 25, 50 and 100 %. On the random mixed
+hull, whose unsmoothed borders are already 0.46 mm, it leaves openings
+0.34 mm across where they were 2.5 mm. Under either rule a face whose
+opening would come out under 0.2 mm wide stays closed.
 
-![The two border rules. Columns: today at 25 %, the field measuring only at 25 %, the field widening at 25 %, then the same three at 50 %. Rows: dimpled icosidodecahedron, dimpled dodecahedron, icosahedron with Spike 2.](images/shell-borders.png)
+![The two border rules. Columns: today at 25 %, the field measuring only (the default) at 25 %, the field widening at 25 %, then the same three at 50 %. Rows: dimpled icosidodecahedron, dimpled dodecahedron, icosahedron with Spike 2.](images/shell-borders.png)
 
 Only measuring keeps the design as drawn, with openings that warp, as
 today's do. Widening changes it wherever it acts, most of all on dimpled
-shapes. Which one, and what floor to widen to, is for the owner (11.9).
+shapes.
+
+**Decided (2026-11-29): measure only.** The owner took the
+recommendation: borders warp with the surface and are measured where they
+are printed, and the existing note says where they fall under the 2.5 mm
+floor. It is the default; widening stays available to buildShell but
+nothing sets it. Not taken: widening to min(unsmoothed, 2.5 mm), as 9.3.5
+proposed. A lower floor, tied to the wall, could still be added later.
 
 ### 11.6 Close up
 
@@ -969,8 +975,9 @@ shapes. Which one, and what floor to widen to, is for the owner (11.9).
 - **The skins are smooth.** Spike tips come out as rounded points at 25 %
   and round bumps at 50 %; the cube's corner is one dome.
 - **Streaks.** Under flat shading, faint thin lines run across some
-  surfaces: at the peaks of the dimpled shape, and across faces that stay
-  closed. They are the shell's own triangles, not the field: the shell lays
+  surfaces: at the peaks of the dimpled shape, and across faces with no
+  opening (a closed shell, or a face too small for one). They are the
+  shell's own triangles, not the field: the shell lays
   each flat face out as rings round its middle, joined along spokes to the
   points on its edges, and moves them onto the surface. Where the edges'
   samples crowd round a peak, the spokes fan into long slivers whose normals
@@ -984,12 +991,12 @@ shapes. Which one, and what floor to widen to, is for the owner (11.9).
 ### 11.7 Time
 
 - **Normal.** Moving Smooth on a shape whose field is kept takes 78 ms
-  (median) and 422 ms (p95) over all 160 builds. By setting the p95 is
-  759 ms at Smooth 10, 501 at 25, 280 at 50 and 138 at 100. A cold build
+  (median) and 428 ms (p95) over all 160 builds. By setting the p95 is
+  746 ms at Smooth 10, 484 at 25, 279 at 50 and 145 at 100. A cold build
   adds the unrefined field, 15 to 65 ms.
-- **Where it goes**, in the 14 builds over 250 ms (447 ms on average): the
-  refined field and its solve 220 ms, the inner skin 105, setting up the
-  skin 25, and the shell's own layout the rest, about 100. The two heaviest
+- **Where it goes**, in the 14 builds over 250 ms (443 ms on average): the
+  refined field and its solve 220 ms, the inner skin 106, setting up the
+  skin 25, and the shell's own layout the rest, about 90. The two heaviest
   shapes, the dimpled icosidodecahedron and the spiked icosahedron, refine
   to 36,000 to 60,000 samples at Smooth 10 and 25.
 - **Fine** refines to 0.75 mm: 1.6 s on the spiked icosahedron at 25 %
@@ -1030,14 +1037,9 @@ shapes. Which one, and what floor to widen to, is for the owner (11.9).
   wall is under the one asked for at the field's samples, and borders are
   measured where they are printed. On Normal the slider's p95 is under
   0.5 s, except at Smooth 10 and 25 on the two heaviest shapes.
-- **Decide with the owner:**
-  1. The border rule (11.5): widen as 9.3.5 has it, closing half the faces
-     of the dimpled icosidodecahedron, or measure only and leave the
-     existing printing note to say where borders are thin. Recommended:
-     measure only, and widen at most to a floor tied to the wall, with the
-     owner's figure.
-  2. The strength (10.9 and 11.8): at 50 % the field nearly fills the
-     dimples that today's form keeps.
+- **Borders: measure only** (decided, 11.5).
+- **Still open with the owner: the strength** (10.9 and 11.8). At 50 % the
+  field nearly fills the dimples that today's form keeps.
 - **Next: lay the outer skin out on the field's own triangles.** That
   means the sphere's Delaunay triangles, refined where they need it, with
   the openings cut in as curves of directions. The inner skin would take
