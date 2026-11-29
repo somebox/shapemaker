@@ -11,9 +11,10 @@
  *   rounding to float32, and the largest radius against Size / 2;
  * - the wall between the skins' triangles, against the 1.4 mm asked for,
  *   and as the field measured it at its samples;
- * - openings: how many stay open (against the plain shell), the narrowest,
- *   the thinnest border, faces widened or closed by the border rule, and
- *   the same under the rule that only measures;
+ * - openings: how many stay open (against the plain shell), the narrowest
+ *   and the thinnest border, under the default rule (measure only), and the
+ *   same with the rule that widens thin borders, with the faces it widens
+ *   or closes;
  * - folds of the outer skin;
  * - time: a cold build (no field kept), and a build at a new Smooth on a
  *   shape whose field is kept (what moving the slider costs).
@@ -81,12 +82,12 @@ for (const shape of shapes) {
       if (openings) {
         const ops = openingsOf(mesh, tk);
         row.openings = { open: ops.size, plain: plainOps.size, width: least(ops, "width"), border: least(ops, "border"),
-          plainWidth: least(plainOps, "width"), plainBorder: least(plainOps, "border"),
-          widened: b.solid.info.field.widenedFaces, closed: b.solid.info.field.narrowClosedFaces };
-        const m = buildFor(shape, { soften: s, openings, edgeDiv, borders: "measure" });
-        const mt = classify(m.solid.mesh, outer, inner).tk;
-        const mops = openingsOf(m.solid.mesh, mt);
-        row.measureOnly = { open: mops.size, width: least(mops, "width"), border: least(mops, "border") };
+          plainWidth: least(plainOps, "width"), plainBorder: least(plainOps, "border") };
+        const w = buildFor(shape, { soften: s, openings, edgeDiv, borders: "widen" });
+        const wt = classify(w.solid.mesh, outer, inner).tk;
+        const wops = openingsOf(w.solid.mesh, wt);
+        row.widen = { open: wops.size, width: least(wops, "width"), border: least(wops, "border"),
+          widened: w.solid.info.field.widenedFaces, closed: w.solid.info.field.narrowClosedFaces };
       }
       // Today's engine, for comparison.
       const today = buildFor(shape, { soften: s, openings, edgeDiv, engine: "form", cold: true });
@@ -110,7 +111,7 @@ for (const shape of shapes) {
         `${shape.id.padEnd(20)} ${String(s).padStart(3)} ${openings ? "open  " : "closed"} cold ${row.coldMs.toFixed(0).padStart(4)} slider ${row.sliderMs.toFixed(0).padStart(4)} ms` +
         ` samples ${row.field.samples} wall ${row.wall.min.toFixed(3)}/${row.wall.median.toFixed(3)}/${row.wall.max.toFixed(2)}` +
         ` x ${row.crossings.f64}/${row.crossings.f32} fold ${row.folds.max.toFixed(0)}/${row.folds.p99.toFixed(0)}` +
-        (o ? ` open ${o.open}/${o.plain} w ${o.width.toFixed(2)} b ${o.border.toFixed(2)} (+${o.widened} −${o.closed}) measure-only ${row.measureOnly.open} b ${row.measureOnly.border.toFixed(2)}` : "") +
+        (o ? ` open ${o.open}/${o.plain} w ${o.width.toFixed(2)} b ${o.border.toFixed(2)} widen ${row.widen.open} b ${row.widen.border.toFixed(2)} (+${row.widen.widened} −${row.widen.closed})` : "") +
         ` today ${row.today.ms?.toFixed(0) ?? "-"} ms${row.today.border != null ? ` b ${row.today.border.toFixed(2)}` : ""}\n`,
       );
     }
@@ -135,5 +136,5 @@ line("Time, cold: median, p95, max (ms)", `${median(cold).toFixed(0)}, ${pct(col
 const tms = ok.filter((r) => r.today?.ms).map((r) => r.today.ms);
 line("Today, cold: median, p95, max (ms)", `${median(tms).toFixed(0)}, ${pct(tms, 0.95).toFixed(0)}, ${Math.max(...tms).toFixed(0)}`);
 const op = ok.filter((r) => r.openings);
-line("Openings closed by the border rule (builds)", `${op.filter((r) => r.openings.open < r.openings.plain).length} of ${op.length}`);
-line("Thinnest border: widen / measure only / today", `${Math.min(...op.map((r) => r.openings.border)).toFixed(2)} / ${Math.min(...op.map((r) => r.measureOnly.border)).toFixed(2)} / ${Math.min(...op.filter((r) => r.today?.border != null).map((r) => r.today.border)).toFixed(2)} mm`);
+line("Builds with openings closed: measure / widen", `${op.filter((r) => r.openings.open < r.openings.plain).length} / ${op.filter((r) => r.widen.open < r.openings.plain).length} of ${op.length}`);
+line("Thinnest border: measure / widen / today", `${Math.min(...op.map((r) => r.openings.border)).toFixed(2)} / ${Math.min(...op.map((r) => r.widen.border)).toFixed(2)} / ${Math.min(...op.filter((r) => r.today?.border != null).map((r) => r.today.border)).toFixed(2)} mm`);

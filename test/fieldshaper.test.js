@@ -57,10 +57,10 @@ describe("field shaper", () => {
     }
   });
 
-  it("widens a border that the field makes too thin, or only measures it", () => {
+  it("only measures a border the field makes thin, unless asked to widen it", () => {
     const state = { base: "icosidodeca", spike: 0.6, soften: 50, smoothEngine: "field" };
-    const widened = build(state);
-    const measured = build({ ...state, fieldBorderRule: "measure" });
+    const measured = build(state);
+    const widened = build({ ...state, fieldBorderRule: "widen" });
     const f = widened.info.field;
     assert.ok(f.widenedFaces + f.narrowClosedFaces > 0);
     assert.ok(widened.info.borderMm.min > measured.info.borderMm.min);

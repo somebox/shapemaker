@@ -314,7 +314,7 @@ export function createThroughMemory() {
  *   valleyBlends?: boolean,  // false, set by buildShell itself: the form without the blends of the valleys inside its clusters of spikes (it did not hold with them)
  *   blendClusters?: boolean,  // false, set by buildShell itself: the form with clusters of spikes that do not blend (it did not hold with ones that do)
  *   smoothEngine?: 'form'|'field',  // 'field': Smooth is the radius field (fieldshaper.js, a prototype); every side is Tapered and the wall has one rule under it
- *   fieldBorderRule?: 'widen'|'measure',  // under the field: widen a border that comes out too thin (the default), or only measure it
+ *   fieldBorderRule?: 'measure'|'widen',  // under the field: only measure the borders (the default), or widen one that comes out too thin
  * }} opts
  */
 export function buildShell(skeleton, opts) {
@@ -495,9 +495,13 @@ export function buildShell(skeleton, opts) {
   // No share of the radius under the one that stood proud gives a form.
   if (formWanted && !shaper && opts.formShareUnder != null) return filletInstead();
   const stage2Active = !shaper && (roundingActive || smoothActive);
-  /** Under the field engine, borders are measured on it and widened where too thin (`layoutFace`). */
+  /**
+   * Under the field engine, borders are measured on it (`layoutFace`), and
+   * widened where too thin only when asked: the owner chose to let them
+   * warp (section 11.5 of docs/research/surface-controls-review.md).
+   */
   const fieldBorders = Boolean(fieldEngine && shaper && openings && !through);
-  const widenBorders = opts.fieldBorderRule !== "measure";
+  const widenBorders = opts.fieldBorderRule === "widen";
   /** Faces given a wider border so, and faces closed because none was wide enough. */
   let widenedFaces = 0, narrowClosedFaces = 0;
   // Even walls under an inner form: the inner skin is laid out on the outer
@@ -843,9 +847,10 @@ export function buildShell(skeleton, opts) {
     if (!fieldBorders) return { B2x, B2y, ang, ...at, frac };
     // The field (section 11 of docs/research/surface-controls-review.md):
     // the border is measured as the field puts it, from each outline point
-    // to the face's outline. A face whose border would come out thinner
-    // than both its unsmoothed width and the printable floor gets a wider
-    // border, up to that, or stays closed where no opening is left.
+    // to the face's outline, and the shell reports that. Only when asked
+    // (`fieldBorderRule: "widen"`), a face whose border would come out
+    // thinner than both its unsmoothed width and the printable floor gets a
+    // wider border, up to that, or stays closed where no opening is left.
     const target = Math.min(frac0 * frame.edgeDistMin, PRINTABLE_BORDER_MM);
     const fracMost = 1 - OPENING_MIN_MM / (2 * frame.edgeDistMin);
     const edge = BOr.map((v) => shaper.outerPoint(verts[v]));

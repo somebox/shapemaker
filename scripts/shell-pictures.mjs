@@ -44,7 +44,7 @@ const PLAIN = [200, 200, 196];
 const shadeOf = (base, kind) => (kind === 0 ? base : kind === 1 ? base.map((x) => x * 0.62) : base.map((x) => Math.min(255, x * 0.6 + 100)));
 
 /** A shell's mesh, its triangles' kinds (0 outer, 1 inner, 2 rim), and its colour. */
-function shellOf(shape, soften, engine, { edgeDiv = 10, openings = true, borders = "widen" } = {}) {
+function shellOf(shape, soften, engine, { edgeDiv = 10, openings = true, borders = "measure" } = {}) {
   const b = buildFor(shape, { soften, engine, edgeDiv, openings, borders });
   if (b.error) throw new Error(`${shape.id} ${engine} ${soften}: ${b.error}`);
   const mesh = b.solid.mesh;
@@ -270,8 +270,8 @@ if (only.includes("borders")) {
     const row = [];
     for (const s of [25, 50]) {
       row.push(tile(sceneOf(shellOf(shape, s, "form")), wholeCam(), size));
-      row.push(tile(sceneOf(shellOf(shape, s, "field", { borders: "measure" })), wholeCam(), size));
       row.push(tile(sceneOf(shellOf(shape, s, "field")), wholeCam(), size));
+      row.push(tile(sceneOf(shellOf(shape, s, "field", { borders: "widen" })), wholeCam(), size));
     }
     rows.push(row);
     process.stderr.write(`borders: ${id}\n`);
