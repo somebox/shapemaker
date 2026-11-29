@@ -417,10 +417,58 @@ The points worth taking, best first. Each names who raised it.
 
 1. **Decide with the owner:** the control set and URL versioning, what
    Straight and Through do under Soften, and whether the part keeps its
-   size.
+   size. Done on 2026-11-29: see 9.6.
 2. **One prototype:** the radius field, the heat step and the bench, with
    the kill lines of 9.3.6. A wrap picture and a 3D-field picture beside
    it.
 3. **Walls and openings on the field** (9.3.3 to 9.3.5).
 4. **Lip roundover, then setback fillets** at Soften 0 if still wanted.
 5. **A 20-design slice, the full sweeps, then the deletion milestone.**
+
+### 9.6 Decided (2026-11-29)
+
+The owner took the four recommendations below. They bind the prototype
+and the work after it. [SPEC.md](../SPEC.md) changes only as each piece
+ships.
+
+The control set:
+
+| Tab | Control | Under the new engine |
+|---|---|---|
+| Shape | Size | The widest extent of the part as printed (decision 3) |
+| Shape | Smooth, 0 to 100 % | Same name, key (`soften`) and range. Softens the solid after Spike, before the shell is built; openings are laid out on the softened solid and warp with it. Nothing is held back or refused |
+| Build | Round, 0 to 100 % | Replaces Rounding (mm). On edges, how far the rounding reaches onto each face as a share of that face (r = f · b · tan(ω/2), 9.3.7), with one radius per corner, the smallest of its edges. On rims, a share of a full half-round across the smaller of wall and strut. 0 is sharp, 100 as round as each feature allows. Print only, as Rounding is today |
+| Build | Wall, mm | Measured square to the surface: the slope-compensated step along the ray, then measured and corrected once (9.3.3) |
+| Build | Sides | Tapered, Straight, Through; Straight and Through only at Smooth 0 (decision 2) |
+| Build | Shell, Break out, Quality | Unchanged |
+| Openings | Faces, Outline, Border %, Fillet mm | Unchanged |
+
+Removed: Rounding (mm) and Inner wall (Even or Scaled). Cut and Fold
+sheets follow Smooth only through Subdivide, as today. The edge control is
+named Round, not Fillet, because the Openings tab already has a Fillet
+(the corner radius of polygon openings).
+
+1. **Round is one control** for edges and rims, each relative to its own
+   feature, in line with the owner's wish that small and large features
+   change by the same share. Splitting it into Edges and Lip later is one
+   more state key. Not taken for now: two controls.
+2. **Straight and Through sides only at Smooth 0.** Above 0 they are inert
+   and holes follow the rays, as Tapered. Smooth is never held back for
+   holes again. Break out stays with Through. Not taken: dropping both, or
+   Through under Smooth as a cut that may fail with a status line.
+3. **Size is the widest extent of the printed part.** After softening the
+   solid is scaled uniformly so that its largest radius is half of Size;
+   readouts and slider limits read the printed part. Accepted: at high
+   Smooth a spiked shape's body grows as its tips pull in. Not taken:
+   keeping the volume, or letting the part shrink as it does today.
+4. **Old links convert approximately under a new version.** Link hashes go
+   to `v2.` (`src/hashcodec.js` reads only `v1.` today) and project files
+   to format 2 (`src/project-format.js` already has a migration ladder). A
+   version 1 design opens with a one-time note. Smooth keeps its number and
+   takes the new look; Rounding in mm becomes the Round share that gives
+   about the same radius on that shape's median edge; Scaled walls take the
+   one wall rule; Straight or Through with Smooth above 0 become Tapered.
+   Old STLs are not reproduced exactly. The example projects in
+   [docs/examples](../examples/) migrate with the rest. Not taken: keeping
+   the current engine for version 1 links, which would block the deletion
+   milestone (9.3.9).
