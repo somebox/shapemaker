@@ -118,6 +118,12 @@ const CROSSING = [
   // laid out along rays from the centroid, folded ("degenerate triangle").
   // Those faces now stay closed.
   { base: "cuboctahedron", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 4.5, seed: 2600, edgeDiv: 4, subdiv: 1, openingAxis: "normal", soften: 50, wallModes: ["scaled"] },
+  // Subdivide 2 puts a vertex at a quarter of each parent edge, and a
+  // needle corner's trim (up to 0.45 of the edge) reached past it: the
+  // vertex got no strip column, the face between it and the corner lost
+  // its side on the edge, and its ring kept the raw skeleton vertex ("mesh
+  // is not closed"). Trims now stop short of that vertex.
+  { base: "icosidodeca", seed: 3999, wallMm: 2.4, roundingMm: 3, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", wallModes: ["scaled"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {

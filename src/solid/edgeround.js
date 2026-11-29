@@ -161,6 +161,34 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
   }
 }
 
+/**
+ * How far a strip's trim may reach back from each end of its macro edge:
+ * 0.45 of the edge, so the trims from its two ends leave part of the strip
+ * between them, and short of the edge's first subdivision vertex from that
+ * end. That vertex is a corner of the faces either side of the edge, and
+ * the strip gives it a column for their rings; trimmed past, the face
+ * between it and the corner would have no side on the edge at all (at
+ * Subdivide 2 the first vertex sits at a quarter of the edge, where a
+ * needle corner's trim can reach). The Rounding slider's ceiling
+ * (`src/limits.js`) narrows strips to the same caps.
+ * @param {number[]} verts  the edge's skeleton vertices, end to end
+ * @param {(v: number) => number[]} P  vertex position
+ * @returns {{ start: number, end: number }}  caps at `verts[0]` and at the last vertex
+ */
+export function trimCaps(verts, P) {
+  const U = P(verts[0]), V = P(verts[verts.length - 1]);
+  const len = Math.hypot(V[0] - U[0], V[1] - U[1], V[2] - U[2]);
+  let start = 0.45 * len, end = 0.45 * len;
+  if (!(len > 0)) return { start, end };
+  const d = [(V[0] - U[0]) / len, (V[1] - U[1]) / len, (V[2] - U[2]) / len];
+  for (let i = 1; i < verts.length - 1; i++) {
+    const along = dot(sub(P(verts[i]), U), d);
+    if (along > 0 && along < start) start = along;
+    if (len - along > 0 && len - along < end) end = len - along;
+  }
+  return { start, end };
+}
+
 export function buildEdgeRounding(skeleton, frames, opts) {
   const { positions, faces } = skeleton;
   const {
@@ -272,6 +300,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       ma: me.ma,
       mb: me.mb,
       u, v, U, V, d, t0, t1, r, rRound, w, cosw, sinw, cotHalf, len, reflex,
+      cap: trimCaps(me.verts, P),
     });
   }
 
@@ -295,9 +324,11 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   // Corner trim: how far along e the strip stops so the two strips of
   // macro m meet at the inset corner. It depends on e and its neighbour,
   // so on a short edge (a jittered corner splits into a cluster of them)
-  // two wide strips can demand more than the edge holds. The inset corner
-  // and the strip end must agree, so instead of clipping the trim, both
-  // strips narrow until it fits; one that still cannot goes sharp.
+  // two wide strips can demand more than the edge holds, and at a needle
+  // corner of a subdivided face more than the stretch to the edge's first
+  // subdivision vertex (`trimCaps`). The inset corner and the strip end
+  // must agree, so instead of clipping the trim, both strips narrow until
+  // it fits; one that still cannot goes sharp.
   const trimAt = (e, vert, m) => {
     const gamma = macroAngleAt(m, vert);
     const wOther = otherEdgeAtMacro(m, vert, e)?.w ?? e.w;
@@ -325,7 +356,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
         if (!cornerVerts.has(vert)) continue;
         for (const m of [e.ma, e.mb]) {
           const l = trimAt(e, vert, m);
-          const cap = 0.45 * e.len;
+          const cap = vert === e.u ? e.cap.start : e.cap.end;
           if (!(l > cap)) continue;
           const other = otherEdgeAtMacro(m, vert, e);
           const k = pass < 11 ? (0.999 * cap) / l : 0;
@@ -347,8 +378,9 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       }
       let lMax = 0;
       const perFace = {};
+      const cap = vert === e.u ? e.cap.start : e.cap.end;
       for (const m of [e.ma, e.mb]) {
-        perFace[m] = Math.min(trimAt(e, vert, m), 0.45 * e.len);
+        perFace[m] = Math.min(trimAt(e, vert, m), cap);
         lMax = Math.max(lMax, perFace[m]);
       }
       e.trim[vert] = { lMax, perFace };

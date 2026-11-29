@@ -541,9 +541,12 @@ does not emit a corrupt mesh — the last valid preview stays on screen.
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the
 border band along that edge on open faces, 80% of the centroid–edge distance on
-closed ones) and corner trim ($0.45 \cdot \text{len}$), and each rim to its
-face's remaining flat and wall — one small feature never caps the whole
-model. The applied range is reported as `metrics.roundingMm` {min,max}; the
+closed ones) and corner trim ($0.45 \cdot \text{len}$, and short of the
+edge's first subdivision vertex from that corner: that vertex is a corner of
+the faces beside the edge and needs its own strip column, and at Subdivide 2
+it sits a quarter of the way along, within reach of a needle corner's trim),
+and each rim to its face's remaining flat and wall — one small feature never
+caps the whole model. The applied range is reported as `metrics.roundingMm` {min,max}; the
 slider ceiling (`limits.roundingMmMax`) is computed over the macro-edge graph
 and opening rims so the top of the slider equals the largest radius the model
 can apply. Hollow depths mirror the rounding on the inner shell through the same inner

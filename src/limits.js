@@ -10,7 +10,7 @@ import { edgeKey } from "./geom/edgesub.js";
 import { DEFAULT_STATE, SPIKE_T_MAX } from "./schema.js";
 import { evenWallCeiling } from "./solid/offset.js";
 import { buildMacroTopology } from "./solid/macro-topo.js";
-import { shareRunWidths } from "./solid/edgeround.js";
+import { shareRunWidths, trimCaps } from "./solid/edgeround.js";
 import { OPENING_MIN_MM } from "./solid/shell.js";
 
 /** Practical FDM floor (≈ 6 lines at 0.4 mm nozzle). */
@@ -212,8 +212,9 @@ export function computeLimits(skeleton, state) {
 /**
  * Maximum physical ball radius (mm) that Stage-2 dihedral edge rounding can
  * apply across the skeleton's convex macro edges, accounting for per-edge
- * face-band budgets (w = r·cot(ω/2) ≤ allow) and the 0.45·len corner-trim
- * solver in buildEdgeRounding.
+ * face-band budgets (w = r·cot(ω/2) ≤ allow) and the corner-trim solver in
+ * buildEdgeRounding (trims within 0.45·len, and short of an edge's first
+ * subdivision vertex: `trimCaps`).
  */
 function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
   const { positions, faces } = skeleton;
@@ -294,7 +295,7 @@ function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
       if (!(w >= wFloor) || !Number.isFinite(w)) w = 0;
     }
     const r = cotHalf > 1e-9 ? w / cotHalf : w;
-    edges.push({ keys: me.keys, ma: me.ma, mb: me.mb, u, v, d, r, w, cotHalf, len });
+    edges.push({ keys: me.keys, ma: me.ma, mb: me.mb, u, v, d, r, w, cotHalf, len, cap: trimCaps(me.verts, P) });
   }
 
   const edgeByTopo = new Map();
@@ -339,7 +340,7 @@ function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
         if (!cornerVerts.has(vert)) continue;
         for (const m of [e.ma, e.mb]) {
           const l = trimAt(e, vert, m);
-          const cap = 0.45 * e.len;
+          const cap = vert === e.u ? e.cap.start : e.cap.end;
           if (!(l > cap)) continue;
           const other = otherEdgeAtMacro(m, vert, e);
           const k = pass < 11 ? (0.999 * cap) / l : 0;
