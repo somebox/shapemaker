@@ -108,6 +108,30 @@ onward every release gets a full entry here, and breaking changes to the
   triangles for it (189,000 for 148,680 on that one), and a rim's rounding
   can change on a face along a parent edge, either way, to fit the border
   the opening as designed leaves it.
+- **More shapes with Subdivide Twice and Rounding build.** In a sweep of 300
+  random states with Subdivide, Rounding, and Truncate or Distort, 48 failed
+  with an internal error and 14 still do. Shapes that built before are
+  unchanged. Of the 34 that build now, 11 cross themselves somewhere, 6 of
+  them with the "could not be fitted" warning. What changed:
+  - At a needle corner a rounded edge's end could reach past the first
+    subdivision point on its parent edge (a quarter of the way along at
+    Subdivide Twice), and the face between that point and the corner lost
+    its side on the edge (30 of the 48). Such an edge's rounding now
+    narrows until its end stops short of that point, as it already did to
+    stop short of the middle of the edge, and the Rounding slider's
+    ceiling follows.
+  - Where a rounded edge ends at a corner whose other edges are sharp, the
+    patch that closes its end can stand edge-on to the centre, and was
+    sometimes built facing in. It now faces the way the faces around it do.
+  - Under Even walls the inner copy of a corner's rounding could be drawn in
+    so far, to 1/64 of its size, that two of its points became one in the
+    STL. It now stops at the last size that keeps every triangle, and a
+    face that still does not fit is counted in the warning.
+  - Still failing: 6 under Even walls on a Globe or Twisted globe at
+    Subdivide Twice, with Rounding off too (nearly every edge there is
+    shorter than the length under which Even walls move an edge's two
+    corners as one, and the inner surface lands on the outer one), and 8
+    with Smooth on as well.
 - **The smallest opening is measured on the opening as it is built**: the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
