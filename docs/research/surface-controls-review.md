@@ -1330,7 +1330,8 @@ Also tried, and not taken:
   on Normal is 661 ms against the 0.5 s of 9.3.6, and over a second at
   Smooth 10 on the heaviest shapes. Where it goes: the field's refined
   solve and inner skin (11.7), then the layout and this wall check.
-- **For the owner:** whether a wall that comes 5 to 10 % under the one
-  asked for, at a few sharp valleys at low Smooth, is acceptable (the
-  printing floor is the wall itself), or should be held exactly at more
-  cost.
+- **Decided (2026-11-29): the wall may come 5 to 10 % under the one
+  asked for at a few sharp valleys at low Smooth.** The owner took that
+  over holding it exactly at more cost. The half-wall cap and the bend
+  filter stay as they are. Not taken: a deeper cap, or splitting the
+  inner skin's triangles under valleys.
