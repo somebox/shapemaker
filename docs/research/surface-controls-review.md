@@ -6,7 +6,8 @@ full record of the current approach is
 [smooth-and-rounding.md](smooth-and-rounding.md) (27 sections). Section 9
 below is what the reviewers said and what we take from it. Section 10 is
 the prototype of the radius field and its bench (2026-11-29); section 11
-builds the printed shell's walls and openings on it.
+builds the printed shell's walls and openings on it, and section 12 lays
+that shell out on the field's own samples.
 
 ## 1. The product in brief
 
@@ -1040,7 +1041,8 @@ proposed. A lower floor, tied to the wall, could still be added later.
 - **Borders: measure only** (decided, 11.5).
 - **Still open with the owner: the strength** (10.9 and 11.8). At 50 % the
   field nearly fills the dimples that today's form keeps.
-- **Next: lay the outer skin out on the field's own triangles.** That
+- **Next: lay the outer skin out on the field's own triangles** (begun in
+  section 12). That
   means the sphere's Delaunay triangles, refined where they need it, with
   the openings cut in as curves of directions. The inner skin would take
   the same directions and the rims would join the two. That drops the
@@ -1052,3 +1054,162 @@ proposed. A lower floor, tied to the wall, could still be added later.
 
 Not done here, as scoped: Round, the UI, link version 2, and removing
 today's form code.
+
+## 12. The shell laid out on the field's samples
+
+Status: 2026-11-29, the next step 11.9 named. Same branch, local only,
+behind the same option.
+
+**In short.** The ring layout of section 11 fans into slivers round
+each flat face's middle, which shows as streaks close up (11.6). Here each
+face is triangulated from the field's own samples instead, Delaunay-shaped,
+with points added where the skin turns. Over the 160 builds of the bench
+the outer skin's fold p99 is 5.8° (median) against the ring layout's
+10.7°, smaller in 142 of them; the streaks are gone, most of all on the
+dimpled, mixed and random shapes (the random mixed hull: 7° against 51°).
+Every build is closed with no crossings, and the walls come nearer the
+1.4 mm asked for, but one. The costs: moving Smooth takes 97 ms (median)
+and 555 ms (p95) against 82 and 423, so the p95 is over 0.5 s; and where
+the field's samples are coarser than the skin's bends (the stella
+octangula and the spiked icosahedron at Smooth 10 to 25) it does no better
+than the rings, and on the closed stella at 10 % the flat triangles across
+a sharp ridge leave a wall of 1.11 mm (12.4). It is the default under the
+field engine; the ring layout remains for Rounding and widened borders.
+
+### 12.1 What was built
+
+- **`src/solid/fieldshell.js`.** Under the field engine, each face is
+  triangulated from points spread as the field's samples are, instead of
+  rings round its middle:
+  - its outline: the corners and, on each edge, the field's own samples
+    there, which both faces share. Where an edge is no edge of the field's
+    solid (a seam of Subdivide), points as far apart as the samples nearby;
+  - the opening's outline, laid out on the plain face as today (Border and
+    Fillet as they are), with points no nearer together than a third of
+    the sample spacing nearby (the fillets' arcs come finer, and would fan
+    into slivers; a 4.5 mm arc in such chords sags under 0.01 mm) and no
+    further apart than the spacing;
+  - the field's samples inside the face, but those within 0.45 of the
+    sample spacing of either outline, and one point for samples the field
+    holds as one (Jitter's split corners).
+
+  A constrained Delaunay triangulation in the face's plane joins them and
+  cuts the opening out. Then, in up to two rounds on Normal (one on Draft,
+  three on Fine), every edge over 0.05 mm long across which the outer
+  skin's normal turns by more than the Quality step (7.5° on Normal) gets a
+  point at its middle, and its faces are triangulated again: a point on a
+  face's edge goes to both faces, one on an opening's outline into the
+  outline. Every point
+  moves along its ray onto the outer skin (a field sample takes its own
+  radius, others are read between samples). The inner skin takes the same
+  triangles on the same rays, and the rim joins the two outlines along
+  the rays.
+- Seen from the centre, a face's plane is the sphere seen through it, so
+  the triangles keep their winding on both skins: each skin is star-shaped
+  and crosses neither itself nor the other, as in 11.1.
+- **`src/geom/cdt.js`**: the constrained Delaunay triangulation (points in
+  one at a time with Lawson's flips, segments recovered by Sloan's flips,
+  kept by parity), and `test/cdt.test.js`.
+- **`src/solid/shell.js`** takes this layout under the field unless
+  Rounding is on or borders are widened, which keep the ring layout of
+  section 11 (`fieldLayout: "rings"` asks for it too).
+- `test/fieldshell.test.js` (eight tests); the bench takes
+  `--layout=samples|rings` and `--lean`.
+
+### 12.2 Against the ring layout
+
+The bench of 11.2 without the widening rule and today's form
+(`--lean`), on each layout alone: 20 shapes at Smooth 10, 25, 50 and
+100, with and without openings, Normal.
+
+| Over 160 builds | Sample layout | Ring layout |
+|---|---|---|
+| Fold p99 of the outer skin: median / p95 / most | 5.8° / 17.5° / 37° | 10.7° / 38.3° / 50.6° |
+| Builds with the smaller fold p99 | 142 | 18 |
+| Wall on the mesh, least: median / worst | 1.398 / 1.105 mm | 1.385 / 1.291 mm |
+| Triangles: median / p95 / most | 43,000 / 268,000 / 646,000 | 41,000 / 142,000 / 384,000 |
+| Slider: median / p95 / most | 97 / 555 / 1,216 ms | 82 / 423 / 768 ms |
+| Cold: median / p95 / most | 127 / 607 / 1,366 ms | 107 / 498 / 793 ms |
+| Crossings, double / float32 | none | none |
+
+By shape (with and without openings, all four settings):
+
+| Shape | Fold p99, worst: samples / rings | Triangles, median: samples / rings | Slider, median: samples / rings | Wall least: samples / rings (mm) |
+|---|---|---|---|---|
+| Cube | 9° / 11° | 45k / 11k | 172 / 87 ms | 1.39 / 1.38 |
+| Tetrahedron | 16° / 22° | 70k / 11k | 122 / 70 ms | 1.34 / 1.30 |
+| Dodecahedron | 6° / 7° | 46k / 15k | 77 / 59 ms | 1.40 / 1.36 |
+| Icosidodecahedron | 6° / 11° | 45k / 22k | 87 / 56 ms | 1.40 / 1.40 |
+| Rhombicosidodecahedron | 6° / 10° | 30k / 34k | 52 / 46 ms | 1.40 / 1.39 |
+| Cuboctahedron, jitter | 7° / 12° | 43k / 24k | 175 / 140 ms | 1.39 / 1.32 |
+| Globe | 5° / 19° | 49k / 116k | 117 / 131 ms | 1.41 / 1.39 |
+| Random hull | 6° / 27° | 36k / 32k | 93 / 83 ms | 1.38 / 1.30 |
+| Stella octangula | 37° / 18° | 58k / 45k | 184 / 127 ms | 1.11 / 1.35 |
+| Icosahedron, Spike 2 | 17° / 17° | 278k / 118k | 773 / 502 ms | 1.34 / 1.33 |
+| Dodecahedron, Spike 1.4 | 7° / 16° | 41k / 53k | 61 / 52 ms | 1.39 / 1.38 |
+| Truncated icosahedron, Spike 1.3 | 8° / 15° | 50k / 121k | 129 / 116 ms | 1.37 / 1.37 |
+| Cube, dimpled | 24° / 44° | 87k / 51k | 206 / 136 ms | 1.32 / 1.32 |
+| Icosidodecahedron, dimpled | 10° / 34° | 137k / 159k | 555 / 423 ms | 1.35 / 1.34 |
+| Dodecahedron, dimpled | 8° / 14° | 79k / 78k | 281 / 236 ms | 1.37 / 1.37 |
+| Cuboctahedron, mixed | 7° / 26° | 42k / 44k | 78 / 65 ms | 1.39 / 1.37 |
+| Random hull, mixed | 7° / 51° | 35k / 81k | 98 / 102 ms | 1.35 / 1.29 |
+| Icosahedron, Subdivide 1 | 5° / 11° | 42k / 51k | 72 / 57 ms | 1.40 / 1.39 |
+| Cube, Spike 1.2, Subdivide 1 | 10° / 12° | 33k / 65k | 84 / 81 ms | 1.39 / 1.38 |
+| Dodecahedron, jitter, Spike 1.4 | 7° / 16° | 41k / 53k | 75 / 55 ms | 1.39 / 1.38 |
+
+### 12.3 Close up
+
+![The two layouts on the field at 25 %, close. Columns: the ring layout shaded, then with every edge drawn; the sample layout shaded, then with every edge drawn. Rows: a peak and a pit of the dimpled icosidodecahedron, a tip of the icosahedron with Spike 2, a corner of the dimpled cube (closed), a stretch of the random mixed hull.](images/shell-layout.png)
+
+The ring layout fans into slivers round every face's middle and along its
+spokes, and the shading shows them as streaks. The sample layout's
+triangles are even and Delaunay-shaped, and the streaks are gone. Where
+the field's samples are 3 mm apart and the skin barely turns, flat
+shading shows faint facets of that size. Before the openings' outlines
+were thinned, their fillets' points fanned into thin triangles along every
+opening; thinned, they took the globe from 289,000 triangles to 49,000.
+
+### 12.4 What it does not do yet
+
+- **Sharp tips and valleys at low Smooth.** At Smooth 10 to 25 the stella
+  octangula's ridges and the spiked icosahedron's tips are rounded more
+  tightly than the field's samples can follow (1.5 mm on Normal; a tip of
+  the icosahedron at 25 % curves at about 0.5 mm). The sample layout puts
+  a vertex on every sample, so its flat triangles span those bends: its
+  folds there are as large as the ring layout's or larger, and where the
+  outer skin's triangles cross a sharp ridge their chords cut into the
+  wall (1.11 mm on the closed stella at 10 %, against 1.35 on the ring
+  layout). Along the rays the two skins keep the wall: 1.338 mm or more
+  square to the surface at every vertex, on both layouts.
+- **What was tried.** More rounds by angle: three or four bring the tips'
+  folds level with the ring layout but cost 2.8 times its triangles on
+  the spiked icosahedron. Rounds by sag (an edge of length L whose ends'
+  normals differ by θ sags L θ / 8 from the skin): fewer triangles, the
+  stella's thinnest wall 1.25 mm, the tips' folds no better. Fitting each
+  sample's gradient by least squares instead of the area-weighted normal:
+  no smoother between samples. Between samples the skin is C1 but its
+  curvature jumps (Clough–Tocher pieces), and at a tip sharper than the
+  samples that shows as uneven shading however finely the skin is read.
+- **The cure is in the field:** samples fine enough where the softened
+  skin curves sharply. On Normal the field refines one round (to 1.5 mm)
+  where neighbouring samples turn by more than 10°. A second round
+  (0.75 mm) kept to the tips and the sharpest ridges is the next thing to
+  try; Fine takes a second round wherever the folds remain, which at low
+  Smooth is along every ridge, and costs 1.6 s on the spiked icosahedron
+  (11.7).
+- **Triangles and time.** The sample layout places a vertex on every
+  sample, so flat-ish faces carry more triangles than the rings gave
+  them (the cube: 50,000 against 11,000), and laying out costs more.
+
+### 12.5 Verdict and next step
+
+- **The sample layout is the better surface.** No fans or streaks, folds
+  smaller in 142 of 160 builds, walls nearer the one asked for. It is the
+  default under the field engine.
+- **Not yet good enough where the field is coarse:** the stella octangula
+  and the spiked icosahedron at Smooth 10 to 25 (12.4), and it is slower
+  (slider p95 555 ms on Normal).
+- **Next:** a second round of the field's own refinement on Normal, kept to
+  the tips and the sharpest ridges (12.4); then the time: the layout's own
+  work and the field's (11.7). Then step 4, the lip roundover, which the
+  sample layout does not build yet (Rounding keeps the rings).
