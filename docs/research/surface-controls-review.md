@@ -5,7 +5,8 @@ and rounds its shapes, before any of the proposed experiments start. The
 full record of the current approach is
 [smooth-and-rounding.md](smooth-and-rounding.md) (27 sections). Section 9
 below is what the reviewers said and what we take from it. Section 10 is
-the prototype of the radius field and its bench (2026-11-29).
+the prototype of the radius field and its bench (2026-11-29); section 11
+builds the printed shell's walls and openings on it.
 
 ## 1. The product in brief
 
@@ -422,7 +423,8 @@ The points worth taking, best first. Each names who raised it.
 2. **One prototype:** the radius field, the heat step and the bench, with
    the kill lines of 9.3.6. A wrap picture and a 3D-field picture beside
    it. Done on 2026-11-29: see section 10.
-3. **Walls and openings on the field** (9.3.3 to 9.3.5).
+3. **Walls and openings on the field** (9.3.3 to 9.3.5). Done on
+   2026-11-29, as a prototype behind an option: see section 11.
 4. **Lip roundover, then setback fillets** at Soften 0 if still wanted.
 5. **A 20-design slice, the full sweeps, then the deletion milestone.**
 
@@ -761,3 +763,290 @@ part is shown at Size 100, today's too, though today's shrinks in fact.
 
 Not done here, as scoped: walls, openings, Round, the UI, link version 2,
 and removing today's form code.
+
+## 11. Walls and openings on the field
+
+Status: 2026-11-29, step 3 of the plan in 9.5. Same branch,
+`claude/smooth-field-bench`, local only. The printed shell is built on the
+field only when a caller asks for it (`smoothEngine: "field"`, not a state
+key): the app, links and project files are unchanged.
+
+**In short.** The shell is laid out as today and moved along its rays onto
+the field instead of today's form. All 160 builds of the bench (20 shapes at
+Smooth 10, 25, 50 and 100, with and without openings) are closed, with no
+crossings in double precision or after rounding to float32, and the size is
+as decision 3 asks. No wall is under the 1.4 mm asked for at the field's
+samples. On the mesh the thinnest is 1.29 mm, between samples on a sharp
+shape at low Smooth (11.4). Over all builds, moving Smooth costs 78 ms
+(median) and 422 ms (p95) on Normal, under the 0.5 s of 9.3.6, against
+28 and 160 ms for today's form. It is over 0.5 s at Smooth 10 on the two
+heaviest shapes (11.7). Openings warp with the surface as today's do, and
+their borders are now measured in millimetres where the field puts them.
+Widening the ones that come out too thin (9.3.5) closes half the faces of
+the dimpled icosidodecahedron: a choice for the owner (11.5). The field's
+surface is smooth, and the streaks seen close up come from the shell's
+layout, which today's form shares (11.6).
+
+### 11.1 What was built
+
+- **`src/solid/fieldshaper.js`.** The surface the shell is moved onto, with
+  the interface of `smoothShaper` in form.js, so the shell's layout, rims
+  and checks stay as they are.
+  - **Outer skin** (`fieldSkins`). The field at the Smooth asked for, in
+    four steps on the sphere Laplacian (10.9), with finer samples where the
+    softened surface still turns by more than 10° between neighbouring
+    triangles: each round halves the edge length there, graded back at
+    0.5 mm per mm, and solves again. Rounds by Quality: none on Draft (3 mm),
+    one on Normal (1.5 mm), two on Fine (0.75 mm), and no further round
+    once the field has 50,000 samples. Then the uniform scale of decision 3.
+  - **Between samples** (`radialSkin`). A ray is found on the sphere's
+    Delaunay triangles by walking from the last one (a cube map gives first
+    guesses). There, G = |q| / r is interpolated by Clough–Tocher on the
+    flat triangle of directions (q is where the ray meets it), from each
+    sample's value and its gradient N / (N · X). The result is smooth (C1)
+    across every edge, and a plane stays exactly a plane (to 10⁻¹³ mm on a
+    cube's face). A first version that blended the samples' tangent planes
+    (Phong tessellation along the ray) left small kinks along every edge of
+    the samples.
+  - **Inner skin** (`fieldWall`). On the same rays: r − w / cos θ, with cos θ
+    no less than 0.15. Then every sample of it is measured against the
+    outer skin's triangles (the nearest place, searched over neighbouring
+    triangles) and moved along its ray to 0.5 % over the wall, twice; a
+    sample left under the wall or more than 1 % over it moves, the others
+    stay. Under a spike's tip the inner skin comes down further, as it must:
+    the tip is solid there (11.4).
+  - **Kept between builds:** per shape the unrefined field, which does not
+    depend on Smooth (it is half of the field's time, 10.8); per Smooth the
+    skins of the last six; per Smooth the inner skins of the last three
+    walls.
+  - **As a shaper:** samples along edges and rings across bands by how far
+    the skin's normal turns (form.js's rules for spiked forms), each quad
+    split along the diagonal nearer the skin, every vertex moved along its
+    ray, and rim roundovers (Rounding, mm) placed by depth between the skins.
+- **`src/solid/shell.js`.** `smoothEngine: "field"` picks the field. Above
+  Smooth 0 every side is Tapered (decision 2) and the wall has one rule
+  (Even and Scaled give way to it); at Smooth 0 the shell is today's,
+  byte for byte. Each face's border is measured where the field puts it
+  (11.5), with a rule for borders that come out too thin
+  (`fieldBorderRule`): widen them (9.3.5, the default) or only measure them.
+  A face whose opening would come out under 0.2 mm stays closed under
+  either.
+- **`src/pipeline.js`** passes `smoothEngine` and `fieldBorderRule` to the
+  shell. **`src/solid/field.js`** takes a finer edge length by place and
+  keeps its sphere triangulation.
+- **`scripts/shell-bench.mjs`** and `scripts/lib/shell-bench.mjs`: the bench
+  (11.2). **`scripts/shell-pictures.mjs`**: the pictures. The PNG sheet
+  helpers moved from `field-pictures.mjs` into `scripts/lib/render3d.mjs`.
+- **`test/fieldshaper.test.js`**: eleven tests (1.4 s).
+
+### 11.2 The bench
+
+The 20 shapes of 10.2 at Smooth 10, 25, 50 and 100, hollow (Wall 1.4 mm,
+Border 36 %, Tapered sides, Normal), each with its openings and closed:
+160 builds through compile's pipeline, on the field and on today's form.
+Everything is measured on the finished mesh:
+
+- **Closed** (the shell asserts it), **crossings** in double precision and
+  after rounding to float32 (`src/geom/crossings.js`), and the largest
+  radius against Size / 2.
+- **The wall**: from every vertex of each skin to the nearest triangle of
+  the other, against 1.4 mm; and as the field measured it at its samples.
+- **Openings**: how many stay open against the unsmoothed shell, the
+  narrowest (across its own plane), and the thinnest border (from the
+  outline to the face's outline on the outer skin); then the same under
+  the rule that only measures.
+- **Folds** of the outer skin: the turn between neighbouring triangles,
+  leaving out slivers under 0.01 mm wide as seen from the centre (11.8).
+- **Time**: a cold build (nothing kept), and a build at a new Smooth on a
+  shape whose field is kept, the median of three: what moving the slider
+  costs.
+
+### 11.3 Results at Smooth 50
+
+On Normal, with openings, against today's form (11.2 for the measures):
+
+| Shape | Samples | Slider / cold (ms) | Today (ms) | Wall on the mesh, least / median / most (mm) | Folds p99: field / today | Open (of plain) | Thinnest border: widen / measure / today (mm) |
+|---|---|---|---|---|---|---|---|
+| Cube | 6,146 | 25 / 42 | 7 | 1.39 / 1.42 / 1.53 | 7° / 5° | 6 (6) | 9.5 / 9.5 / 7.5 |
+| Tetrahedron | 7,892 | 72 / 82 | 5 | 1.35 / 1.42 / 2.16 | 8° / 6° | 4 (4) | 7.0 / 7.0 / 5.0 |
+| Dodecahedron | 11,522 | 48 / 83 | 8 | 1.40 / 1.41 / 1.42 | 5° / 6° | 12 (12) | 8.6 / 8.6 / 7.6 |
+| Icosidodecahedron | 11,522 | 54 / 91 | 12 | 1.40 / 1.41 / 1.41 | 6° / 5° | 32 (32) | 3.3 / 3.3 / 3.1 |
+| Rhombicosidodecahedron | 7,682 | 42 / 71 | 20 | 1.41 / 1.41 / 1.41 | 5° / 6° | 62 (62) | 2.4 / 2.4 / 2.4 |
+| Cuboctahedron, jitter | 11,662 | 79 / 116 | 11 | 1.37 / 1.41 / 1.44 | 7° / 6° | 14 (14) | 5.6 / 5.6 / 4.8 |
+| Globe | 12,146 | 123 / 167 | 58 | 1.40 / 1.41 / 1.41 | 13° / 12° | 288 (288) | 0.4 / 0.4 / 0.4 |
+| Random hull | 9,124 | 56 / 90 | 19 | 1.34 / 1.41 / 1.51 | 17° / 14° | 44 (44) | 1.0 / 1.0 / 1.0 |
+| Stella octangula | 8,306 | 77 / 104 | 24 | 1.38 / 1.41 / 1.92 | 8° / 12° | 24 (24) | 3.1 / 3.1 / 2.2 |
+| Icosahedron, Spike 2 | 20,279 | 302 / 339 | 73 | 1.37 / 1.41 / 2.02 | 8° / 14° | 60 (60) | 2.5 / 2.1 / 1.4 |
+| Dodecahedron, Spike 1.4 | 7,682 | 38 / 70 | 32 | 1.40 / 1.41 / 1.46 | 6° / 7° | 60 (60) | 3.0 / 3.0 / 2.4 |
+| Truncated icosahedron, Spike 1.3 | 8,642 | 66 / 102 | 109 | 1.40 / 1.41 / 1.41 | 6° / 7° | 180 (180) | 1.7 / 1.7 / 1.4 |
+| Cube, dimpled | 11,618 | 129 / 156 | 26 | 1.37 / 1.41 / 1.66 | 20° / 11° | 24 (24) | 2.6 / 1.7 / 1.1 |
+| Icosidodecahedron, dimpled | 19,202 | 115 / 191 | 228 | 1.39 / 1.41 / 1.43 | 34° / 21° | 60 (120) | 2.6 / 0.7 / 0.6 |
+| Dodecahedron, dimpled | 11,522 | 62 / 104 | 60 | 1.39 / 1.41 / 1.46 | 10° / 18° | 60 (60) | 2.6 / 1.9 / 1.4 |
+| Cuboctahedron, mixed | 10,754 | 57 / 97 | 64 | 1.38 / 1.41 / 1.42 | 15° / fillet pass | 48 (48) | 1.8 / 1.7 / – |
+| Random hull, mixed | 9,422 | 82 / 123 | 147 | 1.31 / 1.41 / 1.46 | 34° / fillet pass | 132 (132) | 0.5 / 0.3 / – |
+| Icosahedron, Subdivide 1 | 10,242 | 47 / 93 | 20 | 1.40 / 1.41 / 1.42 | 6° / 7° | 80 (80) | 2.9 / 2.9 / 2.5 |
+| Cube, Spike 1.2, Subdivide 1 | 6,146 | 40 / 65 | 30 | 1.38 / 1.41 / 1.46 | 7° / 8° | 96 (96) | 2.3 / 2.3 / 1.9 |
+| Dodecahedron, jitter, Spike 1.4 | 7,682 | 41 / 77 | 34 | 1.40 / 1.41 / 1.46 | 6° / 7° | 60 (60) | 3.0 / 3.0 / 2.4 |
+
+![Printed shells with their openings, every part at Size 100. Columns: today at 25 %, the field at 25 %, today at 50 %, the field at 50 %, today at 100 %, the field at 100 %. Rows: cube, icosidodecahedron, jittered cuboctahedron, stella octangula, icosahedron with Spike 2, truncated icosahedron with Spike 1.3, dimpled icosidodecahedron, mixed cuboctahedron, cube with Spike 1.2 and Subdivide 1. The field widens thin borders (11.5).](images/shell-vs-today.png)
+
+Over all 160 builds:
+
+| Check | Result |
+|---|---|
+| Built | 160 of 160; none refused, none falls back |
+| Crossings, double / float32 | none / none |
+| Largest radius | closed shells within 0.014 mm of Size / 2 (over it between samples); open shells up to 0.04 mm under, where the farthest place is an opening |
+| Wall at the field's samples | 1.400 to 1.414 mm |
+| Wall on the mesh | least 1.29 mm; 1st percentile at least 1.32; medians 1.40 to 1.43; most 4.06 (a spike's tip, solid) |
+| Time on Normal, slider / cold | median 78 / 106 ms, p95 422 / 494 ms, most 785 / 872 ms |
+| Today's form, cold | median 28 ms, p95 160 ms, most 265 ms |
+| Folds p99, outer skin | median 10.1° against today's 8.7° (the 144 builds where both are measured); over all 160, 90th percentile 26°, most 51° |
+| Triangles | median 40,800 (today's 53,200) |
+| Faces closed by the border rule | 60 of 120 on the dimpled icosidodecahedron at 25, 50 and 100 %; none elsewhere, and none when only measuring |
+
+
+### 11.4 Walls
+
+- **At the field's samples** every wall is 1.400 to 1.414 mm: the slope
+  step w / cos θ, then the two rounds of measuring and moving. The step
+  alone is exact on a plane. On the curved skins it is a few per cent off,
+  and the first round puts nearly every sample right.
+- **On the mesh** the medians are 1.40 to 1.43 mm, the 1st percentile is at
+  least 1.32 mm (5 % under), and the least is 1.29 mm (8 % under), on the
+  random mixed hull at 25 %, closed. There are two causes. Each skin's
+  triangles cut inside its curve, so the outer skin's facets come nearer
+  the inner skin by their sag, a few hundredths of a millimetre on Normal.
+  Today's form has
+  this too. And where the outer skin bends sharply between samples (low
+  Smooth on a sharp shape), the two skins, each interpolated on its own,
+  come nearer than they are at the samples. Measuring between the samples
+  as well (at the middle of every triangle of the field) would close the
+  gap. So would aiming a few per cent over.
+- **Thicker under tips.** Where a softened tip is narrower than the wall,
+  the inner skin comes down under it until the wall holds, and the tip is
+  solid: 4.1 mm deep under the spiked icosahedron's tips at Smooth 10 and
+  2.0 mm at 50. The cut-aways in 11.6 show it.
+
+### 11.5 Openings and borders
+
+Openings are laid out on the plain faces as today and ride along their
+rays: they keep their place as seen from the centre and change size with
+the surface. The border is measured where the field puts it, from every
+point of the opening's outline to the face's outline on the outer skin,
+and is what the shell reports. The existing note about borders under the
+2.5 mm printing floor now reads those printed widths.
+
+The part is scaled back to Size (decision 3), so on most shapes the borders
+come out a little wider than today's. On spiked and dimpled faces they come
+out narrower than unsmoothed, as today's do. The dimpled icosidodecahedron's
+thinnest border goes from 2.3 mm unsmoothed to 0.7 mm at 50 % (today
+0.6 mm). The spiked icosahedron's goes from 2.9 mm to 2.1 (today 1.4).
+
+The widening rule of 9.3.5 is the default, and buildShell can be told to
+only measure instead (`fieldBorderRule: "measure"`). Under it, a face whose
+border would be thinner than both its unsmoothed width and the 2.5 mm floor
+gets a wider border, up to that. A face that then has no opening left stays
+closed, and so does one whose opening would come out under 0.2 mm wide.
+Across the bench it widens 283 to 451 faces at each setting, and a status
+line says how many. It closes 60 faces: half of the dimpled
+icosidodecahedron's, at 25, 50 and 100 %. On the random mixed hull, whose
+unsmoothed borders are already 0.46 mm, it leaves openings 0.34 mm across
+where they were 2.5 mm.
+
+![The two border rules. Columns: today at 25 %, the field measuring only at 25 %, the field widening at 25 %, then the same three at 50 %. Rows: dimpled icosidodecahedron, dimpled dodecahedron, icosahedron with Spike 2.](images/shell-borders.png)
+
+Only measuring keeps the design as drawn, with openings that warp, as
+today's do. Widening changes it wherever it acts, most of all on dimpled
+shapes. Which one, and what floor to widen to, is for the owner (11.9).
+
+### 11.6 Close up
+
+![Close-ups, one feature per row: a tip of the icosahedron with Spike 2, a pit of the dimpled icosidodecahedron, a corner of the cube, a hollow of the mixed cuboctahedron, a tip of the truncated icosahedron with Spike 1.3. Columns: today at 25 %, the field at 25 % on Normal, the field at 25 % on Fine, the field at 50 %. Outer skin in the engine's colour, inner skin darker, rims lighter.](images/shell-closeups.png)
+
+- **The rims are clean** on every shape: a straight wall along the rays
+  between the two skins, the same width all round each opening.
+- **The skins are smooth.** Spike tips come out as rounded points at 25 %
+  and round bumps at 50 %; the cube's corner is one dome.
+- **Streaks.** Under flat shading, faint thin lines run across some
+  surfaces: at the peaks of the dimpled shape, and across faces that stay
+  closed. They are the shell's own triangles, not the field: the shell lays
+  each flat face out as rings round its middle, joined along spokes to the
+  points on its edges, and moves them onto the surface. Where the edges'
+  samples crowd round a peak, the spokes fan into long slivers whose normals
+  differ. Today's form shows the same, and more (first column). On Fine the
+  field's samples and the shell's rings are finer, but the fans stay.
+
+![Cuts through the centre that hold a feature, closed shells at 50 %. Columns: the whole cut (unsmoothed grey, today, the field), then close round the feature: today, the field, the field with its openings. Rows: cube, icosahedron with Spike 2, dimpled icosidodecahedron, mixed cuboctahedron. Every part at Size 100.](images/shell-sections.png)
+
+![The field's shell at 25, 50 and 100 %, cut open beside a feature: a tip of the icosahedron with Spike 2, a pit of the dimpled icosidodecahedron, an opening of the cube.](images/shell-cutaways.png)
+
+### 11.7 Time
+
+- **Normal.** Moving Smooth on a shape whose field is kept takes 78 ms
+  (median) and 422 ms (p95) over all 160 builds. By setting the p95 is
+  759 ms at Smooth 10, 501 at 25, 280 at 50 and 138 at 100. A cold build
+  adds the unrefined field, 15 to 65 ms.
+- **Where it goes**, in the 14 builds over 250 ms (447 ms on average): the
+  refined field and its solve 220 ms, the inner skin 105, setting up the
+  skin 25, and the shell's own layout the rest, about 100. The two heaviest
+  shapes, the dimpled icosidodecahedron and the spiked icosahedron, refine
+  to 36,000 to 60,000 samples at Smooth 10 and 25.
+- **Fine** refines to 0.75 mm: 1.6 s on the spiked icosahedron at 25 %
+  (76,000 samples) and 0.9 s on the dimpled icosidodecahedron. It is for
+  export, not for the slider.
+- **Room to gain.** Building the field takes about 5 µs a sample, most of it
+  in the hash maps of the Delaunay flips; flat arrays would cut that. The
+  refined solve could start from the coarser field's answer. And at low
+  Smooth, refinement runs along every edge, where little can be gained:
+  the rounding there is narrower than the finer samples.
+
+### 11.8 Other findings
+
+- **Jitter splits corners into slivers, on every engine.** The jittered
+  cuboctahedron's 12 corners each become two corners 0.001 to 0.09 mm
+  apart, with faces between them a few thousandths of a millimetre wide.
+  The shell lays slivers on those faces: 480 of the plain shell's 4,320
+  triangles are under 0.001 mm high, and 2,332 of today's at 25 %. On a
+  curved skin some of them stand up along the ray, so neighbouring normals
+  differ by up to 180° though nothing crosses and no triangle faces inward.
+  The folds above leave out every triangle under 0.01 mm wide as seen from
+  the centre.
+- **The same number is not the same amount** (10.6), and the sections show
+  it: at 50 % the field has nearly filled the dimples of the icosidodecahedron,
+  where today's form keeps a deep valley. Setting the strength (the span, and how the slider maps to it) is
+  still open with the owner.
+- **Mixed and subdivided shapes need nothing of their own.** The mixed
+  shapes, which today take the fillet pass, build like any other. A
+  subdivided shape is laid out on its sub-faces and moved onto its parent's
+  field, as today onto its parent's form.
+- **Straight and Through** turn Tapered above Smooth 0 (decision 2): a test
+  checks that the three give the same shell there.
+
+### 11.9 Verdict and next step
+
+- **Walls and openings work on the field.** Every build is closed and free
+  of crossings in double precision and in float32. The part is at Size, no
+  wall is under the one asked for at the field's samples, and borders are
+  measured where they are printed. On Normal the slider's p95 is under
+  0.5 s, except at Smooth 10 and 25 on the two heaviest shapes.
+- **Decide with the owner:**
+  1. The border rule (11.5): widen as 9.3.5 has it, closing half the faces
+     of the dimpled icosidodecahedron, or measure only and leave the
+     existing printing note to say where borders are thin. Recommended:
+     measure only, and widen at most to a floor tied to the wall, with the
+     owner's figure.
+  2. The strength (10.9 and 11.8): at 50 % the field nearly fills the
+     dimples that today's form keeps.
+- **Next: lay the outer skin out on the field's own triangles.** That
+  means the sphere's Delaunay triangles, refined where they need it, with
+  the openings cut in as curves of directions. The inner skin would take
+  the same directions and the rims would join the two. That drops the
+  per-face rings and spokes under the field, and so the streaks and
+  slivers (11.6, 11.8). It gives the wall check its triangles directly
+  (11.4). And it needs no flat face to lay out on, which Tapered sides
+  already do without.
+- Then the time (11.7), and then step 4: the lip roundover and Round.
+
+Not done here, as scoped: Round, the UI, link version 2, and removing
+today's form code.
