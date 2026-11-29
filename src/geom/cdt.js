@@ -26,11 +26,27 @@ const DUPLICATE = 1e-10;
  * @param {{ check?: boolean }} [opts]  check: test every link and winding after each step (slow; for tests)
  * @returns {Uint32Array} triangles, flat, counter-clockwise, over the given points only
  */
-export function constrainedTriangles(xy, segs, { check: checking = false } = {}) {
+export function constrainedTriangles(xy, segs, opts = {}) {
+  return triangulation(xy, segs, opts).triangles();
+}
+
+/**
+ * The same, kept: `insert(x, y)` adds a point afterwards (one on a segment
+ * splits it, both halves held) and returns its index, numbered on from the
+ * given points (n + 3, n + 4, …: the three extra points come between);
+ * `triangles()` gives the kept triangles as they stand.
+ * @param {ArrayLike<number>} xy
+ * @param {ArrayLike<number>} segs
+ * @param {{ check?: boolean }} [opts]
+ * @returns {{ insert: (x: number, y: number) => number, triangles: () => Uint32Array }}
+ */
+export function triangulation(xy, segs, { check: checking = false } = {}) {
   const n = xy.length / 2;
-  // Room for the three extra points.
-  const X = new Float64Array((n + 3) * 2);
+  // Room for the three extra points, and for points inserted later.
+  let X = new Float64Array((n + 3) * 2 + 64);
   X.set(xy);
+  /** Points in all, the three extra ones included. */
+  let count = n + 3;
   let lox = Infinity, loy = Infinity, hix = -Infinity, hiy = -Infinity;
   for (let i = 0; i < n; i++) {
     lox = Math.min(lox, xy[i * 2]); hix = Math.max(hix, xy[i * 2]);
@@ -54,7 +70,7 @@ export function constrainedTriangles(xy, segs, { check: checking = false } = {})
     tv = a; tn = b; th = c;
   };
   /** A triangle of each point, to start walks round it. */
-  const vt = new Int32Array(n + 3).fill(-1);
+  let vt = new Int32Array(X.length / 2).fill(-1);
   const make = (a, b, c) => {
     if (T === cap) grow();
     const t = T++;
@@ -73,9 +89,9 @@ export function constrainedTriangles(xy, segs, { check: checking = false } = {})
   /** The orientation of a, b, c, as 0 within the tolerance. */
   const side = (a, b, c) => {
     const o = orient(a, b, c);
-    const l = Math.hypot(X[b * 2] - X[a * 2], X[b * 2 + 1] - X[a * 2 + 1]) *
-      Math.hypot(X[c * 2] - X[a * 2], X[c * 2 + 1] - X[a * 2 + 1]);
-    return Math.abs(o) <= ON_EDGE * l ? 0 : o;
+    const bx = X[b * 2] - X[a * 2], by = X[b * 2 + 1] - X[a * 2 + 1];
+    const cx = X[c * 2] - X[a * 2], cy = X[c * 2 + 1] - X[a * 2 + 1];
+    return o * o <= ON_EDGE * ON_EDGE * (bx * bx + by * by) * (cx * cx + cy * cy) ? 0 : o;
   };
   /** d inside the circle through a, b, c (counter-clockwise), past a small tolerance. */
   const inCircle = (a, b, c, d) => {
@@ -170,10 +186,12 @@ export function constrainedTriangles(xy, segs, { check: checking = false } = {})
   order.sort((i, j) => keys[i] - keys[j] || i - j);
 
   /** The point a duplicate stands for (itself otherwise). */
-  const alias = Int32Array.from({ length: n + 3 }, (_, i) => i);
+  let alias = Int32Array.from({ length: X.length / 2 }, (_, i) => i);
   const near = DUPLICATE * Math.max(hix - lox, hiy - loy, 1e-9);
+  const isExtra = (v) => v >= n && v < n + 3;
   let last = root;
-  for (const p of order) {
+  /** Put point p into the triangulation (or note it as a duplicate). */
+  const place = (p) => {
     // Walk to the triangle that holds p.
     let t = last, q = -1;
     for (let steps = 0; ; steps++) {
@@ -191,10 +209,10 @@ export function constrainedTriangles(xy, segs, { check: checking = false } = {})
       const v = tv[t * 3 + k];
       if (Math.hypot(X[v * 2] - X[p * 2], X[v * 2 + 1] - X[p * 2 + 1]) <= near) dup = v;
     }
-    if (dup >= 0 && dup < n) {
+    if (dup >= 0 && !isExtra(dup)) {
       alias[p] = dup;
       last = t;
-      continue;
+      return;
     }
     const stack = [];
     if (q < 0) {
@@ -253,7 +271,8 @@ export function constrainedTriangles(xy, segs, { check: checking = false } = {})
     legalize(stack);
     last = vt[p];
     if (checking) check(`after point ${p}`);
-  }
+  };
+  for (const p of order) place(p);
 
   // Segments: make each an edge, by flipping what it crosses.
   /** The triangle and corner whose opposite edge is a-b (a then b counter-clockwise), or null. */
@@ -363,34 +382,55 @@ export function constrainedTriangles(xy, segs, { check: checking = false } = {})
     if (checking) check(`after segment ${a}-${b}`);
   }
 
-  // Keep by parity, walking in from the outer triangle's corners.
-  const parity = new Int8Array(T).fill(-1);
-  const queue = [];
-  for (let t = 0; t < T; t++) {
-    if (tv[t * 3] >= n || tv[t * 3 + 1] >= n || tv[t * 3 + 2] >= n) {
-      if (parity[t] < 0) {
-        // Only start from triangles reached without a segment: those touching the outside corners.
+  /** Keep by parity, walking in from the outer triangle's corners. */
+  const triangles = () => {
+    const parity = new Int8Array(T).fill(-1);
+    const queue = [];
+    for (let t = 0; t < T; t++) {
+      // Only start from triangles touching the outside corners: they are all outside, whatever they cross.
+      if (isExtra(tv[t * 3]) || isExtra(tv[t * 3 + 1]) || isExtra(tv[t * 3 + 2])) {
         parity[t] = 0;
         queue.push(t);
       }
     }
-  }
-  // (Triangles touching the extra corners are all outside, whatever they cross.)
-  for (let head = 0; head < queue.length; head++) {
-    const t = queue[head];
-    for (let q = 0; q < 3; q++) {
-      const u = tn[t * 3 + q];
-      if (u < 0 || parity[u] >= 0) continue;
-      parity[u] = parity[t] ^ th[t * 3 + q];
-      queue.push(u);
+    for (let head = 0; head < queue.length; head++) {
+      const t = queue[head];
+      for (let q = 0; q < 3; q++) {
+        const u = tn[t * 3 + q];
+        if (u < 0 || parity[u] >= 0) continue;
+        parity[u] = parity[t] ^ th[t * 3 + q];
+        queue.push(u);
+      }
     }
-  }
-  const out = [];
-  for (let t = 0; t < T; t++) {
-    if (parity[t] !== 1) continue;
-    const a = tv[t * 3], b = tv[t * 3 + 1], c = tv[t * 3 + 2];
-    if (a >= n || b >= n || c >= n) continue;
-    out.push(a, b, c);
-  }
-  return Uint32Array.from(out);
+    const out = [];
+    for (let t = 0; t < T; t++) {
+      if (parity[t] !== 1) continue;
+      const a = tv[t * 3], b = tv[t * 3 + 1], c = tv[t * 3 + 2];
+      if (isExtra(a) || isExtra(b) || isExtra(c)) continue;
+      out.push(a, b, c);
+    }
+    return Uint32Array.from(out);
+  };
+
+  /** Add a point once the segments stand; its index (that of the point it duplicates, if any). */
+  const insert = (x, y) => {
+    if (count * 2 + 2 > X.length) {
+      const nx = new Float64Array(X.length * 2);
+      nx.set(X);
+      X = nx;
+      const nv = new Int32Array(X.length / 2).fill(-1);
+      nv.set(vt);
+      vt = nv;
+      const na = Int32Array.from({ length: X.length / 2 }, (_, i) => i);
+      na.set(alias);
+      alias = na;
+    }
+    const p = count++;
+    X[p * 2] = x;
+    X[p * 2 + 1] = y;
+    place(p);
+    return alias[p];
+  };
+
+  return { insert, triangles };
 }

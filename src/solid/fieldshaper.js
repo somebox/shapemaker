@@ -59,6 +59,12 @@ const RINGS_MAX = 32;
 const EDGE_SAMPLES_MAX = 96;
 /** Cube-map cells per side, for a first guess at a direction's triangle. */
 const SEED_CELLS = 64;
+/**
+ * How far outside an edge's plane a direction may be and still count as
+ * inside: one exactly on a sample comes out ±1e-17 on both its edges in
+ * every triangle round it, and without this the walk circles the sample.
+ */
+const WALK_EPS = 1e-14;
 
 const KEY = 2 ** 21;
 
@@ -221,11 +227,11 @@ function walk(geo, dx, dy, dz, t) {
     let q = 0, e = e0;
     if (e1 < e) { q = 1; e = e1; }
     if (e2 < e) { q = 2; e = e2; }
-    if (e >= 0) return t;
+    if (e >= -WALK_EPS) return t;
     t = adj[t * 3 + q];
     geo.walked++;
   }
-  // (Never seen; a guard against a walk that cycles.)
+  // A guard against a walk that cycles (before WALK_EPS, one on a sample did).
   let best = 0, bestE = -Infinity;
   for (let u = 0; u < T; u++) {
     const o = u * 9;
@@ -331,12 +337,17 @@ function radialSkin(geo, r) {
     radius: Infinity,
     last: 0,
     nx: 0, ny: 0, nz: 1,
-    /** Radius along the unit direction (dx, dy, dz); sets nx, ny, nz and last. */
-    exit(dx, dy, dz) {
-      let t = skin.last;
+    /**
+     * Radius along the unit direction (dx, dy, dz); sets nx, ny, nz and
+     * last. `from`: a triangle near it to start from (both skins of one
+     * field share their triangles), else the last one looked at or the
+     * cube map.
+     */
+    exit(dx, dy, dz, from = -1) {
+      let t = from >= 0 ? from : skin.last;
       const a0 = tris[t * 3] * 3;
-      // Far from the last look: start from the cube map.
-      if (dx * dirs[a0] + dy * dirs[a0 + 1] + dz * dirs[a0 + 2] < 0.95) t = seedOf(geo, dx, dy, dz);
+      // Far from where it starts: from the cube map instead.
+      if (dx * dirs[a0] + dy * dirs[a0 + 1] + dz * dirs[a0 + 2] < 0.999) t = seedOf(geo, dx, dy, dz);
       t = walk(geo, dx, dy, dz, t);
       skin.last = t;
       const o = t * 9;
@@ -562,17 +573,24 @@ function distancesTo(skin, Y, which) {
       const t = vtList[s];
       if (seen[t] !== i) { seen[t] = i; queue[tail++] = t; }
     }
+    /** True when triangle u's bounding sphere comes nearer than `limit`. */
+    const within = (u, limit) => {
+      const ex = cx[u] - px, ey = cy[u] - py, ez = cz[u] - pz, reach = limit + cr[u];
+      return ex * ex + ey * ey + ez * ez < reach * reach;
+    };
     while (head < tail) {
       const t = queue[head++];
+      // (Queued before a nearer place was found, it may no longer matter.)
+      if (best < Infinity && !within(t, best)) continue;
       closestOnTriangle(px, py, pz, X, tris[t * 3] * 3, tris[t * 3 + 1] * 3, tris[t * 3 + 2] * 3, q);
-      const d = Math.hypot(q[0] - px, q[1] - py, q[2] - pz);
+      const qx = q[0] - px, qy = q[1] - py, qz = q[2] - pz;
+      const d = Math.sqrt(qx * qx + qy * qy + qz * qz);
       if (d < best) { best = d; bx = q[0]; by = q[1]; bz = q[2]; }
       for (let e = 0; e < 3; e++) {
         const u = adj[t * 3 + e];
         if (seen[u] === i) continue;
-        const lower = Math.hypot(cx[u] - px, cy[u] - py, cz[u] - pz) - cr[u];
         // (A triangle whose sphere is nearer than the best so far may hold a nearer place.)
-        if (lower < best) { seen[u] = i; queue[tail++] = u; }
+        if (within(u, best)) { seen[u] = i; queue[tail++] = u; }
       }
     }
     dist[w] = best;

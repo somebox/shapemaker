@@ -28,7 +28,8 @@
  * crosses itself or the other.
  */
 
-import { constrainedTriangles } from "../geom/cdt.js";
+import { triangulation } from "../geom/cdt.js";
+import { PairMap } from "./field.js";
 import { edgeList } from "../skeleton.js";
 
 /** Samples nearer an outline than this share of the spacing there are left out (the outline has points of its own). */
@@ -50,6 +51,13 @@ const OUTLINE_THIN = 0.33;
 
 /** Edges shorter than this (mm) are not halved: Jitter's split corners leave edges of thousandths of a millimetre. */
 const SPLIT_LEAST_MM = 0.05;
+/**
+ * Nor edges whose sag from the skin (L · θ / 8, an edge of length L whose
+ * ends' normals differ by θ) is under this (mm): 0.2 / Detail, so 0.05 on
+ * Draft, 0.02 on Normal, 0.01 on Fine. At Smooth 10 it spares 15 to 45 %
+ * of the triangles; see docs/research/surface-controls-review.md 14.2.
+ */
+const splitSagLeast = (edgeDiv) => 0.2 / Math.max(1, edgeDiv);
 const splitStep = (edgeDiv) => (Math.max(5, Math.min(15, 75 / Math.max(1, edgeDiv))) * Math.PI) / 180;
 
 /** A number for an unordered pair of point ids (ids under 2²⁶). */
@@ -84,10 +92,19 @@ export function fieldShell(skeleton, frames, shaper, opts) {
   const plain = [];
   /** The field's sample each point is (−1: none, it is looked up between samples). */
   const sampleOf = [];
+  /** A triangle of the field near each point, to start its looks from (−1: none yet). */
+  const near = [];
   const add = (x, y, z, v = -1) => {
     plain.push(x, y, z);
     sampleOf.push(v);
+    near.push(v >= 0 ? shaper.outer.geo.vtList[shaper.outer.geo.vtStart[v]] : -1);
     return plain.length / 3 - 1;
+  };
+  /** The unit direction of point i. */
+  const dirOf = (i) => {
+    const x = plain[i * 3], y = plain[i * 3 + 1], z = plain[i * 3 + 2];
+    const l = Math.sqrt(x * x + y * y + z * z);
+    return [x / l, y / l, z / l];
   };
   for (let i = 0; i < nCorners; i++) add(corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]);
   // The skeleton's corners are the field's first samples, where the field is the skeleton's own.
@@ -412,8 +429,14 @@ export function fieldShell(skeleton, frames, shaper, opts) {
     for (let k = 0; k < ring.length; k++) out.push(ring[k], ...pointsAlong(ring[k], ring[(k + 1) % ring.length]));
     return out;
   };
-  /** A face's triangles (plain ids): its outline and opening held, the opening cut out. */
-  const triangulate = ({ fi, to2, outlineIds, insideIds }) => {
+  /**
+   * A face's triangles (plain ids): its outline and opening held, the
+   * opening cut out. The face keeps its triangulation (`cdt`) and the
+   * plain id of each of its points (`local`), so points found later go
+   * into it (`addTo`).
+   */
+  const triangulate = (lay) => {
+    const { fi, to2, outlineIds, insideIds } = lay;
     const boundary = boundaryOf(fi);
     const ids = [...boundary, ...(outlineIds ?? []), ...insideIds];
     const xy = new Float64Array(ids.length * 2);
@@ -428,60 +451,87 @@ export function fieldShell(skeleton, frames, shaper, opts) {
       const o = boundary.length, n = outlineIds.length;
       for (let k = 0; k < n; k++) segs.push(o + k, o + ((k + 1) % n));
     }
-    const T = constrainedTriangles(xy, segs);
-    return Array.from(T, (k) => ids[k]);
+    lay.cdt = triangulation(xy, segs);
+    lay.local = ids;
+    return trianglesOf(lay);
+  };
+  /** A face's triangles as they stand, as plain ids. */
+  const trianglesOf = (lay) => Array.from(lay.cdt.triangles(), (k) => lay.local[k]);
+  /** Put plain point m into face li's triangulation. */
+  const addTo = (li, m) => {
+    const lay = layouts[li];
+    const [x, y] = lay.to2(plain[m * 3], plain[m * 3 + 1], plain[m * 3 + 2]);
+    const k = lay.cdt.insert(x, y);
+    lay.local[k] = m;
   };
   let faceTris = layouts.map(triangulate);
 
   // Finer where the outer skin turns: every edge whose ends' normals differ
-  // by more than the step gets a point at its middle, and its faces are
-  // triangulated again with it. A point on a face's edge goes to both faces
+  // by more than the step gets a point at its middle, inserted into the
+  // triangulations of its faces. A point on a face's edge goes to both faces
   // that share it, and one on an opening's outline into that outline, so
   // the skins stay closed. The new points are read between the field's
   // samples, where the skin is smooth.
   {
     const step = Math.cos(splitStep(edgeDiv));
+    const sagLeast = splitSagLeast(edgeDiv);
     const normal = [];
     const normalOf = (i) => {
       if (normal[i]) return normal[i];
       const v = sampleOf[i];
       const N = shaper.outer.N;
-      normal[i] = v >= 0 ? [N[v * 3], N[v * 3 + 1], N[v * 3 + 2]] : shaper.outerNormal([plain[i * 3], plain[i * 3 + 1], plain[i * 3 + 2]]);
+      if (v >= 0) normal[i] = [N[v * 3], N[v * 3 + 1], N[v * 3 + 2]];
+      else {
+        const o = shaper.outer;
+        o.exit(...dirOf(i), near[i]);
+        near[i] = o.last;
+        normal[i] = [o.nx, o.ny, o.nz];
+      }
       return normal[i];
     };
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const keyOf = pairOf;
-    const mid = (a, b) => add((plain[a * 3] + plain[b * 3]) / 2, (plain[a * 3 + 1] + plain[b * 3 + 1]) / 2, (plain[a * 3 + 2] + plain[b * 3 + 2]) / 2);
+    const mid = (a, b) => {
+      const m = add((plain[a * 3] + plain[b * 3]) / 2, (plain[a * 3 + 1] + plain[b * 3 + 1]) / 2, (plain[a * 3 + 2] + plain[b * 3 + 2]) / 2);
+      // Looked up from where its ends were.
+      near[m] = near[a] >= 0 ? near[a] : near[b];
+      return m;
+    };
     for (let round = 0; round < splitRounds(edgeDiv); round++) {
       // Where each pair of neighbouring outline points is: on an edge of the layout, or on an opening.
       /** @type {Map<number, number>} */
-      const onEdge = new Map();
-      for (const [k, list] of edgePoints) {
+      // (Typed tables: a round looks at every edge of every face.)
+      const edgeKeys = [...edgePoints.keys()];
+      const onEdge = new PairMap(plain.length / 3);
+      edgeKeys.forEach((k, at) => {
         const a = Math.floor(k / PAIR), b = k % PAIR;
-        const chain = [a, ...list, b];
-        for (let i = 0; i + 1 < chain.length; i++) onEdge.set(keyOf(chain[i], chain[i + 1]), k);
-      }
-      /** @type {Map<number, number>} */
-      const onOutline = new Map();
+        const chain = [a, ...edgePoints.get(k), b];
+        for (let i = 0; i + 1 < chain.length; i++) onEdge.set(keyOf(chain[i], chain[i + 1]), at);
+      });
+      const onOutline = new PairMap(plain.length / 3);
       layouts.forEach(({ outlineIds }, li) => {
         if (!outlineIds) return;
         for (let i = 0; i < outlineIds.length; i++) onOutline.set(keyOf(outlineIds[i], outlineIds[(i + 1) % outlineIds.length]), li);
       });
       const changed = new Set();
-      const done = new Set();
+      const done = new PairMap(plain.length);
       faceTris.forEach((T, li) => {
         for (let t = 0; t < T.length; t += 3) {
           for (let q = 0; q < 3; q++) {
             const a = T[t + q], b = T[t + ((q + 1) % 3)];
             const k = keyOf(a, b);
             if (done.has(k)) continue;
-            done.add(k);
-            if (dot(normalOf(a), normalOf(b)) >= step) continue;
+            done.set(k, 1);
+            const c = dot(normalOf(a), normalOf(b));
+            if (c >= step) continue;
             const l2 = (plain[a * 3] - plain[b * 3]) ** 2 + (plain[a * 3 + 1] - plain[b * 3 + 1]) ** 2 + (plain[a * 3 + 2] - plain[b * 3 + 2]) ** 2;
             if (l2 < SPLIT_LEAST_MM ** 2) continue;
+            // Nor where the edge lies within a sag too small to see or print (L · θ / 8).
+            if ((Math.sqrt(l2) * Math.acos(Math.min(1, c))) / 8 < sagLeast) continue;
             const m = mid(a, b);
-            const e = onEdge.get(k);
-            if (e !== undefined) {
+            const at = onEdge.get(k);
+            if (at !== undefined) {
+              const e = edgeKeys[at];
               // Into the edge's points, between a and b; both its faces change.
               const ea = Math.floor(e / PAIR), eb = e % PAIR;
               const list = edgePoints.get(e);
@@ -489,7 +539,10 @@ export function fieldShell(skeleton, frames, shaper, opts) {
               let i = 0;
               while (!((chain[i] === a && chain[i + 1] === b) || (chain[i] === b && chain[i + 1] === a))) i++;
               list.splice(i, 0, m);
-              for (const f of edgeFaces.get(e)) changed.add(f);
+              for (const f of edgeFaces.get(e)) {
+                addTo(f, m);
+                changed.add(f);
+              }
               continue;
             }
             const o = onOutline.get(k);
@@ -498,16 +551,18 @@ export function fieldShell(skeleton, frames, shaper, opts) {
               let i = 0;
               while (!((ids[i] === a && ids[(i + 1) % ids.length] === b) || (ids[i] === b && ids[(i + 1) % ids.length] === a))) i++;
               ids.splice(i + 1, 0, m);
+              addTo(o, m);
               changed.add(o);
               continue;
             }
             layouts[li].insideIds.push(m);
+            addTo(li, m);
             changed.add(li);
           }
         }
       });
       if (!changed.size) break;
-      for (const li of changed) faceTris[li] = triangulate(layouts[li]);
+      for (const li of changed) faceTris[li] = trianglesOf(layouts[li]);
     }
   }
   let tris = [], triFace = [];
@@ -520,13 +575,25 @@ export function fieldShell(skeleton, frames, shaper, opts) {
   const P = plain.length / 3;
   const positions = new Float64Array((hollow ? 2 : 1) * P * 3);
   for (let i = 0; i < P; i++) {
-    const p = [plain[i * 3], plain[i * 3 + 1], plain[i * 3 + 2]];
     const v = sampleOf[i];
-    const o = v >= 0 ? shaper.outerSample(v) : shaper.outerPoint(p);
-    positions[i * 3] = o[0]; positions[i * 3 + 1] = o[1]; positions[i * 3 + 2] = o[2];
+    if (v >= 0) {
+      const o = shaper.outerSample(v);
+      positions[i * 3] = o[0]; positions[i * 3 + 1] = o[1]; positions[i * 3 + 2] = o[2];
+      if (hollow) {
+        const q = shaper.innerSample(v);
+        positions[(P + i) * 3] = q[0]; positions[(P + i) * 3 + 1] = q[1]; positions[(P + i) * 3 + 2] = q[2];
+      }
+      continue;
+    }
+    // Between samples: read on each skin along its ray, from the triangle
+    // a neighbour's look found (both skins share the field's triangles).
+    const [dx, dy, dz] = dirOf(i);
+    const ro = shaper.outer.exit(dx, dy, dz, near[i]);
+    near[i] = shaper.outer.last;
+    positions[i * 3] = dx * ro; positions[i * 3 + 1] = dy * ro; positions[i * 3 + 2] = dz * ro;
     if (hollow) {
-      const q = v >= 0 ? shaper.innerSample(v) : shaper.innerPoint(p);
-      positions[(P + i) * 3] = q[0]; positions[(P + i) * 3 + 1] = q[1]; positions[(P + i) * 3 + 2] = q[2];
+      const ri = shaper.inner.exit(dx, dy, dz, near[i]);
+      positions[(P + i) * 3] = dx * ri; positions[(P + i) * 3 + 1] = dy * ri; positions[(P + i) * 3 + 2] = dz * ri;
     }
   }
   const wall = hollow ? holdWall(positions, P, tris, wallMm) : null;
@@ -684,15 +751,24 @@ function holdWall(positions, P, tris, wallMm) {
       if (seen[t] !== stamp) { seen[t] = stamp; queue[tail++] = t; }
     }
     const { cx, cy, cz, cr } = ball;
+    /** True when triangle u's sphere comes nearer than `limit`. */
+    const within = (u, limit) => {
+      const ex = cx[u] - px, ey = cy[u] - py, ez = cz[u] - pz, reach = limit + cr[u];
+      return ex * ex + ey * ey + ez * ez < reach * reach;
+    };
     while (head < tail) {
       const t = queue[head++];
+      // (A triangle queued before a nearer place was found may no longer matter.)
+      if (bt >= 0 && !within(t, best)) continue;
       closest(px, py, pz, positions, (to + tris[t * 3]) * 3, (to + tris[t * 3 + 1]) * 3, (to + tris[t * 3 + 2]) * 3, q);
-      const d = Math.hypot(q[0] - px, q[1] - py, q[2] - pz);
+      const qx = q[0] - px, qy = q[1] - py, qz = q[2] - pz;
+      const d = Math.sqrt(qx * qx + qy * qy + qz * qz);
       if (d < best) { best = d; bx = q[0]; by = q[1]; bz = q[2]; bt = t; }
+      const limit = best < wallMm ? best : wallMm;
       for (let e = 0; e < 3; e++) {
         const u = adj[t * 3 + e];
         if (u < 0 || seen[u] === stamp) continue;
-        if (Math.hypot(cx[u] - px, cy[u] - py, cz[u] - pz) - cr[u] < Math.min(best, wallMm)) { seen[u] = stamp; queue[tail++] = u; }
+        if (within(u, limit)) { seen[u] = stamp; queue[tail++] = u; }
       }
     }
     return { d: best, bx, by, bz, bt, px, py, pz };

@@ -59,6 +59,87 @@ const KEY = 2 ** 21;
 const keyOf = (a, b) => (a < b ? a * KEY + b : b * KEY + a);
 
 /**
+ * Keys `keyOf` makes → whole numbers, by open addressing in typed arrays: a
+ * Map at a hundred thousand edges spends most of a field's build hashing.
+ * `firstKeys` are the keys in the order first set (as a Map iterates them,
+ * so long as nothing was deleted yet).
+ */
+export class PairMap {
+  constructor(expected = 16) {
+    let cap = 16;
+    while (cap < expected * 2) cap *= 2;
+    this.keys = new Float64Array(cap).fill(-1);
+    this.vals = new Int32Array(cap);
+    this.used = 0;
+    this.firstKeys = [];
+  }
+
+  slotOf(k) {
+    // The key's low 32 bits and the rest (exact for whole keys under 2⁵³; fieldshell.js's reach 2⁵²).
+    return (Math.imul(k | 0, 0x9e3779b1) ^ Math.imul(((k / 4294967296) | 0) + 0x632be5ab, 0x85ebca77)) >>> 0;
+  }
+
+  /** Where k is (−1: absent). Empty slots hold −1, deleted ones −2. */
+  find(k) {
+    const { keys } = this, mask = keys.length - 1;
+    let i = this.slotOf(k) & mask;
+    for (;;) {
+      const x = keys[i];
+      if (x === k) return i;
+      if (x === -1) return -1;
+      i = (i + 1) & mask;
+    }
+  }
+
+  get(k) {
+    const i = this.find(k);
+    return i < 0 ? undefined : this.vals[i];
+  }
+
+  has(k) {
+    return this.find(k) >= 0;
+  }
+
+  set(k, v) {
+    const at = this.find(k);
+    if (at >= 0) {
+      this.vals[at] = v;
+      return;
+    }
+    if ((this.used + 1) * 2 > this.keys.length) this.grow();
+    const { keys } = this, mask = keys.length - 1;
+    let i = this.slotOf(k) & mask;
+    while (keys[i] >= 0) i = (i + 1) & mask;
+    if (keys[i] === -1) this.used++;
+    keys[i] = k;
+    this.vals[i] = v;
+    this.firstKeys.push(k);
+  }
+
+  delete(k) {
+    const i = this.find(k);
+    if (i >= 0) this.keys[i] = -2;
+  }
+
+  grow() {
+    const oldKeys = this.keys, oldVals = this.vals;
+    this.keys = new Float64Array(oldKeys.length * 2).fill(-1);
+    this.vals = new Int32Array(oldKeys.length * 2);
+    this.used = 0;
+    const mask = this.keys.length - 1;
+    for (let j = 0; j < oldKeys.length; j++) {
+      const k = oldKeys[j];
+      if (k < 0) continue;
+      let i = this.slotOf(k) & mask;
+      while (this.keys[i] !== -1) i = (i + 1) & mask;
+      this.keys[i] = k;
+      this.vals[i] = oldVals[j];
+      this.used++;
+    }
+  }
+}
+
+/**
  * The solid's surface as triangles with no edge longer than `edgeMm`.
  *
  * Faces are fanned from their area centroid (convex faces) or triangulated
@@ -153,8 +234,7 @@ function refine(skeleton, edgeMm, sizing = null) {
   }
 
   // Edges: the (at most two) triangles beside each, by key.
-  /** @type {Map<number, number>} */
-  const slot = new Map();
+  const slot = new PairMap(F.length * 2);
   const s1 = [], s2 = [];
   const addTri = (a, b, t) => {
     const k = keyOf(a, b);
@@ -177,7 +257,7 @@ function refine(skeleton, edgeMm, sizing = null) {
     addTri(T[t * 3 + 1], T[t * 3 + 2], t);
     addTri(T[t * 3 + 2], T[t * 3], t);
   }
-  for (const [, at] of slot) if (s2[at] === -1) throw new Error("field: the solid's surface is not closed");
+  for (const k of slot.firstKeys) if (s2[slot.get(k)] === -1) throw new Error("field: the solid's surface is not closed");
 
   const len2 = (a, b) => {
     const x = P[a * 3] - P[b * 3], y = P[a * 3 + 1] - P[b * 3 + 1], z = P[a * 3 + 2] - P[b * 3 + 2];
@@ -226,7 +306,7 @@ function refine(skeleton, edgeMm, sizing = null) {
     }
     return top;
   };
-  for (const [k] of slot) push(Math.floor(k / KEY), k % KEY);
+  for (const k of slot.firstKeys) push(Math.floor(k / KEY), k % KEY);
 
   while (hl.length) {
     const [a, b] = pop();
@@ -281,8 +361,7 @@ function refine(skeleton, edgeMm, sizing = null) {
  */
 function delaunayFlips(X, T, group) {
   const nT = T.length / 3;
-  /** @type {Map<number, number>} */
-  const slot = new Map();
+  const slot = new PairMap(nT * 2);
   const s1 = [], s2 = [];
   const addTri = (a, b, t) => {
     const k = keyOf(a, b);
@@ -310,8 +389,7 @@ function delaunayFlips(X, T, group) {
     const cr = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
     return (ux * vx + uy * vy + uz * vz) / cr;
   };
-  const queue = [];
-  for (const [k] of slot) queue.push(k);
+  const queue = slot.firstKeys.slice();
   let flips = 0;
   const flipCap = 20 * nT;
   for (let head = 0; head < queue.length && flips < flipCap; head++) {
@@ -402,8 +480,7 @@ export function radiusField(skeleton, { edgeMm = FIELD_EDGE_MM, metric = "sphere
   // Lumped mass, cotangent weights per edge, and the mean radius over
   // directions (each triangle's solid angle shared by its corners).
   const mass = new Float64Array(V);
-  /** @type {Map<number, number>} */
-  const edgeAt = new Map();
+  const edgeAt = new PairMap(T * 2);
   const eA = [], eB = [], eW = [];
   let omegaSum = 0, rOmega = 0;
   // Cotangents on the solid's surface, or on the sphere of directions.

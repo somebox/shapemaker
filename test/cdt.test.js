@@ -3,7 +3,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { constrainedTriangles } from "../src/geom/cdt.js";
+import { constrainedTriangles, triangulation } from "../src/geom/cdt.js";
 
 /** A square outline of side 2s with k points a side, then a hole, then points inside: xy, segments, and the area to cover. */
 function frame(k, seed, { hole = true, extra = 300 } = {}) {
@@ -96,6 +96,30 @@ describe("constrained triangles", () => {
     const { sum, least } = areaOf(xy, T);
     assert.ok(Math.abs(sum - 16) < 1e-12 && least > 0);
     assert.ok(!Array.from(T).includes(5));
+  });
+
+  it("takes points afterwards: inside, and on a segment, which it splits", () => {
+    const { xy, segs, area } = frame(12, 5);
+    const tri = triangulation(xy, segs, { check: true });
+    const n = xy.length / 2;
+    const all = Array.from(xy);
+    // A point inside, and the middles of a side's segment and of the hole's.
+    const added = [[3, -7], [(xy[segs[0] * 2] + xy[segs[1] * 2]) / 2, (xy[segs[0] * 2 + 1] + xy[segs[1] * 2 + 1]) / 2]];
+    const h = segs.length - 2;
+    added.push([(xy[segs[h] * 2] + xy[segs[h + 1] * 2]) / 2, (xy[segs[h] * 2 + 1] + xy[segs[h + 1] * 2 + 1]) / 2]);
+    for (const [x, y] of added) {
+      const k = tri.insert(x, y);
+      assert.ok(k >= n + 3, "a new point is numbered after the three extra ones");
+      while (all.length < k * 2) all.push(NaN, NaN);
+      all[k * 2] = x;
+      all[k * 2 + 1] = y;
+    }
+    const T = tri.triangles();
+    const { sum, least } = areaOf(all, T);
+    assert.ok(Math.abs(sum - area) < 1e-9 * area && least > 0);
+    // The split segments' halves are edges: the region keeps its outline.
+    const used = new Set(T);
+    assert.ok(used.has(n + 3) && used.has(n + 4) && used.has(n + 5));
   });
 
   it("recovers a segment that crosses many Delaunay edges", () => {
