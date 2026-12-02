@@ -298,7 +298,13 @@ displacement:
   where four or more planes meet without one: the icosidodecahedron keeps
   1.40–1.54 mm, as under Scaled, and spike valleys reach about 1.8× the
   wall. Corners joined by an edge shorter than 5% of the smallest inradius
-  move together, so Distort's split corners don't fold. Edge, strip and cap
+  move together, so Distort's split corners don't fold. That needs one
+  move that keeps the wall from every face plane the joined corners touch.
+  On a dense shape there may be none: at Subdivide Twice 95% of a globe's
+  edges are that short, its corners join into one group around the whole
+  shape, and for planes facing every way the nearest move is no move at
+  all. A group with no such move does not move together; each of its
+  corners takes its own move. Edge, strip and cap
   points blend their corners' moves; face-interior points (closed-face
   centres, opening rings) use mean value coordinates over the face corners.
   The wall limit is where an inner edge would shrink below 10% of its length.
@@ -321,7 +327,13 @@ displacement:
   steep neighbours. So the wall limit is also where a face would keep less
   than 1% of its area, seen along its own normal (a tenth of its size each
   way; a face that shrinks evenly reaches both limits at the same wall). A
-  wall past either limit is refused. Slivers move together only from some
+  wall past either limit is refused. Neither limit sees a corner that does
+  not move, so every corner must also keep at least half the wall from
+  each of its face planes, or Even walls are refused outright and Scaled
+  walls are offered. (On a shape star-shaped about the centre a corner
+  with its own move keeps the whole wall, less a fraction of a percent
+  where two of its planes are all but parallel; only a group of corners
+  moved together can fall short.) Slivers move together only from some
   wall on, so the corner moves, and both limits with them, can change with
   the wall. The Wall slider stops at 90% of the first wall that would be
   refused, each wall tried with the moves it is built with. A refused wall

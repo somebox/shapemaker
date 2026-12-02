@@ -150,6 +150,25 @@ onward every release gets a full entry here, and breaking changes to the
   - The 2 still failing are the Even-wall fault above. It also lets 3 more
     states build with walls hundredths of a millimetre thick, as 3 others
     already did.
+- **Even walls on dense globes no longer put the inner surface on the
+  outer one**: the Even-wall fault the two entries above leave failing. On
+  a Globe or Twisted globe at Subdivide Twice nearly every edge is shorter
+  than the length under which Even walls move an edge's two corners
+  together, so the corners joined into one group around the whole shape.
+  No single move keeps the wall from faces that point every way, and the
+  nearest fit was no move at all. The build failed, or built with almost
+  no wall, and the Wall slider went to some 10¹⁴ mm. Such a group no
+  longer moves together; each of its corners takes its own move. A Twisted
+  globe with Truncate 40 at Subdivide Twice now builds at 2.4 mm with the
+  wall within 0.1% everywhere, and the slider stops at 8.2 mm. With
+  Distort or a light Truncate as well, the corners those leave close
+  together now fold early, and such a shape is refused beyond a wall of 0
+  to 3.5 mm (4 to 15 mm at Subdivide None). As a check, a wall that
+  leaves any corner less than half of it is refused, with Scaled walls
+  offered. In a sweep of 600 random states under Even walls, no shape that
+  built with its wall changes, nor does its Wall slider. 6 that built with
+  almost no wall and 4 that failed are now refused with a message. The 5
+  that still fail all have Smooth on, and none is this fault.
 - **The smallest opening is measured on the opening as it is built**: the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
