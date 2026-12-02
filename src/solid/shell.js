@@ -259,6 +259,15 @@ export function buildShell(skeleton, opts) {
   if (even) {
     const plain = cornerOffsets(skeleton, frames);
     const fit = evenWallFit(skeleton, frames, wallMm, plain);
+    if (fit.cause === "corner") {
+      // No wall at all fits: a corner keeps under half of any wall.
+      throw validationError(
+        "solid",
+        "wallMode",
+        "Even walls don't fit this shape — some corners would keep less than half the wall. Use Scaled walls",
+        { clampTo: "scaled" },
+      );
+    }
     if (!fit.ok) {
       // Offer the wall the Wall slider stops at, and name the wall from
       // which walls are refused, with its cause. The limit this wall ran

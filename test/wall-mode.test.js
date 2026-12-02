@@ -664,6 +664,55 @@ describe("wallMode", () => {
     assert.equal(evenWallFit(skeleton, frames, wall, plain).ok, true);
   });
 
+  it("does not move as one a short-edge cluster no move fits", () => {
+    // At Subdivide Twice 95% of a globe's edges are under 5% of the
+    // inradius. Their corners chained into one cluster around the shape,
+    // the nearest fit for planes facing every way was no move at all, and
+    // the inner surface lay on the outer one: compile threw "degenerate
+    // triangle", and the Wall slider stopped at ~2.5e14 mm.
+    const { skeleton } = compileShape({
+      base: "twistedglobe", seed: 4875, truncate: 40, subdiv: 2, wallMm: 2.4, wallMode: "even",
+    });
+    const frames = faceFrames(skeleton);
+    const plain = cornerOffsets(skeleton, frames);
+    const kept = offsetWallRange(skeleton, frames, plain);
+    assert.ok(kept.min > 0.999 && kept.max < 1.01, `wall kept ${kept.min}–${kept.max}`);
+    assert.equal(evenWallFit(skeleton, frames, 2.4, plain).ok, true);
+  });
+
+  it("builds a dense globe at Subdivide Twice with its wall, and offers a wall that holds", () => {
+    const state = {
+      base: "globe", seed: 844, truncate: 40, subdiv: 2, wallMm: 2.4, borderFraction: 0.2,
+      filletMm: 1.5, edgeDiv: 4, wallMode: "even",
+    };
+    const r = compile(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.ok(r.metrics.wallMm.min >= 2.4 - 1e-5, "never thinner than the wall");
+    const ceiling = r.metrics.limits.wallMmMax;
+    assert.ok(ceiling > 2.4 && ceiling < 20, `Wall slider stops at ${ceiling} mm`);
+    const frames = faceFrames(r.skeleton);
+    assert.equal(evenWallFit(r.skeleton, frames, ceiling).ok, true);
+  });
+
+  it("refuses every wall when offsets leave a corner without half of it", () => {
+    // Offsets that move nothing shrink no edge and flip no face, so neither
+    // limit refused them. That is how the chained clusters above got built.
+    const { skeleton } = compileShape({ base: "cube", wallMode: "even" });
+    const frames = faceFrames(skeleton);
+    const still = new Float64Array(skeleton.positions.length);
+    const fit = evenWallFit(skeleton, frames, 1, still);
+    assert.equal(fit.ok, false);
+    assert.equal(fit.cause, "corner");
+    assert.equal(fit.limit, 0);
+    assert.equal(evenWallCeiling(skeleton, frames, still), 0);
+    // Half a wall short at one corner is enough.
+    const plain = cornerOffsets(skeleton, frames);
+    const half = plain.slice();
+    for (let c = 0; c < 3; c++) half[c] *= 0.49;
+    assert.equal(evenWallFit(skeleton, frames, 1, half).cause, "corner");
+    assert.equal(evenWallFit(skeleton, frames, 1, plain).ok, true);
+  });
+
   it("keeps the wall ceiling per shape, by content", () => {
     // Every rebuild asks for it, on a new skeleton object each time.
     const state = { wallMode: "even", depth: "hollow", openings: false };
