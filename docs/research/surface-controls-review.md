@@ -1459,11 +1459,11 @@ a few moves of the slider, is past that.
 - **Taken: the speed work of 14.1.** The slider's p95 on Normal is
   392 ms, within 9.3.6. Over 0.5 s remain the dimpled icosidodecahedron
   (0.73 s) and the spiked icosahedron (0.53 s) at Smooth 10.
-- **Taken, open for the owner: the sag floor of 14.2.** It trades a fold
-  measure that reads 2 to 6° worse at sharp tips at Smooth 10, which
+- **Decided (2026-12-02): the sag floor of 14.2 stays.** It trades a
+  fold measure that reads 2 to 6° worse at sharp tips at Smooth 10, which
   does not show close up, for 15 to 25 % of the time and 40 % of the
-  triangles on the heaviest builds. Setting it to 0 in
-  `src/solid/fieldshell.js` (`splitSagLeast`) undoes it.
+  triangles on the heaviest builds; the owner took that trade. Setting
+  it to 0 in `src/solid/fieldshell.js` (`splitSagLeast`) undoes it.
 - **Where the rest goes**, on the slowest build (0.77 s): the refined
   field and its solve 240 ms, the inner skin 90, the layout, the wall
   check and the mesh's own checks the rest. Not tried yet: starting the
