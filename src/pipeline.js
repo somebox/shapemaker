@@ -222,10 +222,11 @@ function createPipeline() {
    * on: the shape's own faces, with their corners where they were before
    * Smooth moved them, so each sub-face lies flat in the face it was cut
    * from. Null where the shell is laid out on the shape itself: no
-   * Subdivide or no Smooth, or Through sides (cut from flat facets still).
+   * Subdivide or no Smooth, or Through sides (cut from flat facets still;
+   * the radius field turns them Tapered, decision 2).
    */
   const layoutOf = (base, state) => {
-    const through = (state.openings ?? DEFAULT_STATE.openings) &&
+    const through = state.smoothEngine !== "field" && (state.openings ?? DEFAULT_STATE.openings) &&
       (state.openingAxis ?? DEFAULT_STATE.openingAxis) === "through";
     if (!((state.subdiv ?? 0) > 0 && (state.soften ?? 0) > 0) || through) return null;
     const shape = unit(base, state).skeleton;

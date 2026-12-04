@@ -544,6 +544,13 @@ export function radiusField(skeleton, { edgeMm = FIELD_EDGE_MM, metric = "sphere
     nodeR0[node[i]] += mass[i] * r0[i];
   }
   for (let n = 0; n < nodes; n++) nodeR0[n] /= nodeMass[n];
+  // A sample on no triangle (a corner of the skeleton on no face: Jitter
+  // can leave a point inside the hull) keeps its radius, out of the solve.
+  for (let i = 0; i < V; i++) {
+    if (nodeMass[node[i]] > 0) continue;
+    nodeMass[node[i]] = 1;
+    nodeR0[node[i]] = r0[i];
+  }
   const rowStart = new Int32Array(nodes + 1);
   for (let e = 0; e < E; e++) {
     rowStart[eA[e] + 1]++;

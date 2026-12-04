@@ -20,7 +20,11 @@
  *   too thin;
  * - shell-layout.png: the field's two layouts close up (rings round each
  *   face, and the field's own samples, section 12), shaded and with every
- *   edge drawn.
+ *   edge drawn;
+ * - shell-slice.png: the 20 designs of the slice (scripts/lib/sweep.mjs,
+ *   section 15) whole at Smooth 40, each as its own state has it: today's
+ *   and the field's side by side, four designs a row, each drawn to the
+ *   same width. A design an engine refuses is left blank.
  *
  * The field's shells are laid out the default way (on its samples, section
  * 12); the pictures of section 11 were made with the rings layout, before
@@ -29,7 +33,7 @@
  * The outer skin is drawn in the engine's colour, the inner skin darker and
  * the rims lighter.
  *
- * Usage: node scripts/shell-pictures.mjs [--out=docs/research/images] [--only=vs,closeups,sections,cutaways,borders,layout]
+ * Usage: node scripts/shell-pictures.mjs [--out=docs/research/images] [--only=vs,closeups,sections,cutaways,borders,layout,slice]
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,10 +42,15 @@ import { fitCamera, renderPng, sheet } from "./lib/render3d.mjs";
 import { faceFrames } from "../src/faceframe.js";
 import { SHAPES, SIZE_MM, skeletonOf, todayForm } from "./lib/field-bench.mjs";
 import { buildFor, classify, classifyForm, classifyPlain, skinsFor } from "./lib/shell-bench.mjs";
+import { SLICE } from "./lib/sweep.mjs";
+import { runPipeline, clearPipelineCache } from "../src/pipeline.js";
+import { DEFAULT_STATE, normalizeState } from "../src/schema.js";
+import { clearFieldCache } from "../src/solid/fieldshaper.js";
+import { loadCsg } from "../src/solid/csg.js";
 
 const { flags } = parseArgs(process.argv.slice(2));
 const out = flags.out ?? "docs/research/images";
-const only = String(flags.only ?? "vs,closeups,sections,cutaways,borders,layout").split(",");
+const only = String(flags.only ?? "vs,closeups,sections,cutaways,borders,layout,slice").split(",");
 const shapeById = (id) => SHAPES.find((s) => s.id === id);
 
 const VIEW = [1.0, -1.7, 0.85];
@@ -322,4 +331,54 @@ if (only.includes("layout")) {
     process.stderr.write(`layout: ${id}\n`);
   }
   writeFileSync(join(out, "shell-layout.png"), sheet(rows, size));
+}
+
+if (only.includes("slice")) {
+  // (Today's Through sides with Break out cut with mesh booleans.)
+  await loadCsg();
+  // A design as its own state has it, whole, at Size; null if refused. Its
+  // triangles shaded by which way they face: out (outer skin), in (inner
+  // skin), across (rims), the same for both engines.
+  const designShell = (state, engine) => {
+    clearPipelineCache();
+    clearFieldCache();
+    let solid;
+    try {
+      solid = runPipeline(engine === "field" ? { ...state, smoothEngine: "field" } : state).solid;
+    } catch (err) {
+      if (err?.validation) return null;
+      throw err;
+    }
+    const mesh = solid.mesh, P = mesh.positions64, I = mesh.indices;
+    const tk = new Uint8Array(I.length / 3);
+    for (let t = 0; t < tk.length; t++) {
+      const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+      const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const mx = P[a] + P[b] + P[c], my = P[a + 1] + P[b + 1] + P[c + 1], mz = P[a + 2] + P[b + 2] + P[c + 2];
+      const cos = (nx * mx + ny * my + nz * mz) / (Math.hypot(nx, ny, nz) * Math.hypot(mx, my, mz) || 1);
+      tk[t] = cos > 0.5 ? 0 : cos < -0.5 ? 1 : 2;
+    }
+    let reach = 0;
+    for (let i = 0; i < P.length; i += 3) reach = Math.max(reach, Math.hypot(P[i], P[i + 1], P[i + 2]));
+    return { mesh, tk, color: engine === "field" ? FIELD : TODAY, k: SIZE_MM / 2 / reach };
+  };
+  const size = 200;
+  const rows = [];
+  let row = [];
+  for (const d of SLICE) {
+    const state = normalizeState({ ...DEFAULT_STATE, ...d.state, soften: 40 });
+    for (const engine of ["form", "field"]) {
+      const sh = designShell(state, engine);
+      row.push(sh ? tile(sceneOf(sh), wholeCam(), size) : null);
+    }
+    if (row.length === 8) {
+      rows.push(row);
+      row = [];
+    }
+    process.stderr.write(`slice: ${d.id}\n`);
+  }
+  if (row.length) rows.push(row);
+  writeFileSync(join(out, "shell-slice.png"), sheet(rows, size));
 }

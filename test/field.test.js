@@ -86,6 +86,20 @@ describe("radius field", () => {
     assert.ok(residual < 1e-10 && iterations < 1000, `${iterations} iterations, residual ${residual}`);
   });
 
+  it("leaves a corner on no face out of the solve", () => {
+    // Jitter can leave a point inside the hull: a corner of the skeleton
+    // on no face (r1-86 of the sweep, section 15).
+    const sk = solid("cube");
+    const p = Array.from(sk.positions);
+    const extra = p.length / 3;
+    p.push(p[0] * 0.9, p[1] * 0.9, p[2] * 0.9);
+    const f = radiusField({ ...sk, positions: Float64Array.from(p) }, { edgeMm: 6 });
+    const { r, residual } = softenRadius(f, 0.5);
+    assert.ok(residual < 1e-10, `residual ${residual}`);
+    assert.ok(r.every(Number.isFinite));
+    assert.equal(r[extra], f.r0[extra]);
+  });
+
   it("gives the exact slope inside a face of the plain solid", () => {
     const f = radiusField(solid("cube"), { edgeMm: 6 });
     const { slope } = fieldGradient(f, f.positions);

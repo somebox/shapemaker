@@ -48,6 +48,8 @@ const OUTLINE_LEAST_MM = 0.01;
  * fillet's arc of 4.5 mm in chords of a third of 1.5 mm sags under 0.01 mm.
  */
 const OUTLINE_THIN = 0.33;
+/** But no fewer points than this on an opening's outline (if it had them). */
+const OUTLINE_LEAST_POINTS = 12;
 
 /** Edges shorter than this (mm) are not halved: Jitter's split corners leave edges of thousandths of a millimetre. */
 const SPLIT_LEAST_MM = 0.05;
@@ -271,13 +273,21 @@ export function fieldShell(skeleton, frames, shaper, opts) {
       // No nearer together than OUTLINE_THIN of the field's samples nearby
       // (the fillets' arcs come finer: their points would fan into slivers),
       // and no further apart than the samples.
-      const h0 = pts.map((p) => spacing(...to3(p[0], p[1])));
-      const thin = [pts[0]];
+      // An opening smaller than the samples keeps OUTLINE_LEAST_POINTS or so:
+      // thinned to two, it came back out and back on itself.
+      let perimeter = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], q = pts[(i + 1) % pts.length];
+        perimeter += Math.hypot(q[0] - p[0], q[1] - p[1]);
+      }
+      const keep = (i) => Math.min(OUTLINE_THIN * spacing(...to3(pts[i][0], pts[i][1])), perimeter / OUTLINE_LEAST_POINTS);
+      let thin = [pts[0]];
       for (let i = 1; i < pts.length; i++) {
         const q = thin[thin.length - 1], p = pts[i];
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= OUTLINE_THIN * h0[i]) thin.push(p);
+        if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= keep(i)) thin.push(p);
       }
-      while (thin.length > 3 && Math.hypot(thin[0][0] - thin[thin.length - 1][0], thin[0][1] - thin[thin.length - 1][1]) < OUTLINE_THIN * h0[0]) thin.pop();
+      while (thin.length > 3 && Math.hypot(thin[0][0] - thin[thin.length - 1][0], thin[0][1] - thin[thin.length - 1][1]) < keep(0)) thin.pop();
+      if (thin.length < 3) thin = pts;
       const dense = [];
       for (let i = 0; i < thin.length; i++) {
         const p = thin[i], q = thin[(i + 1) % thin.length];
@@ -595,6 +605,17 @@ export function fieldShell(skeleton, frames, shaper, opts) {
       const ri = shaper.inner.exit(dx, dy, dz, near[i]);
       positions[(P + i) * 3] = dx * ri; positions[(P + i) * 3 + 1] = dy * ri; positions[(P + i) * 3 + 2] = dz * ri;
     }
+  }
+  // Decision 3: the largest radius is the solid's. Read between samples
+  // near a sharp tip, the skin can rise a little over its largest sample
+  // (up to 0.1 mm in the sweeps, section 15): the shell is scaled back.
+  // (Over the points of its triangles: a corner of the skeleton on no face
+  // is a point of none.)
+  let most = 0;
+  for (const i of tris) most = Math.max(most, Math.hypot(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]));
+  if (most > shaper.outer.rMax) {
+    const k = shaper.outer.rMax / most;
+    for (let j = 0; j < positions.length; j++) positions[j] *= k;
   }
   const wall = hollow ? holdWall(positions, P, tris, wallMm) : null;
   const indices = [];

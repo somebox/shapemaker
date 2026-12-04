@@ -36,6 +36,45 @@ describe("field shell on the samples", () => {
     });
   }
 
+  // Openings smaller than the field's samples, from the random sweep
+  // (section 15): thinned to two points, their outlines came back out
+  // and back on themselves.
+  for (const [label, state] of [
+    ["r1-23", { base: "icosahedron", spike: 2.94, jitter: 11, jitterMode: "radial", subdivStyle: "grid", borderFraction: 0.2, wallMode: "scaled", soften: 15 }],
+    ["r1-106", { base: "globe", circumdiameterMm: 60, points: 36, seed: 73409, separation: 0.44, truncate: 42, jitterMode: "both", subdivStyle: "grid", borderFraction: 0.35, filletMm: 1.7, soften: 56 }],
+  ]) {
+    it(`keeps an opening smaller than the samples a polygon (${label})`, () => {
+      const solid = build({ edgeDiv: 10, ...state });
+      assert.ok(solid.info.watertight);
+      const open = solid.info.faceMetrics.filter((f) => !f.closed).length;
+      const { bodies, genus } = meshTopology(solid.mesh.indices, solid.mesh.positions64.length / 3);
+      assert.equal(bodies, 1);
+      assert.equal(genus, open - 1);
+    });
+  }
+
+  it("builds a jittered shape whose hull leaves corners on no face (r1-416)", () => {
+    // Jitter moves some of the twisted globe's points inside the hull: the
+    // skeleton keeps them, on no face; the field has them on no triangle.
+    for (const soften of [15, 100]) {
+      const solid = build({ base: "twistedglobe", seed: 76646, jitter: 19, jitterMode: "both", openings: false, soften });
+      assert.ok(solid.info.watertight);
+      assert.ok(solid.info.wall.min > 0.95 * DEFAULT_STATE.wallMm, JSON.stringify(solid.info.wall));
+      // At Size, over the points of its triangles (the corners on no face keep
+      // their own radius, and at 100 % stand over the softened surface).
+      const R = DEFAULT_STATE.circumdiameterMm / 2, Q = solid.mesh.positions64;
+      let reach = 0;
+      for (const v of solid.mesh.indices) reach = Math.max(reach, Math.hypot(Q[v * 3], Q[v * 3 + 1], Q[v * 3 + 2]));
+      assert.ok(Math.abs(reach - R) < 0.001, `${soften}: reach ${reach}`);
+    }
+  });
+
+  it("turns Through sides Tapered on a subdivided shape too, laid out on the samples", () => {
+    const solid = build({ base: "icosahedron", subdiv: 1, soften: 40, openingAxis: "through" });
+    assert.ok(!solid.info.formFallback);
+    assert.equal(solid.info.field.layout, "samples");
+  });
+
   it("keeps every opening the unsmoothed shell has, on a shape whose borders the field narrows", () => {
     const state = { base: "icosidodeca", spike: 0.6 };
     const plain = runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, ...state, soften: 0 }).solid;

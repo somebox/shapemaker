@@ -123,6 +123,10 @@ function skinGeometry(field) {
     const fill = vtStart.slice(0, V);
     for (let i = 0; i < tris.length; i++) vtList[fill[tris[i]]++] = Math.floor(i / 3);
   }
+  // A sample on no triangle is a corner of the skeleton on no face (Jitter
+  // can leave a point inside the hull): it is not on any skin.
+  const onSkin = new Uint8Array(V);
+  for (let i = 0; i < V; i++) onSkin[i] = vtStart[i + 1] > vtStart[i] ? 1 : 0;
   // Each triangle's own plane (the flat triangle of its directions), for
   // the Clough–Tocher interpolant (`cloughTocher`): a frame u1, u2 in it
   // with the first corner at the origin, the other two corners in that
@@ -163,7 +167,7 @@ function skinGeometry(field) {
           : (2 * l1 + l0 - 1) / (2 - 3 * l1 - 3 * l0);
     }
   }
-  const geo = { dirs, tris, adj, planes, flat, vtStart, vtList, count: V, seeds: null, walked: 0 };
+  const geo = { dirs, tris, adj, planes, flat, vtStart, vtList, onSkin, count: V, seeds: null, walked: 0 };
   // The cube map: each cell's centre found by walking from the last cell's triangle.
   const N = SEED_CELLS;
   const seeds = new Int32Array(6 * N * N);
@@ -317,13 +321,15 @@ function radialSkin(geo, r) {
   /** G's gradient at each sample, N / (N · X). */
   const grad = new Float64Array(V * 3);
   for (let i = 0; i < V; i++) {
+    // (One on no triangle takes its ray.)
+    if (!geo.onSkin[i]) { N[i * 3] = dirs[i * 3]; N[i * 3 + 1] = dirs[i * 3 + 1]; N[i * 3 + 2] = dirs[i * 3 + 2]; }
     const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]);
     N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l;
     const k = N[i * 3] * X[i * 3] + N[i * 3 + 1] * X[i * 3 + 1] + N[i * 3 + 2] * X[i * 3 + 2];
     grad[i * 3] = N[i * 3] / k; grad[i * 3 + 1] = N[i * 3 + 1] / k; grad[i * 3 + 2] = N[i * 3 + 2] / k;
   }
   let rMax = 0;
-  for (let i = 0; i < V; i++) rMax = Math.max(rMax, r[i]);
+  for (let i = 0; i < V; i++) if (geo.onSkin[i]) rMax = Math.max(rMax, r[i]);
   const g2 = (v, o, out) => {
     const gx = grad[v * 3], gy = grad[v * 3 + 1], gz = grad[v * 3 + 2];
     out[0] = gx * flat[o] + gy * flat[o + 1] + gz * flat[o + 2];
@@ -634,7 +640,7 @@ function innerSkin(outer, wallMm) {
   for (let i = 0; i < V; i++) place(i);
   // A sample's distance from the outer skin depends on that sample alone:
   // only the ones a pass moved are measured again.
-  let which = Int32Array.from({ length: V }, (_, i) => i);
+  let which = Int32Array.from({ length: V }, (_, i) => i).filter((i) => geo.onSkin[i]);
   const dist = new Float64Array(V);
   const aim = (1 + WALL_TOL) * wallMm;
   for (let pass = 0; pass <= WALL_PASSES && which.length; pass++) {
@@ -656,6 +662,7 @@ function innerSkin(outer, wallMm) {
   }
   let wallMinMm = Infinity, wallMaxMm = 0, thinnest = Infinity;
   for (let i = 0; i < V; i++) {
+    if (!geo.onSkin[i]) continue;
     wallMinMm = Math.min(wallMinMm, dist[i]);
     wallMaxMm = Math.max(wallMaxMm, dist[i]);
     thinnest = Math.min(thinnest, ri[i] / r[i]);
@@ -725,6 +732,7 @@ export function fieldSkins(skeleton, smoothFrac, rounds = [FOLD_DEG]) {
     // Decision 3: the largest radius is the solid's.
     let rMax = 0, r0Max = 0;
     for (let i = 0; i < soft.field.count; i++) {
+      if (!geo.onSkin[i]) continue;
       rMax = Math.max(rMax, soft.r[i]);
       r0Max = Math.max(r0Max, soft.field.r0[i]);
     }

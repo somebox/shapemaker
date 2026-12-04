@@ -331,7 +331,9 @@ export function crossingsOf(mesh, limit = 20) {
 export function reachOf(mesh) {
   const P = mesh.positions64;
   let m = 0;
-  for (let i = 0; i < P.length; i += 3) m = Math.max(m, Math.hypot(P[i], P[i + 1], P[i + 2]));
+  // (Over the points of its triangles: a corner of the skeleton on no face
+  // is a point of none.)
+  for (const v of mesh.indices) m = Math.max(m, Math.hypot(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]));
   return m;
 }
 
