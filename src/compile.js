@@ -11,9 +11,9 @@
 
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
-import { computeOrientation, defaultRestingFace, transformPoint } from "./orient.js";
+import { computeOrientation, defaultRestingFace } from "./orient.js";
 import { toMesh } from "./mesh.js";
-import { computeMetrics } from "./metrics.js";
+import { computeMetrics, shapeMeasures } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning } from "./limits.js";
 import { validateState } from "./validate.js";
 import { csgLoadError, csgReady, needsCsg } from "./solid/csg.js";
@@ -167,7 +167,7 @@ export function compileShape(partial = {}) {
 /**
  * The shape alone, ready to show: compileShape() plus its faces as a flat
  * mesh (one fan per face, faceId per triangle, so a face click still finds
- * its face), the resting orientation, its extents and limits. Cut and Fold
+ * its face), the resting orientation, its edge lengths, extents and limits. Cut and Fold
  * draw their own parts, so this is all the app builds for them.
  * @param {Partial<typeof DEFAULT_STATE>} [partial]
  */
@@ -184,17 +184,8 @@ export function compileShapeView(partial = {}) {
   });
   const mesh = toMesh(Float64Array.from(skeleton.positions), Uint32Array.from(indices), Uint32Array.from(faceId));
   const orientation = computeOrientation(skeleton, state.faceIndex);
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  const p = skeleton.positions;
-  for (let i = 0; i < p.length; i += 3) {
-    const q = transformPoint(orientation.matrix, p[i], p[i + 1], p[i + 2]);
-    for (let a = 0; a < 3; a++) {
-      lo[a] = Math.min(lo[a], q[a]);
-      hi[a] = Math.max(hi[a], q[a]);
-    }
-  }
-  const extentsMm = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-  return { ...shape, mesh, orientation, metrics: null, extentsMm, limits: limitsFor(skeleton, state) };
+  const { edgeMm, extentsMm } = shapeMeasures(skeleton, orientation.matrix);
+  return { ...shape, mesh, orientation, metrics: null, edgeMm, extentsMm, limits: limitsFor(skeleton, state) };
 }
 
 /**

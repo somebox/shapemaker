@@ -18,6 +18,8 @@ import {
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
+import { nearestFaceByNormal } from "./orient.js";
+import { toFaceFrame } from "./faceframe.js";
 import { el, isWideField } from "./controls.js";
 
 const STORE_KEY = "shapemaker.sheetMockup"; // old name kept: settings survive
@@ -46,8 +48,10 @@ function loadSettings() {
   } catch {
     /* private window, blocked storage or bad JSON: defaults */
   }
-  // Settings are remembered; the process isn't, so a visit starts in Print.
+  // Settings are remembered; the process isn't, so a visit starts in Print,
+  // and nor is Fold's net centre, a face of whatever shape was last open.
   const job = normalizeJob({ ...saved?.job, process: "print" });
+  job.fold.rootFace = -1;
   return { job, flat: false };
 }
 
@@ -103,14 +107,17 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     if (v === S.job.process) return;
     switchOverlays(S.job.process, v);
     S.job.process = v;
+    if (v === "print") {
+      // No sheet build may land in Print, and a failed Print build must not
+      // leave the parts on screen.
+      clearTimeout(buildTimer);
+      prod = null;
+      viewer.setAltModel(null);
+    }
     changed(false);
     // Print builds the shell, Cut and Fold the shape alone; the rebuild lays
     // the parts out again through onResult.
     onProcessChange();
-    if (v === "print") {
-      prod = null;
-      render();
-    }
   });
   buildRow.root.classList.add("sheet-build");
   buildRow.root.dataset.wide = "1";
@@ -466,17 +473,32 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     };
   }
 
+  /** The shape the net centre was picked on, to follow it through rebuilds. */
+  let shownSkel = null, shownBase = null;
+
   syncPanel();
   ui.setJob(S.job);
   return {
     /** Called after every rebuild of the model. */
     onResult() {
-      // A new shape with fewer faces drops a net centre it no longer has.
-      const faces = getLast()?.skeleton?.faces?.length ?? 0;
-      if (S.job.fold.rootFace >= faces) {
-        S.job.fold.rootFace = -1;
-        saveSettings(S);
+      // Fold's net centre follows its face: by its normal when the faces are
+      // renumbered (jitter, a finer split), and back to the resting face on a
+      // new base or when the face is gone.
+      const last = getLast(), skel = last?.skeleton;
+      const root = S.job.fold.rootFace;
+      if (root >= 0 && skel && shownSkel && skel !== shownSkel) {
+        let next = -1;
+        if (last.state.base === shownBase && root < shownSkel.faces.length) {
+          next = nearestFaceByNormal(skel, toFaceFrame(shownSkel, root).normal);
+        }
+        if (!(next >= 0 && next < skel.faces.length)) next = -1;
+        if (next !== root) {
+          S.job.fold.rootFace = next;
+          saveSettings(S);
+        }
       }
+      shownSkel = skel ?? null;
+      shownBase = last?.state?.base ?? null;
       if (S.job.process !== "print") scheduleBuild();
       syncPanel();
     },
@@ -510,6 +532,8 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       const { process } = normalizeJob(job);
       const merged = { ...job, process };
       for (const p of PROCESSES) if (p !== process && S.job[p]) merged[p] = { ...S.job[p], ...job?.[p] };
+      // A net centre belongs to the design that picked it: only the file's own.
+      if (merged.fold) merged.fold = { ...merged.fold, rootFace: job?.fold?.rootFace ?? -1 };
       const next = normalizeJob(merged);
       switchOverlays(S.job.process, next.process);
       S.job = next;

@@ -76,9 +76,14 @@ export function produce(shape, rawJob) {
   const base = { process: job.process, job, state: shape.state, skeleton: shape.skeleton };
   if (!shape.skeleton) return { ...base, ok: false, error: "No model to lay out" };
   if (job.process === "print") {
-    return shape.mesh
+    // compileShapeView() has a mesh too, but only of the bare faces.
+    return shape.mesh && shape.metrics
       ? { ...base, ok: true, compiled: shape, warnings: shape.validation.warnings.map((w) => w.message), fixes: [], weld: null }
       : { ...base, ok: false, error: "Print needs the compiled shell" };
+  }
+  const faces = shape.skeleton.faces.length;
+  if (job.process === "fold" && job.fold.rootFace >= faces) {
+    return { ...base, ok: false, error: `The net centre is face ${job.fold.rootFace}, and this shape has faces 0–${faces - 1}` };
   }
   try {
     const opts = sheetOptions(job, shape.state);

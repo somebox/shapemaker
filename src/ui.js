@@ -903,13 +903,17 @@ export function createPanel(panelEl, handlers) {
         updateFaceStepper(faceStepper, faceReadout, loc, families.length > 1);
       }
 
-      if (metrics) {
-        edgeMean = metrics.edgeMm.mean;
-        lastVolumeCm3 = metrics.volumeCm3;
+      // Cut and Fold build no shell: their edge lengths come with the shape.
+      const edgeMm = metrics?.edgeMm ?? result?.edgeMm;
+      if (edgeMm) {
+        edgeMean = edgeMm.mean;
         const edgeInput = inputs.get("edgeLengthMm");
         if (edgeInput && document.activeElement !== edgeInput) {
-          edgeInput.value = fmtInput(metrics.edgeMm.mean);
+          edgeInput.value = fmtInput(edgeMm.mean);
         }
+      }
+      if (metrics) {
+        lastVolumeCm3 = metrics.volumeCm3;
         updateMassReadout();
         const problems = validation?.warnings ?? [];
         printStatus = {

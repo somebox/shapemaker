@@ -77,11 +77,37 @@ describe("compileShapeView", () => {
     for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 10, `${a} vs ${b}`);
   });
 
-  it("builds where only the printed shell fails, and fails where the shape does", () => {
+  it("measures its edges as compile() does", () => {
+    assert.deepEqual(compileShapeView(dodeca).edgeMm, compile(dodeca).metrics.edgeMm);
+  });
+
+  it("is no printed shell: Print won't make files from it", () => {
+    const r = produce(compileShapeView(dodeca), { process: "print" });
+    assert.equal(r.ok, false);
+  });
+
+    it("builds where only the printed shell fails, and fails where the shape does", () => {
     assert.equal(compileShapeView({ ...dodeca, wallMm: 0 }).validation.ok, true);
     const bad = compileShapeView({ base: "nothing" });
     assert.equal(bad.validation.ok, false);
     assert.equal(bad.mesh, null);
+  });
+});
+
+describe("history keeps the job", () => {
+  it("carries the job in hand and its saved baseline through Undo", () => {
+    const job = { process: "fold", fold: { join: "flaps" } }, cleanJob = { process: "cut" };
+    const payload = sessionHistoryPayload({ projectName: "a", cleanName: "a", cleanState: {}, depth: 1, production: null, job, cleanJob });
+    const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: payload });
+    assert.deepEqual(r.job, job);
+    assert.deepEqual(r.cleanJob, cleanJob);
+  });
+
+  it("falls back to the opened production for entries from before", () => {
+    const production = { process: "cut" };
+    const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: { shapemaker: true, projectName: "a", cleanName: "a", cleanState: {}, depth: 0, production } });
+    assert.deepEqual(r.job, production);
+    assert.equal(r.cleanJob, null);
   });
 });
 
@@ -95,7 +121,15 @@ describe("Fold's net centre", () => {
     assert.equal(normalizeJob({ fold: { rootFace: 2.5 } }).fold.rootFace, -1);
   });
 
-  it("is kept in a saved job only when picked", () => {
+  it("refuses a centre the shape doesn't have", () => {
+    const shape = compileShape(dodeca);
+    const r = produce(shape, { process: "fold", fold: { rootFace: 12 } });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /face 12.*0–11/);
+    assert.equal(produce(shape, { process: "fold", fold: { rootFace: 11 } }).ok, true);
+  });
+
+    it("is kept in a saved job only when picked", () => {
     assert.equal(serializeJob({ process: "cut" }).fold, undefined);
     assert.deepEqual(serializeJob({ process: "cut", fold: { rootFace: 3 } }).fold, { rootFace: 3 });
   });

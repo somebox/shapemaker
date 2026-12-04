@@ -4,6 +4,7 @@
  */
 
 import { compile, compileShapeView, limitsForState } from "./compile.js";
+import { shapeMeasures } from "./metrics.js";
 import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
 import { createPanel, normalizePatch } from "./ui.js";
@@ -88,6 +89,8 @@ let openedProduction = null;
 let sheetMode = null;
 /** The job as last saved or opened, so a job edit marks the project modified. */
 let cleanJob = null;
+/** Set while Open swaps the job: the entry being left keeps its own. */
+let swappingJob = false;
 
 /**
  * A clicked or stepped face: Print turns the model to rest on it, Fold
@@ -95,7 +98,10 @@ let cleanJob = null;
  * which has no face to choose, ignores it.
  */
 function pickFace(faceIndex) {
-  if (sheetMode?.takesFace()) sheetMode.pickFace(faceIndex);
+  // A Fold pick lays out the model on screen: not while the draft fails.
+  if (sheetMode?.takesFace()) {
+    if (draftValid) sheetMode.pickFace(faceIndex);
+  }
   else if (!sheetMode?.job()) applyPatch({ faceIndex }, true);
 }
 /** @type {{ a: object, b: object, planeZ: number, gapMm: number } | null} */
@@ -287,7 +293,7 @@ function viewCamera() {
 
 /** Print's files, fixed to the model and cut on screen. */
 function printFiles() {
-  if (!draftValid || !last?.mesh) return [];
+  if (!draftValid || !last?.metrics) return [];
   const prod = produce(last, { process: "print" });
   return pinnedArtifacts(prod, { split: splitActive ? splitData : null, view: viewCamera }).map((f) => ({
     ...f,
@@ -414,7 +420,10 @@ function openProjectText(text) {
 
 /** @param {ReturnType<typeof parseProject>} parsed */
 function openParsed(parsed) {
-  const check = parsed.ok ? compile(parsed.state) : null;
+  // Check the shape the way its own process builds it: a Cut or Fold
+  // project needs no printable shell.
+  const process = parsed.ok ? parsed.project.production?.process : null;
+  const check = parsed.ok ? (process === "cut" || process === "fold" ? compileShapeView : compile)(parsed.state) : null;
   const decision = classifyOpen({
     parseOk: parsed.ok,
     compileOk: Boolean(check?.validation?.ok),
@@ -447,11 +456,16 @@ function openParsed(parsed) {
   const prevClean = cleanState;
   const prevCleanName = cleanName;
   const prevProduction = openedProduction;
-  const prevJob = sheetMode?.job();
+  const prevJob = sheetMode?.savedJob() ?? null;
+  const prevCleanJob = cleanJob;
+  // The entry being left keeps the job in hand, so Undo comes back to it.
+  refreshHistoryPayload();
 
   projectName = parsed.project.name || "Untitled";
   openedProduction = parsed.project.production ?? null;
+  swappingJob = true;
   sheetMode?.setJob(openedProduction);
+  swappingJob = false;
   draft = normalizeState(parsed.state);
   const depthBefore = sessionPushDepth;
   regenerate({ forceFrame: true, commit: true });
@@ -477,6 +491,7 @@ function openParsed(parsed) {
   cleanState = prevClean;
   cleanName = prevCleanName;
   openedProduction = prevProduction;
+  cleanJob = prevCleanJob;
   sheetMode?.setJob(prevJob);
   updateProjectStatus();
 }
@@ -500,8 +515,12 @@ window.addEventListener("popstate", () => {
       cleanName = restored.cleanName;
       cleanState = normalizeState(restored.cleanState);
       const production = restored.production ?? null;
-      // Only across an Open: other entries leave the job as it was set.
-      if (JSON.stringify(production) !== JSON.stringify(openedProduction)) sheetMode?.setJob(production);
+      // Only across an Open: other entries leave the job as it was set. The
+      // entry brings back the job it was left with, and its saved baseline.
+      if (JSON.stringify(production) !== JSON.stringify(openedProduction)) {
+        sheetMode?.setJob(restored.job ?? production);
+        cleanJob = restored.cleanJob ?? sheetMode?.savedJob() ?? null;
+      }
       openedProduction = production;
     }
     regenerate({ forceFrame: false, fromHistory: true });
@@ -807,6 +826,8 @@ function regenerate({
         orientation,
         state: { ...next.state, faceIndex: mapped },
       };
+      // The shape alone was measured in compile's pose; this is another.
+      if (!next.metrics) stable.extentsMm = shapeMeasures(next.skeleton, orientation.matrix).extentsMm;
     }
   }
 
@@ -885,6 +906,8 @@ function writeUrl(hash, action) {
     cleanState,
     depth: sessionPushDepth,
     production: openedProduction,
+    job: sheetMode?.savedJob() ?? openedProduction,
+    cleanJob,
   });
   applyingHistory = true;
   if (action === "push") history.pushState(payload, "", url);
@@ -907,6 +930,8 @@ function refreshHistoryPayload() {
       cleanState,
       depth: sessionPushDepth,
       production: openedProduction,
+      job: sheetMode?.savedJob() ?? openedProduction,
+      cleanJob,
     }),
     "",
     location.href,
@@ -961,10 +986,12 @@ function fallbackCopy(url) {
     download: downloadBlob,
     printFiles,
     // Print builds the shell and Cut and Fold the shape alone: a switch rebuilds.
-    onProcessChange: () => {
-      if (draftValid || last) regenerate({ forceFrame: false, commit: false, fromHistory: true });
+    // Even after a failed build: the other process may build this draft.
+    onProcessChange: () => regenerate({ forceFrame: false, commit: false, fromHistory: true }),
+    onJobChange: () => {
+      if (!swappingJob) refreshHistoryPayload();
+      updateProjectStatus();
     },
-    onJobChange: () => updateProjectStatus(),
   });
   cleanJob = sheetMode.savedJob();
 }
