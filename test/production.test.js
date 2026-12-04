@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, compileShape, compileShapeView } from "../src/compile.js";
+import { followFace } from "../src/orient.js";
 import { DEFAULT_STATE, PRINT_KEYS } from "../src/schema.js";
 import { parseProject, serializeProjectV1 } from "../src/project-format.js";
 import { boardSvg } from "../src/sheet/index.js";
@@ -94,6 +95,20 @@ describe("compileShapeView", () => {
   });
 });
 
+describe("followFace", () => {
+  it("keeps the index when the shape is rebuilt unchanged", () => {
+    const a = compileShape(dodeca).skeleton, b = compileShape({ ...dodeca, openings: true }).skeleton;
+    for (let i = 0; i < a.faces.length; i++) assert.equal(followFace(a, i, b), i);
+  });
+
+  it("finds the face pointing the same way after a renumbering", () => {
+    const a = compileShape(dodeca).skeleton;
+    const order = [...a.faces.keys()].reverse();
+    const b = { ...a, faces: order.map((k) => a.faces[k]) };
+    for (let i = 0; i < a.faces.length; i++) assert.equal(order[followFace(a, i, b)], i);
+  });
+});
+
 describe("history keeps the job", () => {
   it("carries the job in hand and its saved baseline through Undo", () => {
     const job = { process: "fold", fold: { join: "flaps" } }, cleanJob = { process: "cut" };
@@ -107,7 +122,16 @@ describe("history keeps the job", () => {
     const production = { process: "cut" };
     const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: { shapemaker: true, projectName: "a", cleanName: "a", cleanState: {}, depth: 0, production } });
     assert.deepEqual(r.job, production);
+    assert.equal(r.cleanJob, undefined);
+    assert.equal(r.openId, undefined);
+  });
+
+  it("keeps a null job and baseline: Print with defaults, not a missing one", () => {
+    const payload = sessionHistoryPayload({ projectName: "a", cleanName: "a", cleanState: {}, depth: 1, production: { process: "cut" }, job: null, cleanJob: null, openId: 7 });
+    const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: payload });
+    assert.equal(r.job, null);
     assert.equal(r.cleanJob, null);
+    assert.equal(r.openId, 7);
   });
 });
 

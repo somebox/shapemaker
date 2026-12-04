@@ -26,8 +26,7 @@ import { hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
-import { computeOrientation, nearestFaceByNormal } from "./orient.js";
-import { toFaceFrame } from "./faceframe.js";
+import { computeOrientation, followFace } from "./orient.js";
 import { HEAVY_COMPILE_MS, predictedCompileMs } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
@@ -89,8 +88,12 @@ let openedProduction = null;
 let sheetMode = null;
 /** The job as last saved or opened, so a job edit marks the project modified. */
 let cleanJob = null;
-/** Set while Open swaps the job: the entry being left keeps its own. */
+/** Set while Open or Undo swaps the job: no entry takes it in passing. */
 let swappingJob = false;
+/** Counts Opens, so history knows which entries one separates. */
+// Seeded by the clock: entries from before a reload are another Open.
+let openCount = Date.now();
+let openId = openCount;
 
 /**
  * A clicked or stepped face: Print turns the model to rest on it, Fold
@@ -403,9 +406,16 @@ function applyStart(id) {
   const text = serializeProjectV1({
     name: start.name,
     state: start.state,
-    production: sheetMode?.job(),
+    // Fold's net centre was a face of the old shape.
+    production: withoutNetCentre(sheetMode?.job()),
   });
   openProjectText(text);
+}
+
+function withoutNetCentre(job) {
+  if (!job?.fold) return job;
+  const { rootFace: _, ...fold } = job.fold;
+  return { ...job, fold };
 }
 
 /**
@@ -414,7 +424,7 @@ function applyStart(id) {
  */
 function openProjectText(text) {
   const parsed = parseProject(text);
-  if (parsed.ok) whenCsgReady(parsed.state, () => openParsed(parsed));
+  if (parsed.ok) whenCsgReady(parsed.state, () => openParsed(parsed), parsed.project.production?.process ?? "print");
   else openParsed(parsed);
 }
 
@@ -461,7 +471,9 @@ function openParsed(parsed) {
   // The entry being left keeps the job in hand, so Undo comes back to it.
   refreshHistoryPayload();
 
+  const prevOpenId = openId;
   projectName = parsed.project.name || "Untitled";
+  openId = ++openCount;
   openedProduction = parsed.project.production ?? null;
   swappingJob = true;
   sheetMode?.setJob(openedProduction);
@@ -479,7 +491,7 @@ function openParsed(parsed) {
     cleanName = projectName;
     cleanJob = sheetMode?.savedJob() ?? null;
     // Same shape, another job: the URL didn't move, but Undo must still step back.
-    const jobOnly = sessionPushDepth === depthBefore && JSON.stringify(openedProduction) !== JSON.stringify(prevProduction);
+    const jobOnly = sessionPushDepth === depthBefore && JSON.stringify(sheetMode?.savedJob() ?? null) !== JSON.stringify(prevJob);
     if (jobOnly) writeUrl(encodeHash(last.state), "push");
     // regenerate pushed this entry before the baseline existed — rewrite it.
     else refreshHistoryPayload();
@@ -491,8 +503,11 @@ function openParsed(parsed) {
   cleanState = prevClean;
   cleanName = prevCleanName;
   openedProduction = prevProduction;
+  openId = prevOpenId;
   cleanJob = prevCleanJob;
+  swappingJob = true;
   sheetMode?.setJob(prevJob);
+  swappingJob = false;
   updateProjectStatus();
 }
 
@@ -507,6 +522,10 @@ window.addEventListener("popstate", () => {
     historyState: history.state,
   });
   if (!restored.ok) return;
+  // Across an Open the entry's own job decides what gets built.
+  const process = restored.openId !== undefined && restored.openId !== openId
+    ? restored.job?.process ?? "print"
+    : currentProcess();
   whenCsgReady(restored.draft, () => {
     liveHistoryEdit = false;
     draft = restored.draft;
@@ -517,15 +536,21 @@ window.addEventListener("popstate", () => {
       const production = restored.production ?? null;
       // Only across an Open: other entries leave the job as it was set. The
       // entry brings back the job it was left with, and its saved baseline.
-      if (JSON.stringify(production) !== JSON.stringify(openedProduction)) {
-        sheetMode?.setJob(restored.job ?? production);
-        cleanJob = restored.cleanJob ?? sheetMode?.savedJob() ?? null;
+      const acrossOpen = restored.openId !== undefined
+        ? restored.openId !== openId
+        : JSON.stringify(production) !== JSON.stringify(openedProduction);
+      if (acrossOpen) {
+        swappingJob = true;
+        sheetMode?.setJob(restored.job);
+        swappingJob = false;
+        cleanJob = restored.cleanJob !== undefined ? restored.cleanJob : sheetMode?.savedJob() ?? null;
       }
       openedProduction = production;
+      if (restored.openId !== undefined) openId = restored.openId;
     }
     regenerate({ forceFrame: false, fromHistory: true });
     updateProjectStatus();
-  });
+  }, process);
 });
 
 /**
@@ -563,7 +588,7 @@ function applyPatch(patch, commit) {
     return;
   }
   const prospective = { ...draft, ...normalized };
-  if (needsCsg(prospective) && !csgReady()) {
+  if (needsCsgFor(prospective) && !csgReady()) {
     csgWaiting = { patch: normalized, commit };
     whenCsgReady(prospective, () => {
       const { patch: merged, commit: anyCommit } = csgWaiting;
@@ -702,8 +727,18 @@ function deferBehindBadge(run) {
  * @param {object} state
  * @param {() => void} run
  */
-function whenCsgReady(state, run) {
-  if (!needsCsg(state) || csgReady()) {
+/** The process the app builds now: Cut and Fold need no shell. */
+function currentProcess() {
+  return sheetMode?.job()?.process ?? "print";
+}
+
+/** Only Print builds the shell, so only Print waits for Through's library. */
+function needsCsgFor(state, process = currentProcess()) {
+  return process === "print" && needsCsg(state);
+}
+
+function whenCsgReady(state, run, process = currentProcess()) {
+  if (!needsCsgFor(state, process) || csgReady()) {
     run();
     return;
   }
@@ -816,8 +851,7 @@ function regenerate({
     last.state.faceIndex >= 0 &&
     last.state.faceIndex < last.skeleton.faces.length
   ) {
-    const prevN = toFaceFrame(last.skeleton, last.state.faceIndex).normal;
-    const mapped = nearestFaceByNormal(next.skeleton, prevN);
+    const mapped = followFace(last.skeleton, last.state.faceIndex, next.skeleton);
     if (mapped !== next.state.faceIndex) {
       const orientation = computeOrientation(next.skeleton, mapped);
       // Limits and orientation-dependent metrics deliberately stay from compile.
@@ -906,8 +940,9 @@ function writeUrl(hash, action) {
     cleanState,
     depth: sessionPushDepth,
     production: openedProduction,
-    job: sheetMode?.savedJob() ?? openedProduction,
+    job: sheetMode ? sheetMode.savedJob() : openedProduction,
     cleanJob,
+    openId,
   });
   applyingHistory = true;
   if (action === "push") history.pushState(payload, "", url);
@@ -930,8 +965,9 @@ function refreshHistoryPayload() {
       cleanState,
       depth: sessionPushDepth,
       production: openedProduction,
-      job: sheetMode?.savedJob() ?? openedProduction,
+      job: sheetMode ? sheetMode.savedJob() : openedProduction,
       cleanJob,
+      openId,
     }),
     "",
     location.href,
@@ -986,8 +1022,10 @@ function fallbackCopy(url) {
     download: downloadBlob,
     printFiles,
     // Print builds the shell and Cut and Fold the shape alone: a switch rebuilds.
-    // Even after a failed build: the other process may build this draft.
-    onProcessChange: () => regenerate({ forceFrame: false, commit: false, fromHistory: true }),
+    // Even after a failed build: the other process may build this draft, and
+    // the URL takes it then. Print may need the Through library first.
+    onProcessChange: () => whenCsgReady(draft, () => regenerate({ forceFrame: false, commit: true })),
+    isDraftValid: () => draftValid,
     onJobChange: () => {
       if (!swappingJob) refreshHistoryPayload();
       updateProjectStatus();

@@ -18,8 +18,7 @@ import {
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
-import { nearestFaceByNormal } from "./orient.js";
-import { toFaceFrame } from "./faceframe.js";
+import { followFace } from "./orient.js";
 import { el, isWideField } from "./controls.js";
 
 const STORE_KEY = "shapemaker.sheetMockup"; // old name kept: settings survive
@@ -72,9 +71,10 @@ function saveSettings(s) {
  *   printFiles: () => object[],
  *   onProcessChange: () => void,
  *   onJobChange: () => void,
+ *   isDraftValid: () => boolean,
  * }} app
  */
-export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onProcessChange, onJobChange }) {
+export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onProcessChange, onJobChange, isDraftValid }) {
   const S = loadSettings();
   /** The latest production; null in Print. @type {any} */
   let prod = null;
@@ -225,6 +225,12 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       render();
       return;
     }
+    // The last good shape is still on screen, but its files aren't this draft's.
+    if (!isDraftValid()) {
+      prod = { ok: false, error: "Fix the shape to lay it out" };
+      render();
+      return;
+    }
     ui.setJobStatus({ headline: "laying out…", warnings: [], fixes: [], geometry: [] });
     buildTimer = setTimeout(build, 60);
   }
@@ -284,6 +290,9 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
   function assemblyModel(production) {
     const { solids } = assemblyOf(production);
     const linePts = [];
+    // A panel's part answers a face click with a face of that panel, so a
+    // click through an opening finds the panel behind it.
+    const panels = production.sheet?.extracted?.panels ?? [];
     const parts = solids.map((s) => {
       const positions = new Float32Array(s.tris.length * 9);
       let o = 0;
@@ -299,6 +308,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
         color: COLORS[s.tag] ?? COLORS.panel,
         opacity: s.tag === "tape" ? 0.8 : 1,
         key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : null,
+        faceId: s.panel != null ? panels.find((p) => p.id === s.panel)?.faces?.[0] ?? null : null,
       };
     });
     return { parts, lines: new Float32Array(linePts), lineColor: 0x3a2a1a };
@@ -489,7 +499,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       if (root >= 0 && skel && shownSkel && skel !== shownSkel) {
         let next = -1;
         if (last.state.base === shownBase && root < shownSkel.faces.length) {
-          next = nearestFaceByNormal(skel, toFaceFrame(shownSkel, root).normal);
+          next = followFace(shownSkel, root, skel);
         }
         if (!(next >= 0 && next < skel.faces.length)) next = -1;
         if (next !== root) {
@@ -537,6 +547,9 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       const next = normalizeJob(merged);
       switchOverlays(S.job.process, next.process);
       S.job = next;
+      // Another design: its net centre is a face of its own shape.
+      shownSkel = null;
+      shownBase = null;
       changed();
     },
   };

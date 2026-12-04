@@ -10,7 +10,7 @@
  * the Undo budget exactly instead of guessing from a counter).
  * @param {{ projectName: string, cleanName: string, cleanState: object, depth: number, production?: object | null }} args
  */
-export function sessionHistoryPayload({ projectName, cleanName, cleanState, depth, production = null, job = null, cleanJob = null }) {
+export function sessionHistoryPayload({ projectName, cleanName, cleanState, depth, production = null, job = null, cleanJob = null, openId = 0 }) {
   return {
     shapemaker: true,
     projectName,
@@ -21,6 +21,8 @@ export function sessionHistoryPayload({ projectName, cleanName, cleanState, dept
     // The job in hand at this entry, and as last saved or opened.
     job,
     cleanJob,
+    // Which Open this entry belongs to: Undo past one brings its job back.
+    openId,
   };
 }
 
@@ -59,7 +61,7 @@ export function depthAfterPopstate({ historyState, previousDepth }) {
  */
 export function restoreSessionFromPopstate({ decoded, historyState }) {
   if (!decoded.ok || !decoded.state) return { ok: false };
-  /** @type {{ ok: true, draft: object, projectName?: string, cleanName?: string, cleanState?: object, production?: object | null, job?: object | null, cleanJob?: object | null }} */
+  /** @type {{ ok: true, draft: object, projectName?: string, cleanName?: string, cleanState?: object, production?: object | null, job?: object | null, cleanJob?: object | null, openId?: number }} */
   const out = { ok: true, draft: decoded.state };
   if (
     historyState &&
@@ -73,8 +75,11 @@ export function restoreSessionFromPopstate({ decoded, historyState }) {
     out.cleanName = historyState.cleanName;
     out.cleanState = historyState.cleanState;
     out.production = historyState.production ?? null;
-    out.job = historyState.job ?? out.production;
-    out.cleanJob = historyState.cleanJob ?? null;
+    // null is Print with defaults, a job of its own; only entries written
+    // before jobs were kept lack the fields.
+    out.job = "job" in historyState ? historyState.job : out.production;
+    out.cleanJob = "cleanJob" in historyState ? historyState.cleanJob : undefined;
+    out.openId = Number.isInteger(historyState.openId) ? historyState.openId : undefined;
   }
   return out;
 }
