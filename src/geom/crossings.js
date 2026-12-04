@@ -20,7 +20,9 @@ const CLEAR = 1e-12;
  * through the interior of the other. Pairs come as [t, u] with t < u, in
  * order of t and then u. With a `limit` the scan stops once it has that
  * many: no more than `limit` pairs come back, and which ones is not fixed
- * when the mesh holds more.
+ * when the mesh holds more. A compiled mesh passed as it is gets its
+ * `positions` scanned: the float32 copy an STL holds. For the builder's
+ * own doubles pass `{ positions: mesh.positions64, indices: mesh.indices }`.
  * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number> }} mesh
  * @param {number} [limit=Infinity]  stop after this many pairs
  * @param {number} [own]  how many of the triangles, the first ones, are
@@ -28,9 +30,13 @@ const CLEAR = 1e-12;
  *   tested against those only: bystanders that may be crossed, known not
  *   to cross each other. They stay out of the tree, which is most of the
  *   work.
+ * @param {{ halving?: number }} [tally]  if given, `halving` is set to the
+ *   number of triangles the tree build passed over while halving its nodes:
+ *   under 9 n log2 n for n triangles in any order
  * @returns {[number, number][]}
  */
-export function selfIntersections(mesh, limit = Infinity, own = Infinity) {
+export function selfIntersections(mesh, limit = Infinity, own = Infinity, tally = null) {
+  if (tally) tally.halving = 0;
   // Own copies: one element type whatever the caller passes (float32 or
   // float64 positions, plain arrays), so the loops below stay fast.
   const P = new Float64Array(mesh.positions);
@@ -64,7 +70,7 @@ export function selfIntersections(mesh, limit = Infinity, own = Infinity) {
   const nodeBox = new Float64Array(cap * 6);
   const nodeRight = new Uint32Array(cap); // 0 marks a leaf
   const nodeStart = new Uint32Array(cap), nodeEnd = new Uint32Array(cap);
-  let nodes = 0;
+  let nodes = 0, halving = 0;
   const build = (start, end) => {
     const id = nodes++;
     nodeStart[id] = start;
@@ -99,7 +105,7 @@ export function selfIntersections(mesh, limit = Infinity, own = Infinity) {
     if (cy1 - cy0 > wide) { axis = 1; wide = cy1 - cy0; }
     if (cz1 - cz0 > wide) axis = 2;
     const half = (start + end) >> 1;
-    splitAt(order, mid, axis, start, end - 1, half);
+    halving += splitAt(order, mid, axis, start, end - 1, half);
     const left = build(start, half), right = build(half, end);
     nodeRight[id] = right;
     // The node's box holds its children's.
@@ -111,6 +117,7 @@ export function selfIntersections(mesh, limit = Infinity, own = Infinity) {
     return id;
   };
   build(0, inTree);
+  if (tally) tally.halving = halving;
 
   // The pairs of triangles under two leaves (or under one, taken with itself).
   const hits = [];
@@ -225,9 +232,25 @@ export function selfIntersections(mesh, limit = Infinity, own = Infinity) {
  * Reorder order[lo..hi] so that the triangle at k is the one a full sort by
  * centre along `axis` would put there, with none before it farther along
  * than any after it (Hoare's selection).
+ *
+ * Selection takes a few passes over the range in most orders, but one pass
+ * per handful of triangles in some: centres that rise and then fall, as
+ * round a ring, leave the middle pivot at the far end every time. So the
+ * passes have a budget of eight times the range, and when it is spent what
+ * is left is sorted.
+ *
+ * Returns the number of triangles passed over, counting those sorted once:
+ * no more than nine times the range.
  */
 function splitAt(order, mid, axis, lo, hi, k) {
+  const budget = 8 * (hi - lo + 1);
+  let passed = 0;
   while (lo < hi) {
+    passed += hi - lo + 1;
+    if (passed > budget) {
+      order.subarray(lo, hi + 1).sort((a, b) => mid[a * 3 + axis] - mid[b * 3 + axis]);
+      return passed;
+    }
     const pivot = mid[order[(lo + hi) >> 1] * 3 + axis];
     let i = lo, j = hi;
     while (i <= j) {
@@ -243,8 +266,9 @@ function splitAt(order, mid, axis, lo, hi, k) {
     }
     if (k <= j) hi = j;
     else if (k >= i) lo = i;
-    else return;
+    else break;
   }
+  return passed;
 }
 
 /** Whether an edge of triangle (a, b, c) passes through triangle (p, q, r), or one of its edges through (a, b, c). */

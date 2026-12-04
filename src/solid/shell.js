@@ -15,13 +15,13 @@
 import { selfIntersections } from "../geom/crossings.js";
 import { edgeInteriorFractions, edgeKey } from "../geom/edgesub.js";
 import { filletPolygon, insetScale } from "../geom/poly2.js";
-import { inscribedMomentEllipse, ellipsePolyline } from "../geom/ellipse.js";
+import { inscribedMomentEllipse, ellipseMinorAxis, ellipsePolyline } from "../geom/ellipse.js";
 import {
   radialSample, quadToTris, edgeClearances, rayToRing, straightRing, zipperBand,
 } from "../geom/annulus.js";
 import { edgeList, inradiusRange } from "../skeleton.js";
 import {
-  cornerOffsets, cornerOffsetsForWall, meanValueWeights, offsetWallLimit, offsetWallRange,
+  cornerOffsets, evenWallFit, evenWallLimits, meanValueWeights, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
 import { assertMeshInvariants, meshTopology, toMesh } from "../mesh.js";
@@ -39,9 +39,11 @@ import {
 /**
  * A hole generator works purely in face-local 2D. Adding `circle` or `mirror`
  * (v1.1) means adding one of these — the solidifier does not change.
+ * `minWidth` is the opening's narrowest width in mm, given where it is not
+ * the inset polygon's: the floor on openings is checked against it too.
  * @typedef {{
  *   generate: (faceCorners2d: Float64Array, borderFraction: number, filletMm: number, filletSegments?: number) =>
- *     { opening: Float64Array, radiusUsed: number }
+ *     { opening: Float64Array, radiusUsed: number, minWidth?: number }
  * }} OpeningGenerator
  */
 
@@ -62,7 +64,7 @@ export function filletSegmentsFor(edgeDiv) {
  * under Even, where each leans its own way, or as cutter contacts under
  * Through).
  */
-const OPENING_MIN_MM = 0.2;
+export const OPENING_MIN_MM = 0.2;
 
 /**
  * Inner flat a Normal opening keeps along every inner edge (about one
@@ -257,6 +259,9 @@ export const insetEllipse = {
     return {
       opening: ellipsePolyline(e, 1 - borderFraction, Math.max(64, filletSegments * 2)),
       radiusUsed: 0,
+      // The ellipse lies inside the inset polygon, so it can be narrower
+      // than the polygon's width where that one passes the opening floor.
+      minWidth: ellipseMinorAxis(e, 1 - borderFraction),
     };
   },
 };
@@ -373,26 +378,31 @@ export function buildShell(skeleton, opts) {
   const even = depth === "hollow" && wallMode === "even";
   let dHat = null;
   if (even) {
-    const checkWall = () => {
-      const limit = offsetWallLimit(skeleton, dHat);
-      if (wallMm >= limit) {
-        throw validationError(
-          "solid",
-          "wallMm",
-          `Wall ${wallMm} mm is too thick — inner edges fold over beyond ` +
-          `${limit.toFixed(2)} mm on this shape`,
-          { clampTo: limit * 0.9 },
-        );
-      }
-    };
-    dHat = cornerOffsets(skeleton, frames);
-    checkWall();
-    // Sliver faces this wall would turn inside out move as one piece.
-    const fitted = cornerOffsetsForWall(skeleton, frames, wallMm, dHat);
-    if (fitted !== dHat) {
-      dHat = fitted;
-      checkWall();
+    const plain = cornerOffsets(skeleton, frames);
+    const fit = evenWallFit(skeleton, frames, wallMm, plain);
+    if (!fit.ok) {
+      // Offer the wall the Wall slider stops at, and name the wall from
+      // which walls are refused, with its cause. The limit this wall ran
+      // into is neither: sliver faces move as one from some wall on, so
+      // the limits at 20 mm say little about where a wall first fails.
+      let limits = evenWallLimits(skeleton, frames, plain);
+      if (!(limits.ceiling < wallMm)) limits = evenWallLimits(skeleton, frames, plain, wallMm);
+      let first = evenWallFit(skeleton, frames, limits.refusedFrom, plain);
+      if (first.ok) first = evenWallFit(skeleton, frames, limits.refusedFrom * 1.002, plain);
+      if (first.ok) first = fit;
+      const beyond = `beyond ${limits.refusedFrom.toFixed(2)} mm on this shape`;
+      throw validationError(
+        "solid",
+        "wallMm",
+        first.cause === "face"
+          ? `Wall ${wallMm} mm is too thick — a face turns inside out ${beyond}`
+          : `Wall ${wallMm} mm is too thick — inner edges fold over ${beyond}`,
+        first.cause === "face"
+          ? { clampTo: limits.ceiling, faceIds: [first.face] }
+          : { clampTo: limits.ceiling },
+      );
     }
+    dHat = fit.dHat;
   } else if (depth === "hollow" && wallMm >= inradius.min) {
     throw validationError(
       "solid",
@@ -701,6 +711,7 @@ export function buildShell(skeleton, opts) {
         return verts.length - 1;
       },
       getVert: (i) => verts[i],
+      getHost: (i) => hosts[i],
     });
   }
 
@@ -779,7 +790,9 @@ export function buildShell(skeleton, opts) {
   /**
    * A face's opening laid out on the outer surface: the boundary ring in
    * the face frame, its rays from the centroid, and the opening sampled
-   * along them. Nothing here depends on the inner shell.
+   * along them. Nothing here depends on the inner shell. A face that
+   * stays closed says why in `closed`: "narrow" (the opening would be
+   * under the floor) or "rounding" (the rounded outline leaves it no room).
    * @param {number} fi
    * @param {number[]} BOr  boundary ring (outer vert indices)
    * @param {number[]|null} [cornerAt]  where each face corner sits in BOr
@@ -809,43 +822,72 @@ export function buildShell(skeleton, opts) {
     // A face with no room for its opening stays closed. On a needle face
     // (Subdivide or Truncate on a distorted shape leaves triangles tens of
     // millimetres long and a fraction wide) the corner rounding can move
-    // the outline off the centroid the opening is laid out around; and an
-    // opening can be too narrow to be one.
-    const mid = stage2 ? fanPoint(B2x, B2y) : null;
-    if (mid) return { B2x, B2y, ang, closed: true, mid };
-    if (!through && 2 * (1 - frac0) * frame.edgeDistMin < OPENING_MIN_MM) {
-      return { B2x, B2y, ang, closed: true, mid: null };
+    // the outline off the centroid the opening is laid out around, or dent
+    // it so that the centroid no longer sees all of it; and an opening can
+    // be too narrow to be one.
+    let area2 = 0;
+    for (let k = 0; k < m; k++) {
+      const k2 = (k + 1) % m;
+      area2 += B2x[k] * B2y[k2] - B2x[k2] * B2y[k];
+    }
+    /** Which way the outer ring winds in the face frame. */
+    const turn = area2 < 0 ? -1 : 1;
+    // Too narrow comes first: such a face stays closed whatever its
+    // rounding does. Through sides too: the cutter's own check further
+    // down samples the opening at a few angles and can read a narrow one
+    // a few percent wide.
+    if (2 * (1 - frac0) * frame.edgeDistMin < OPENING_MIN_MM) {
+      return { B2x, B2y, ang, turn, closed: "narrow" };
     }
 
-    /** The opening at a border fraction (null: closed, see Stage 2 below). */
-    const openAt = (frac) => {
-
-      // The authored opening derives from the ORIGINAL face corners — Smooth and
-      // Rounding fillet the outer form and border without contracting the opening.
-      const corner2d = new Float64Array(ring.length * 2);
-      for (let k = 0; k < ring.length; k++) {
-        if (stage2) {
-          const p = verts[ring[k]];
-          const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
-          corner2d[k * 2] = dx * ux + dy * uy + dz * uz;
-          corner2d[k * 2 + 1] = dx * wx + dy * wy + dz * wz;
-        } else {
-          const idx = cornerAt[k];
-          corner2d[k * 2] = B2x[idx];
-          corner2d[k * 2 + 1] = B2y[idx];
-        }
+    // The authored opening derives from the ORIGINAL face corners — Smooth and
+    // Rounding fillet the outer form and border without contracting the opening.
+    const corner2d = new Float64Array(ring.length * 2);
+    for (let k = 0; k < ring.length; k++) {
+      if (stage2) {
+        const p = verts[ring[k]];
+        const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+        corner2d[k * 2] = dx * ux + dy * uy + dz * uz;
+        corner2d[k * 2 + 1] = dx * wx + dy * wy + dz * wz;
+      } else {
+        const idx = cornerAt[k];
+        corner2d[k * 2] = B2x[idx];
+        corner2d[k * 2 + 1] = B2y[idx];
       }
+    }
 
-      let { opening, radiusUsed } = openingGenerator.generate(
+    /**
+     * The opening at a border fraction, or `{ closed }` with why the face
+     * takes none at that fraction.
+     */
+    const openAt = (frac) => {
+      let { opening, radiusUsed, minWidth } = openingGenerator.generate(
         corner2d,
         frac,
         filletMm,
         filletSegmentsFor(edgeDiv),
       );
+      // The floor above measures the inset polygon. An opening that says it
+      // is narrower than that (an ellipse on a long face) is held to it too,
+      // and before the outline is looked at: less rounding cannot open it.
+      if (minWidth < OPENING_MIN_MM) return { closed: "narrow" };
+      // The opening and its band are laid out along rays from the centroid,
+      // so it must see every edge of the outline, not merely lie inside it:
+      // an edge that runs backwards seen from there folds the band.
+      if (stage2 && !fansFrom(Array.from(B2x, (x, k) => [x, B2y[k]]), FRAME_ORIGIN, turn)) {
+        return { closed: "rounding" };
+      }
 
       // Sample the opening along the same rays as the boundary points: both
       // rings are convex and contain the centroid, so the rays are in strict
       // angular order and consecutive rays bound exactly one quad.
+      /** The inset polygon itself, whatever the opening style. */
+      const bareInset = () => insetFillet.generate(corner2d, frac, 0, 1).opening;
+      /** The same opening without its fillet, sampled. */
+      const unfilleted = () => {
+        ({ opening, radiusUsed } = openingGenerator.generate(corner2d, frac, 0, 1));
+        return radialSample(opening, ang);
+      };
       let rad;
       try {
         rad = radialSample(opening, ang);
@@ -856,15 +898,36 @@ export function buildShell(skeleton, opts) {
         // the centroid by construction — drop the fillet on this face only.
         // If the retry still throws, the face is truly degenerate: that is an
         // internal invariant, so let it propagate.
-        ({ opening, radiusUsed } = openingGenerator.generate(corner2d, frac, 0, 1));
+        rad = unfilleted();
+      }
+      // Short of excluding the centroid, such a fillet draws the opening's
+      // rim up to it: the opening is then off the point it is laid out
+      // around, and can be narrower than the floor its unfilleted outline
+      // passed. Within half the floor of the centroid, the fillet goes too.
+      // (Through sides emit another rim, the cutter, and check that one.)
+      if (!through && radiusUsed > 0 && 2 * rimClearance(rad, ang) < OPENING_MIN_MM) {
+        rad = unfilleted();
+      }
+      // An ellipse is built from its samples too, joined by straight
+      // segments. Where the rays are few across a sliver (a long edge with
+      // points at its ends only), a segment cuts straight across the ellipse
+      // and the opening comes out a fraction of its width. Such a face takes
+      // the bare inset instead, whose straight edges are built exactly.
+      if (!through && 2 * rimClearance(rad, ang) < OPENING_MIN_MM) {
+        opening = bareInset();
+        radiusUsed = 0;
         rad = radialSample(opening, ang);
       }
       // ... or reach past the outline the rounding leaves it.
       if (stage2 && !through) {
         for (let k = 0; k < m; k++) {
-          if (!(rad[k] < Math.hypot(B2x[k], B2y[k]))) return null;
+          if (!(rad[k] < Math.hypot(B2x[k], B2y[k]))) return { closed: "rounding" };
         }
       }
+      // The floor, last, on the rim that is built: the measures further up
+      // are of the exact outline, and even the bare inset's samples can cut
+      // across a corner the rays miss.
+      if (!through && 2 * rimClearance(rad, ang) < OPENING_MIN_MM) return { closed: "narrow" };
       let minR = Infinity;
       /** @type {number[][]} virtual outer-lip corners (not always pushed) */
       const ooPts = [];
@@ -878,13 +941,13 @@ export function buildShell(skeleton, opts) {
           cz + ox * uz + oy * wz,
         ]);
       }
-      return { opening, radiusUsed, rad, minR, ooPts };
+      return { opening, radiusUsed, rad, minR, ooPts, bareInset };
     };
 
     let frac = frac0;
     let at = openAt(frac);
-    if (!at) return { B2x, B2y, ang, closed: true, mid: null };
-    if (!fieldBorders) return { B2x, B2y, ang, ...at, frac };
+    if (at.closed) return { B2x, B2y, ang, turn, closed: at.closed };
+    if (!fieldBorders) return { B2x, B2y, ang, turn, ...at, frac };
     // The field (section 11 of docs/research/surface-controls-review.md):
     // the border is measured as the field puts it, from each outline point
     // to the face's outline, and the shell reports that. Only when asked
@@ -917,13 +980,13 @@ export function buildShell(skeleton, opts) {
       const next = Math.min(fracMost, frac * (target / Math.max(border.min, 1e-6 * target)));
       if (!(next > frac + 1e-9)) break;
       const wider = openAt(next);
-      if (!wider) break;
+      if (wider.closed) break;
       frac = next;
       at = wider;
       border = measure(at.ooPts);
     }
     if (widenBorders && border.min < 0.98 * target && frac >= fracMost - 1e-9) {
-      return { B2x, B2y, ang, closed: true, mid: null, narrow: true };
+      return { B2x, B2y, ang, turn, closed: "narrow", narrow: true };
     }
     // An opening too small to print as the field puts it stays closed too
     // (its width across the line through the centre and the face's middle).
@@ -935,27 +998,42 @@ export function buildShell(skeleton, opts) {
       const along = q[0] * axx + q[1] * axy + q[2] * axz;
       across = Math.min(across, 2 * Math.hypot(q[0] - along * axx, q[1] - along * axy, q[2] - along * axz));
     }
-    if (across < OPENING_MIN_MM) return { B2x, B2y, ang, closed: true, mid: null, narrow: true };
-    return { B2x, B2y, ang, ...at, frac, borderMapped: border, widened: frac > frac0 + 1e-9 };
+    if (across < OPENING_MIN_MM) return { B2x, B2y, ang, turn, closed: "narrow", narrow: true };
+    return { B2x, B2y, ang, turn, ...at, frac, borderMapped: border, widened: frac > frac0 + 1e-9 };
   };
   /** Layouts the inner-fit pass already made, for the face loop to reuse. */
   const layouts = new Array(faces.length);
 
-  /** Where a face that takes no opening is fanned from (see `fanPoint`). */
-  const fanPointOf = (fi, BOr) => {
-    if (!stage2) return null;
+  /** A point in a face's frame: x, y in its plane, z along its normal. */
+  const flatOf = (fi) => {
     const [cx, cy, cz] = frames[fi].origin;
     const [ux, uy, uz] = frames[fi].u;
     const [wx, wy, wz] = frames[fi].w;
-    const Bx = new Float64Array(BOr.length), By = new Float64Array(BOr.length);
-    for (let k = 0; k < BOr.length; k++) {
-      const p = verts[BOr[k]];
+    const [nx, ny, nz] = frames[fi].normal;
+    return (p) => {
       const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
-      Bx[k] = dx * ux + dy * uy + dz * uz;
-      By[k] = dx * wx + dy * wy + dz * wz;
-    }
-    return fanPoint(Bx, By);
+      return [
+        dx * ux + dy * uy + dz * uz,
+        dx * wx + dy * wy + dz * wz,
+        dx * nx + dy * ny + dz * nz,
+      ];
+    };
   };
+
+  /**
+   * Faces a repair could not fit: an inner band that still folds or stands
+   * off its face after the last halving, an inner opening neither layout
+   * holds, or a closed face no point can be fanned from. They are built as
+   * they are, counted and reported: they may pass through their neighbours.
+   */
+  const unfit = new Set();
+  /**
+   * Open faces whose inner band still folds against the Centre opening
+   * after the last halving, but sits on its face. The face loop lays their
+   * inner opening out along the inner ring's own rays, and reports them
+   * only if that fails too.
+   */
+  const folded = new Set();
 
   /**
    * Even walls, Centre: the opening carried to the inner face by the
@@ -995,15 +1073,20 @@ export function buildShell(skeleton, opts) {
   // (what Truncate leaves of a vertex) can be a third of its outer size or
   // badly out of shape. Strips trimmed for the outer edge then overlap on
   // the inner one, and strips sized for the outer border reach past the
-  // inner opening. Each face's inner band is checked as it will be built.
-  // Where it folds, or its ring stands off a tilted inner face, the inner
-  // rounding at the corners that stretch moves with halves, towards the
-  // sharp inner corner a shape without Rounding has. The outer surface is
-  // not involved, and shapes whose inner faces all hold are untouched.
+  // inner opening. Each face's inner band is checked before it is built:
+  // against the opening as Centre lays it out (for Straight sides too,
+  // whose own layout comes later and differs a little), or against the
+  // fan of a face that stays closed. Where the band folds, or its ring
+  // stands off a tilted inner face, the inner rounding at the corners that
+  // stretch moves with halves, towards the sharp inner corner a shape
+  // without Rounding has. A last check follows the last halving; what
+  // still fails is reported. The outer surface is not involved, and shapes
+  // whose inner faces all hold are untouched.
   if (stage2 && even && !sharpInner) {
     const fit = new Float64Array(nCorners).fill(1);
-    for (let pass = 0; pass < INNER_FIT_HALVINGS; pass++) {
+    for (let pass = 0; ; pass++) {
       const tight = new Set();
+      const faulty = [];
       for (let fi = 0; fi < faces.length; fi++) {
         const ring = faces[fi];
         const BOr = stage2.faceRings.get(fi);
@@ -1011,30 +1094,26 @@ export function buildShell(skeleton, opts) {
         const [cx, cy, cz] = frames[fi].origin;
         const [ux, uy, uz] = frames[fi].u;
         const [wx, wy, wz] = frames[fi].w;
-        const [nx, ny, nz] = frames[fi].normal;
-        /** In the face frame: x, y in its plane, z along its normal. */
-        const flat = (p) => {
-          const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
-          return [
-            dx * ux + dy * uy + dz * uz,
-            dx * wx + dy * wy + dz * wz,
-            dx * nx + dy * ny + dz * nz,
-          ];
-        };
+        const flat = flatOf(fi);
         const B = BOr.map((v) => flat(verts[v + baseI]));
         const lay = openings ? (layouts[fi] ??= layoutFace(fi, BOr)) : null;
-        const [mx, my] = (lay ? lay.mid : fanPointOf(fi, BOr)) ?? [0, 0];
+        const open = lay && !lay.closed && !through;
+        // The inner ring must wind as the outer one does: a ring the
+        // strips have turned over would pass a test against itself.
+        const Bo = open ? null : BOr.map((v) => flat(verts[v]));
+        const turn = lay ? lay.turn : ringArea2(Bo) < 0 ? -1 : 1;
+        const [mx, my] = (open ? null : fanPoint(Bo, turn)) ?? FRAME_ORIGIN;
         const d0 = offsetOf(faceHost(ring, skelFlat(fi), mx, my));
         const c = flat([
           cx + mx * ux + my * wx + d0[0],
           cy + mx * uy + my * wy + d0[1],
           cz + mx * uz + my * wz + d0[2],
         ]);
-        let faults;
-        if (lay && !lay.closed && !through) {
+        let faults, leaning = false;
+        if (open) {
           lay.oiCentre ??= carryInner(ring, skelFlat(fi), lay);
           const O = lay.oiCentre.map(flat);
-          faults = bandFaults(B, O);
+          faults = bandFaults(B, O, false, turn);
           // The inner face's own slope along each ray is that of the
           // opening, which is carried by the corner weights; the band
           // should carry on at it.
@@ -1044,19 +1123,37 @@ export function buildShell(skeleton, opts) {
             if (!(run > 0) || !(band > 0)) continue;
             const tilt = (O[k][2] - c[2]) / run;
             const rise = (B[k][2] - O[k][2]) / band;
-            if (Math.abs(rise - tilt) > INNER_BAND_RISE) faults.push(k);
+            if (Math.abs(rise - tilt) > INNER_BAND_RISE) {
+              faults.push(k);
+              leaning = true;
+            }
           }
         } else {
           // Closed (and Through, which cuts later): a fan from the middle.
-          faults = bandFaults(B, B.map(() => c), true);
+          faults = bandFaults(B, c, true, turn);
         }
+        if (faults.length) faulty.push({ fi, leaning });
         for (const k of faults) {
           for (const v of [BOr[k], BOr[(k + 1) % m]]) {
             for (const [corner, wgt] of hosts[v]) if (wgt > 0) tight.add(corner);
           }
         }
       }
-      if (tight.size === 0) break;
+      // What is left after the last halving is built as it is. A ring that
+      // stands off its inner face is reported here: no layout of the
+      // opening changes that. A band that only folds may yet be laid out
+      // along the ring's own rays, and is reported if that fails. (A
+      // closed face is reported by `closeFace`, which may yet fan it from
+      // another point.)
+      if (tight.size === 0 || pass === INNER_FIT_HALVINGS) {
+        for (const { fi, leaning } of faulty) {
+          const lay = layouts[fi];
+          if (!lay || lay.closed || through) continue;
+          if (leaning) unfit.add(fi);
+          else folded.add(fi);
+        }
+        break;
+      }
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
@@ -1076,8 +1173,12 @@ export function buildShell(skeleton, opts) {
   let straightWallMm = Infinity;
   let throughSpillFaces = 0;
   let throughClosedFaces = 0;
+  /** Those of them the rounded outline, not a small opening, keeps closed. */
+  let throughClosedByRounding = 0;
   /** Faces with no room for their opening (Centre and Straight sides). */
   let closedFaces = 0;
+  /** Those of them the rounded outline, not a narrow opening, keeps closed. */
+  let closedByRounding = 0;
   let throughBreakOutFaces = 0;
   let innerPolys = null, outerPolys = null;
   /** Through openings on a form: their cutters wait for the shell to be on it. */
@@ -1562,13 +1663,20 @@ export function buildShell(skeleton, opts) {
       }
     };
 
-    /** @param {number[]|null} [mid]  fan point in the face frame; the centroid if null */
-    const closeFace = (mid = null) => {
+    const closeFace = () => {
       // Fan from a dedicated face-centre vertex, never from a corner: two
       // faces sharing a corner would emit the same directed diagonal from it,
       // which is a manifold violation (caught by assertMeshInvariants).
+      // The vertex sits at the centroid, or at the outline's own mean point
+      // where the centroid cannot see all of the outline (the corner
+      // rounding can move a needle face's outline off it).
+      const flat = flatOf(fi);
+      const Bo = BOr.map((v) => flat(verts[v]));
+      const turn = ringArea2(Bo) < 0 ? -1 : 1;
+      const mid = fanPoint(Bo, turn);
+      if (!mid) unfit.add(fi);
       const [mx, my] = mid ?? [0, 0];
-      const at = mid
+      const at = mx !== 0 || my !== 0
         ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
         : [cx, cy, cz];
       const cOuter = verts.length;
@@ -1585,15 +1693,32 @@ export function buildShell(skeleton, opts) {
         faceIds.push(fi);
       }
       if (depth === "hollow") {
-        const cInner = verts.length;
-        tag(1);
+        // The inner vertex is the outer one carried in with the face. On a
+        // needle face the inner outline can have moved off that point too;
+        // then its own mean point is used, if that one sees all of it.
+        const innerRing = sharpInner ? ring : BOr;
+        const Bi = innerRing.map((v) => flat(verts[v + baseI]));
+        let ci;
         if (offsetLayout) {
           const d = offsetOf(faceHost(ring, skel2d, mx, my));
-          verts.push([at[0] + d[0], at[1] + d[1], at[2] + d[2]]);
+          ci = [at[0] + d[0], at[1] + d[1], at[2] + d[2]];
         } else {
-          verts.push([at[0] * sFace, at[1] * sFace, at[2] * sFace]);
+          ci = [at[0] * sFace, at[1] * sFace, at[2] * sFace];
         }
-        let inner = (sharpInner ? ring : BOr).map((v) => v + baseI);
+        if (bandFaults(Bi, flat(ci), true, turn).length) {
+          const mean = [0, 0, 0];
+          for (const v of innerRing) {
+            const p = verts[v + baseI];
+            mean[0] += p[0]; mean[1] += p[1]; mean[2] += p[2];
+          }
+          for (let a = 0; a < 3; a++) mean[a] /= innerRing.length;
+          if (bandFaults(Bi, flat(mean), true, turn).length === 0) ci = mean;
+          else unfit.add(fi);
+        }
+        const cInner = verts.length;
+        tag(1);
+        verts.push(ci);
+        let inner = innerRing.map((v) => v + baseI);
         if (shaper) {
           const chain = [...midRings(inner, inner.map(() => verts[cInner]), true).reverse(), inner];
           stitch(chain);
@@ -1606,7 +1731,7 @@ export function buildShell(skeleton, opts) {
       }
     };
     if (!openings) {
-      closeFace(fanPointOf(fi, BOr));
+      closeFace();
       continue;
     }
 
@@ -1619,9 +1744,14 @@ export function buildShell(skeleton, opts) {
     }
     if (lay.narrow) narrowClosedFaces++;
     if (lay.closed) {
-      closeFace(lay.mid);
-      if (through) throughClosedFaces++;
-      else closedFaces++;
+      closeFace();
+      if (through) {
+        throughClosedFaces++;
+        if (lay.closed === "rounding") throughClosedByRounding++;
+      } else {
+        closedFaces++;
+        if (lay.closed === "rounding") closedByRounding++;
+      }
       faceMetrics.push({
         faceIndex: fi,
         sides: ring.length,
@@ -1635,8 +1765,8 @@ export function buildShell(skeleton, opts) {
       });
       continue;
     }
-    const { B2x, B2y, ang, opening, radiusUsed, rad, ooPts } = lay;
-    let { minR } = lay;
+    const { B2x, B2y, ang, rad, ooPts } = lay;
+    let { minR, opening, radiusUsed } = lay;
 
     // On a form the rim has moved with the surface: measure it there, from
     // the line through the centre and the face centroid.
@@ -1666,7 +1796,15 @@ export function buildShell(skeleton, opts) {
       const a0 = Math.atan2(B2y[0], B2x[0]);
       const angT = new Float64Array(M);
       for (let k = 0; k < M; k++) angT[k] = a0 + ((k + 0.5) * 2 * Math.PI) / M;
-      const radT = radialSample(opening, angT);
+      let radT = radialSample(opening, angT);
+      // The cutter is the rim Through emits: where a fillet or a thinly
+      // sampled ellipse brings it within half the floor of the centroid,
+      // the face takes the bare inset, as in `layoutFace`.
+      if (2 * rimClearance(radT, angT) < OPENING_MIN_MM) {
+        opening = lay.bareInset();
+        radiusUsed = 0;
+        radT = radialSample(opening, angT);
+      }
       const Px = new Float64Array(M), Py = new Float64Array(M);
       for (let k = 0; k < M; k++) {
         Px[k] = radT[k] * Math.cos(angT[k]);
@@ -1675,8 +1813,9 @@ export function buildShell(skeleton, opts) {
       minR = Math.min(...radT);
       // Microscopic faces (heavy Truncate leaves ~0.1 mm squares) stay
       // closed: a cutter that small cannot print and only leaves contacts
-      // the boolean resolves into zero-area triangles.
-      if (2 * minR < OPENING_MIN_MM) {
+      // the boolean resolves into zero-area triangles. Measured on the
+      // cutter's edges, as the other Sides settings measure their rim.
+      if (2 * rimClearance(radT, angT) < OPENING_MIN_MM) {
         throughClosedFaces++;
         faceMetrics.push({
           faceIndex: fi,
@@ -2101,10 +2240,15 @@ export function buildShell(skeleton, opts) {
         return [dx * ux + dy * uy + dz * uz, dx * wx + dy * wy + dz * wz];
       };
       const B = BOr.map((v) => proj(verts[v + baseI]));
-      if (bandFaults(B, oiPts.map(proj)).length) {
+      if (bandFaults(B, oiPts.map(proj), false, lay.turn).length) {
         const radial = alongInnerRays(fi, BOr, skel2d, lay);
-        if (bandFaults(B, radial.map(proj)).length === 0) oiPts = radial;
+        if (bandFaults(B, radial.map(proj), false, lay.turn).length === 0) oiPts = radial;
+        else unfit.add(fi);
       }
+    } else if (folded.has(fi)) {
+      // Straight sides have their own layout, which is not checked again:
+      // a band that folded against the Centre opening stays reported.
+      unfit.add(fi);
     }
 
     // Per-face rounding clamp from exact per-ray flat widths + wall lengths.
@@ -2217,7 +2361,7 @@ export function buildShell(skeleton, opts) {
             const w = rFace * lips[k].cotI;
             return [o[0] + w * lips[k].ca, o[1] + w * lips[k].sa];
           });
-          if (bandFaults(B, F).length === 0) break;
+          if (bandFaults(B, F, false, lay.turn).length === 0) break;
         }
         if (tries === 4 || !(rFace > rEps)) rFace = 0;
       }
@@ -2625,6 +2769,9 @@ export function buildShell(skeleton, opts) {
   }
   const mesh = toMesh(positions, indices, triFaces);
   const inv = assertMeshInvariants(mesh);
+  // A face that stays closed keeps its own entry, but its border and fillet
+  // were not built: the ranges cover the faces that have an opening.
+  const opened = faceMetrics.filter((f) => f.openingMinDiameterMm > 0);
 
   const solid = {
     mesh,
@@ -2634,8 +2781,8 @@ export function buildShell(skeleton, opts) {
       faceMetrics,
       // Aggregates across every face — meaningful on irregular hulls, where a
       // single representative value would be a lie.
-      borderMm: range(faceMetrics, (f) => [f.borderMinMm, f.borderMaxMm]),
-      filletMm: range(faceMetrics, (f) => [f.filletUsedMm, f.filletUsedMm]),
+      borderMm: range(opened, (f) => [f.borderMinMm, f.borderMaxMm]),
+      filletMm: range(opened, (f) => [f.filletUsedMm, f.filletUsedMm]),
       roundingMm: roundingActive && stage2
         ? {
             min: Math.min(
@@ -2663,9 +2810,7 @@ export function buildShell(skeleton, opts) {
             f.roundingUsedMm ?? 0,
             f.roundingUsedMm ?? 0,
           ]),
-      openingMinDiameterMm: faceMetrics.length
-        ? Math.min(...faceMetrics.map((f) => f.openingMinDiameterMm))
-        : null,
+      openingMinDiameterMm: faceMetrics.length ? smallestOpening(faceMetrics) : null,
       // Normal openings whose wall tilts somewhere (beside a tight inner
       // edge) or that keep Centre because no straight hole fits their inner
       // face; the worst tilt; and the thickest wall at which every opening
@@ -2685,8 +2830,13 @@ export function buildShell(skeleton, opts) {
       throughSpillFaces: through ? throughSpillFaces : null,
       // Through faces too small to open (kept closed).
       throughClosedFaces: through ? throughClosedFaces : null,
+      throughClosedByRoundingFaces: through ? throughClosedByRounding : null,
       // Faces with no room for their opening (kept closed).
       closedFaces: openings && !through ? closedFaces : null,
+      // Those of them closed by their rounded outline, not a narrow opening.
+      closedByRoundingFaces: openings && !through ? closedByRounding : null,
+      // Faces a repair could not fit; they may pass through their neighbours.
+      unfitFaces: unfit.size,
       // Break out: holes that cut through a neighbour's outside, and loose
       // pieces those cuts freed (dropped from the mesh).
       throughBreakOutFaces: through ? throughBreakOutFaces : null,
@@ -2848,55 +2998,99 @@ function range(items, pick) {
   return { min, max };
 }
 
+/** The smallest opening among the faces that have one; 0 if none has. */
+function smallestOpening(faceMetrics) {
+  let least = Infinity;
+  for (const f of faceMetrics) {
+    if (f.openingMinDiameterMm > 0 && f.openingMinDiameterMm < least) least = f.openingMinDiameterMm;
+  }
+  return least === Infinity ? 0 : least;
+}
+
 function scaleRange({ min, max }, k) {
   return { min: min * k, max: max * k };
 }
 
 /**
- * Where to fan a ring from when its face's centroid (the frame origin) is
- * not inside it: the ring's own mean point, in the face frame. Null when
- * the centroid is inside, or when the mean point is not either.
- * @param {Float64Array} Bx
- * @param {Float64Array} By
+ * Where a flat ring of [x, y] points in its face frame can be fanned from:
+ * the face's centroid (the frame origin) if every ring edge, seen from it,
+ * runs the way the ring does; else the ring's own mean point, by the same
+ * test; else null. Being inside the ring is not enough: a point inside can
+ * still sit behind a dent. Exported for tests.
+ * @param {number[][]} B
+ * @param {number} [turn]  which way the ring should wind (see `bandFaults`)
  * @returns {number[]|null}
  */
-function fanPoint(Bx, By) {
-  if (ringHolds(Bx, By, 0, 0)) return null;
+export function fanPoint(B, turn = 0) {
+  if (fansFrom(B, FRAME_ORIGIN, turn)) return FRAME_ORIGIN;
   let mx = 0, my = 0;
-  for (let k = 0; k < Bx.length; k++) { mx += Bx[k]; my += By[k]; }
-  mx /= Bx.length;
-  my /= Bx.length;
-  return ringHolds(Bx, By, mx, my) ? [mx, my] : null;
+  for (let k = 0; k < B.length; k++) { mx += B[k][0]; my += B[k][1]; }
+  const mean = [mx / B.length, my / B.length];
+  return fansFrom(B, mean, turn) ? mean : null;
+}
+const FRAME_ORIGIN = Object.freeze([0, 0]);
+
+/** Whether every edge of ring B, seen from point c, runs the way B does. */
+function fansFrom(B, c, turn = 0) {
+  return bandFaults(B, c, true, turn).length === 0;
 }
 
-/** Whether (x, y) lies inside the closed ring (even-odd rule). */
-function ringHolds(Bx, By, x, y) {
-  let inside = false;
-  for (let k = 0, j = Bx.length - 1; k < Bx.length; j = k++) {
-    if ((By[k] > y) !== (By[j] > y) &&
-      x < ((Bx[j] - Bx[k]) * (y - By[k])) / (By[j] - By[k]) + Bx[k]) inside = !inside;
+/**
+ * How near the rim of an opening comes to the centroid it is laid out
+ * around, as that rim is emitted: straight segments between its samples
+ * (radius `rad[k]` along angle `ang[k]`). The nearest sample alone is not
+ * it. On a sliver the samples can all lie far out along the face while
+ * the segment between two of them passes close by the centroid.
+ * Exported for tests.
+ * @param {Float64Array|number[]} rad
+ * @param {Float64Array|number[]} ang
+ * @returns {number}
+ */
+export function rimClearance(rad, ang) {
+  const m = rad.length;
+  let least = Infinity;
+  let ax = rad[m - 1] * Math.cos(ang[m - 1]), ay = rad[m - 1] * Math.sin(ang[m - 1]);
+  for (let k = 0; k < m; k++) {
+    const bx = rad[k] * Math.cos(ang[k]), by = rad[k] * Math.sin(ang[k]);
+    const ex = bx - ax, ey = by - ay;
+    const len2 = ex * ex + ey * ey;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * ex + ay * ey) / len2)) : 0;
+    least = Math.min(least, Math.hypot(ax + t * ex, ay + t * ey));
+    ax = bx;
+    ay = by;
   }
-  return inside;
+  return least;
+}
+
+/** Twice the signed area of a flat ring of [x, y] points. */
+function ringArea2(B) {
+  let area2 = 0;
+  for (let k = 0, m = B.length; k < m; k++) {
+    const k2 = (k + 1) % m;
+    area2 += B[k][0] * B[k2][1] - B[k2][0] * B[k][1];
+  }
+  return area2;
 }
 
 /**
  * Where the band between a face ring B and an opening ring F inside it
  * (flat [x, y] points, paired index for index) loses its winding: the
  * quads k → k + 1 with a triangle, split as the band is emitted, that does
- * not turn the way the ring does. With `fan`, F is one point repeated and
- * only the triangle from it to the ring edge counts.
+ * not turn the way the ring does. With `fan`, F is one point and only the
+ * triangle from it to the ring edge counts. `turn` says which way the ring
+ * should wind (the sign of its area; 0 takes it from B itself): an inner
+ * ring is held to its outer ring's winding, and one that has turned over
+ * is a fault all the way round. Exported for tests.
  * @param {number[][]} B
- * @param {number[][]} F
+ * @param {number[][]|number[]} F
  * @param {boolean} [fan]
+ * @param {number} [turn]
  * @returns {number[]}
  */
-function bandFaults(B, F, fan = false) {
+export function bandFaults(B, F, fan = false, turn = 0) {
   const m = B.length;
-  let area2 = 0;
-  for (let k = 0; k < m; k++) {
-    const k2 = (k + 1) % m;
-    area2 += B[k][0] * B[k2][1] - B[k2][0] * B[k][1];
-  }
+  const area2 = ringArea2(B);
+  if (turn !== 0 && !(area2 * turn > 0)) return B.map((_, k) => k);
   const want = area2 > 0 ? -1 : 1;
   const tol = 1e-12 * Math.abs(area2);
   const turns = (p, q, r) =>
@@ -2904,7 +3098,8 @@ function bandFaults(B, F, fan = false) {
   const faults = [];
   for (let k = 0; k < m; k++) {
     const k2 = (k + 1) % m;
-    if ((fan || turns(F[k], F[k2], B[k2])) && turns(F[k], B[k2], B[k])) continue;
+    const f = fan ? F : F[k];
+    if ((fan || turns(f, F[k2], B[k2])) && turns(f, B[k2], B[k])) continue;
     faults.push(k);
   }
   return faults;

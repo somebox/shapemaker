@@ -79,6 +79,12 @@ function vertexFans(faces, directed) {
  */
 const CAP_EDGE_ON = 0.01;
 
+/**
+ * Two macro edges meeting at a knee count as one straight boundary when
+ * they turn by less than five degrees (this is the cosine).
+ */
+const KNEE_STRAIGHT_COS = Math.cos((5 * Math.PI) / 180);
+
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
@@ -105,6 +111,7 @@ const norm = (a) => {
  *   lengthwise: number[],
  *   pushVert: (x: number, y: number, z: number, host: number[][]) => number,
  *   getVert: (i: number) => number[],
+ *   getHost?: (i: number) => number[][]|undefined,
  * }} opts
  *   `host` lists the skeleton vertices a new vertex moves with on the inner
  *   shell, as [vertex, weight], optionally followed by the xyz place of
@@ -117,6 +124,41 @@ const norm = (a) => {
  *   radiusMax: number,
  * }}
  */
+/**
+ * Straight knees. Without subdivision tags, two macro edges meet at a
+ * vertex that touches only two macros where the face across was split
+ * into nearly coplanar parts (Distort and Truncate leave such pairs), so
+ * both strips lie on one straight boundary. Those that do (a knee can also
+ * be bent) keep one width, the narrower. A rounded strip ending against a
+ * sharp one steps the face outline square in, and where that step runs
+ * backwards as seen from the face centre, the opening's rays (and the rim
+ * lips on them) cross.
+ *
+ * Each strip of a run gets `run`, the strips of its run, so that later
+ * narrowing can take the whole run along. The Rounding slider's ceiling
+ * (`src/limits.js`) solves the same widths and calls this too.
+ * @param {{ d: number[], w: number, run?: object[] }[]} edges  strips, by index
+ * @param {{ vertEdges: Map<number, number[]>, edges: { keys: string[] }[] }} topo
+ * @param {Set<number>} cornerVerts
+ * @param {Map<string, number>} edgeByTopo  edge key → index in `edges`
+ * @param {(e: object, w: number) => void} setWidth
+ */
+export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
+  for (const [v, eids] of topo.vertEdges) {
+    if (cornerVerts.has(v) || eids.length !== 2) continue;
+    const [a, b] = eids.map((ti) => edges[edgeByTopo.get(topo.edges[ti].keys[0])]);
+    if (!a || !b || a === b) continue;
+    if (Math.abs(dot(a.d, b.d)) < KNEE_STRAIGHT_COS) continue;
+    const run = [...new Set([...(a.run ?? [a]), ...(b.run ?? [b])])];
+    for (const e of run) e.run = run;
+  }
+  for (const e of edges) {
+    if (!e.run || e.run[0] !== e) continue;
+    const w = Math.min(...e.run.map((x) => x.w));
+    for (const x of e.run) if (x.w > w) setWidth(x, w);
+  }
+}
+
 export function buildEdgeRounding(skeleton, frames, opts) {
   const { positions, faces } = skeleton;
   const {
@@ -128,6 +170,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     lengthwise,
     pushVert,
     getVert,
+    getHost,
   } = opts;
   const topo = buildMacroTopology(skeleton, frames);
   const {
@@ -260,27 +303,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     if (e.rRound > e.r) e.rRound = e.r;
   };
 
-  // Straight knees. Without subdivision tags, two macro edges meet at a
-  // vertex that touches only two macros where the face across was split
-  // into nearly coplanar parts (Distort and Truncate leave such pairs),
-  // so both strips lie on one straight boundary. They keep one width, the
-  // narrower. A rounded strip ending against a sharp one steps the face
-  // outline square in, and where that step runs backwards as seen from the
-  // face centre, the opening's rays (and the rim lips on them) cross.
-  if (!skeleton.macroFaceId) {
-    for (const [v, eids] of topo.vertEdges) {
-      if (cornerVerts.has(v) || eids.length !== 2) continue;
-      const [a, b] = eids.map((ti) => edges[edgeByTopo.get(topo.edges[ti].keys[0])]);
-      if (!a || !b || a === b) continue;
-      const run = [...new Set([...(a.run ?? [a]), ...(b.run ?? [b])])];
-      for (const e of run) e.run = run;
-    }
-    for (const e of edges) {
-      if (!e.run || e.run[0] !== e) continue;
-      const w = Math.min(...e.run.map((x) => x.w));
-      for (const x of e.run) if (x.w > w) setWidth(x, w);
-    }
-  }
+  if (!skeleton.macroFaceId) shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth);
   /** Scale a strip's width, and with it the rest of its straight run. */
   const narrow = (e, k) => {
     for (const x of e.run ?? [e]) setWidth(x, x.w * k);
@@ -503,6 +526,13 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       pa[1] = (pa[1] + pb[1]) / 2;
       pa[2] = (pa[2] + pb[2]) / 2;
       eB.grid[jb][colB] = a[j];
+      // The shared point has moved, and with it its place relative to the
+      // knee vertex, which the inner-fit pass scales (see `hostAt`).
+      const pv = P(v);
+      for (const h of getHost?.(a[j]) ?? []) {
+        if (h[0] !== v || h.length < 5) continue;
+        h[2] = pa[0] - pv[0]; h[3] = pa[1] - pv[1]; h[4] = pa[2] - pv[2];
+      }
     }
   }
 

@@ -102,6 +102,22 @@ const CROSSING = [
   // A corner cap 0.09 mm deep on a truncated tetrahedron, its fan flat
   // against the one strip that runs untrimmed to the corner.
   { base: "tetrahedron", wallMm: 4, roundingMm: 0.5, jitter: 8, jitterMode: "radial", truncate: 40, borderFraction: 0.2, filletMm: 0, seed: 4138, wallModes: ["even"] },
+  // The same faults with Smooth on, from a sweep of random states with
+  // Smooth 20, 50 or 80: with Rounding and Truncate,
+  { base: "cube", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.36, filletMm: 4.5, openingStyle: "ellipse", seed: 4799, edgeDiv: 4, soften: 80, wallModes: ["even"] },
+  { base: "tetrahedron", wallMm: 4, roundingMm: 1.5, jitter: 8, jitterMode: "both", truncate: 15, borderFraction: 0.36, filletMm: 0, seed: 3982, points: 12, soften: 80, wallModes: ["even"] },
+  // with Smooth alone,
+  { base: "dodecahedron", wallMm: 4, roundingMm: 0, truncate: 15, borderFraction: 0.2, filletMm: 4.5, seed: 2265, edgeDiv: 4, soften: 50, wallModes: ["even"] },
+  // and with Subdivide. In the second, the corners of some needle faces
+  // are drawn in while the shared point of two mitred strips at a knee
+  // kept its place from before the mitre.
+  { base: "octahedron", wallMm: 4, roundingMm: 0.5, jitter: 8, jitterMode: "surface", borderFraction: 0.36, filletMm: 1.5, seed: 4760, subdiv: 1, soften: 20, wallModes: ["even"] },
+  { base: "dodecahedron", wallMm: 1.4, roundingMm: 1.5, jitter: 20, jitterMode: "radial", truncate: 15, borderFraction: 0.2, filletMm: 4.5, seed: 4409, subdiv: 1, soften: 20, wallModes: ["even"] },
+  // Needle faces whose outline Smooth dents: the centroid lies inside the
+  // outline but an edge runs backwards seen from it, and the opening band,
+  // laid out along rays from the centroid, folded ("degenerate triangle").
+  // Those faces now stay closed.
+  { base: "cuboctahedron", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 4.5, seed: 2600, edgeDiv: 4, subdiv: 1, openingAxis: "normal", soften: 50, wallModes: ["scaled"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {
@@ -110,6 +126,9 @@ describe("Stage-2 rounding does not fold through itself", () => {
       it(`${JSON.stringify(c)} (${wallMode})`, () => {
         const r = compile({ ...c, wallMode });
         assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+        // `mesh.positions` is the float32 copy an STL holds, not the
+        // builder's doubles (`positions64`): some of these crossed only
+        // once rounded, and this is the scan that sees it.
         assert.deepEqual(selfIntersections(r.mesh, 5), []);
       });
     }
@@ -192,5 +211,36 @@ describe("the crossing scan", () => {
     assert.deepEqual(hits, everyPair({ positions, indices }));
     assert.equal(selfIntersections({ positions, indices }, 1).length, 1);
     assert.deepEqual(selfIntersections({ positions: [], indices: [] }), []);
+  });
+
+  it("stays quick and right when centres rise and then fall along the list", () => {
+    // Centres at 0, 1, ... m ... 1, 0 along x, as round a ring. Halving a
+    // list in this order by its middle triangle takes a pass per handful of
+    // triangles, so the scan sorts what is left once that has cost enough.
+    let seed = 2468;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const soup = (count, corner) => {
+      const positions = [], indices = [];
+      for (let t = 0; t < count; t++) {
+        const tri = corner(t);
+        const shift = Math.min(t, count - 1 - t) - (tri[0] + tri[3] + tri[6]) / 3;
+        for (let v = 0; v < 3; v++) positions.push(tri[v * 3] + shift, tri[v * 3 + 1], tri[v * 3 + 2]);
+        indices.push(t * 3, t * 3 + 1, t * 3 + 2);
+      }
+      return { positions, indices };
+    };
+    // Turned every way and larger than the step between them: neighbours cross.
+    const crossing = soup(600, () => Array.from({ length: 9 }, () => (rnd() - 0.5) * 4));
+    const want = everyPair(crossing);
+    assert.ok(want.length > 100, `${want.length} pairs cross`);
+    assert.deepEqual(selfIntersections(crossing), want);
+    // Small and apart, the list's second half a row up: nothing crosses,
+    // and halving the tree's nodes stays within its bound of 9 n log2 n
+    // triangles passed over. Without the sort it passes over 90 times that
+    // bound here.
+    const n = 50000, tally = {};
+    const apart = soup(n, (t) => [0, 0, 0, 0.5, 0, 0, 0, 0.5, 0].map((p, i) => (i % 3 === 1 && t >= n / 2 ? p + 2 : p)));
+    assert.deepEqual(selfIntersections(apart, Infinity, Infinity, tally), []);
+    assert.ok(tally.halving < 9 * n * Math.log2(n), `halving passed over ${tally.halving} triangles`);
   });
 });

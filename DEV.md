@@ -43,20 +43,20 @@ python3 scripts/dev-server.py 8000
 | Acceptance | `bash scripts/acceptance.sh` | Yes (`.venv`) |
 
 `npm test` runs four test files at a time, so a run leaves the rest of the
-machine free: about 14 s on a 30-core Mac, with 66 s of processor time. More
-at once finishes no sooner, because the longest file (`test/form.test.js`)
-takes 13 s by itself. `TEST_JOBS` sets another number:
+machine free: about 30 s on a 30-core Mac, with 100 s of processor time.
+More at once finishes no sooner, because the longest file
+(`test/form.test.js`) takes 30 s by itself. `TEST_JOBS` sets another number:
 
 ```bash
-TEST_JOBS=2 npm test   # lighter: about 24 s
-TEST_JOBS=1 npm test   # one file at a time: about 46 s
-node --test test/*.test.js   # Node's own default, one file per core
+TEST_JOBS=2 npm test   # lighter: about 38 s
+TEST_JOBS=1 npm test   # one file at a time: about 72 s
+node --test test/*.test.js   # Node's own default, one file per core: about 31 s
 ```
 
 Acceptance exports STLs through the same `compile()` the browser uses, then
 requires each to be watertight, winding-consistent, degeneracy-free,
 positive-volume, and free of self-intersections (see `prototype/README.md`).
-It runs one export and one check at a time: about 3.5 minutes on one core.
+It runs one export and one check at a time: about 5 minutes on one core.
 
 `hollow_closed.stl` is expected to report **two bodies**: a hollow closed shell
 is one material volume bounded by two disconnected watertight surfaces.
@@ -171,7 +171,7 @@ src/
   skeleton.js       edgeList, inradiusRange, assertSkeleton, assertStarShaped
   faceframe.js      toFaceFrame / fromFaceFrame
   points/           platonic, icosidodeca, cuboctahedron, rhombicosidodeca, rhombic, rhombicenneaconta, globe, twistedglobe, sphere, random, jitter
-  geom/             poly2, ellipse, edgesub, annulus, crossings (self-intersection scan)
+  geom/             poly2, ellipse, edgesub, annulus
   solid/shell.js    depth × OpeningGenerator (polygon inset+fillet, ellipse)
   solid/spike.js    face pyramids / dimples (origin-star-convex)
   export/stl.js     binary STL writer
@@ -182,7 +182,7 @@ src/
   viewer.js         only module that imports Three.js
 prototype/          Python reference (meshcheck, original generator)
 test/               node --test + fixtures; mini-dom.js runs the real panel
-scripts/            shapemaker.mjs (CLI), export-stl.mjs, acceptance.sh, build-examples.mjs (+ lib/)
+scripts/            shapemaker.mjs (CLI), export-stl.mjs, acceptance.sh, build-examples.mjs, test.mjs (npm test) (+ lib/)
 docs/               spec, roadmap, production design, examples/, research/
 ```
 
