@@ -3,7 +3,7 @@
  * Must not branch on pipeline stages.
  */
 
-import { compile, limitsForState } from "./compile.js";
+import { compile, compileShapeView, limitsForState } from "./compile.js";
 import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
 import { createPanel, normalizePatch } from "./ui.js";
@@ -86,6 +86,18 @@ let splitActive = false;
 let openedProduction = null;
 /** The Cut and Fold modes in the Build and Files tabs. */
 let sheetMode = null;
+/** The job as last saved or opened, so a job edit marks the project modified. */
+let cleanJob = null;
+
+/**
+ * A clicked or stepped face: Print turns the model to rest on it, Fold
+ * centres the first net on it and leaves the model where it is, and Cut,
+ * which has no face to choose, ignores it.
+ */
+function pickFace(faceIndex) {
+  if (sheetMode?.takesFace()) sheetMode.pickFace(faceIndex);
+  else if (!sheetMode?.job()) applyPatch({ faceIndex }, true);
+}
 /** @type {{ a: object, b: object, planeZ: number, gapMm: number } | null} */
 let splitData = null;
 /** @type {{ list: object[], index: number } | null} session reorient cycle */
@@ -105,7 +117,7 @@ let pinnedEdgeMm = null;
 const viewer = createViewer(canvasHost, {
   onFacePick(faceIndex) {
     if (splitActive) return;
-    applyPatch({ faceIndex }, true);
+    pickFace(faceIndex);
     viewer.setFocusFaces([faceIndex]);
   },
   onEdgeHover(info) {
@@ -179,6 +191,13 @@ const viewer = createViewer(canvasHost, {
 ui = createPanel(panelEl, {
   onPatch(patch, { commit }) {
     if (splitActive) return;
+    // The face stepper: in Fold it moves the net's centre, not the model.
+    const keys = Object.keys(patch);
+    if (keys.length === 1 && keys[0] === "faceIndex" && sheetMode?.takesFace()) {
+      pickFace(patch.faceIndex);
+      viewer.setFocusFaces([patch.faceIndex]);
+      return;
+    }
     applyPatch(patch, commit);
   },
   onNameChange(name) {
@@ -196,6 +215,7 @@ ui = createPanel(panelEl, {
     });
     downloadText(text, `${safeName(projectName)}.shapemaker.json`);
     cleanState = normalizeState(last.state);
+    cleanJob = sheetMode?.savedJob() ?? null;
     cleanName = projectName;
     refreshHistoryPayload();
     updateProjectStatus();
@@ -443,6 +463,7 @@ function openParsed(parsed) {
   ) {
     cleanState = normalizeState(last.state);
     cleanName = projectName;
+    cleanJob = sheetMode?.savedJob() ?? null;
     // Same shape, another job: the URL didn't move, but Undo must still step back.
     const jobOnly = sessionPushDepth === depthBefore && JSON.stringify(openedProduction) !== JSON.stringify(prevProduction);
     if (jobOnly) writeUrl(encodeHash(last.state), "push");
@@ -704,8 +725,10 @@ function regenerate({
   if (splitActive) disableSplit();
   const t0 = performance.now();
   let next;
+  // Cut and Fold draw their own parts: the shape alone, no printed shell.
+  const shapeOnly = !!sheetMode?.job();
   try {
-    next = compile(draft);
+    next = shapeOnly ? compileShapeView(draft) : compile(draft);
   } catch (err) {
     console.error("compile:", err);
     draftValid = false;
@@ -738,7 +761,7 @@ function regenerate({
   if (!next.validation.ok) {
     draftValid = false;
     viewer.setSplitEnabled(false);
-    ui.setResult(next, { limits: next.limits, invalid: true, warnings });
+    ui.setResult(next, { limits: next.limits ?? limitsForState(draft) ?? lastLimits, invalid: true, warnings });
     // The last good model stays on screen; with none, the viewport says why.
     ui.setEmptyNote(last ? null : next.validation);
     dropFiles();
@@ -794,8 +817,8 @@ function regenerate({
   const prevSeed = last?.state?.seed;
   last = stable;
   draft = { ...stable.state };
-  lastLimits = stable.metrics.limits;
-  const [w, d, h] = stable.metrics.extentsMm;
+  lastLimits = stable.metrics?.limits ?? stable.limits ?? lastLimits;
+  const [w, d, h] = stable.metrics?.extentsMm ?? stable.extentsMm;
   viewer.setDimensionCallout({ width: w, depth: d, height: h }, true);
   viewer.setMesh(stable.mesh, stable.orientation, {
     frame: shouldFrame,
@@ -805,15 +828,20 @@ function regenerate({
   });
   // Risk comes from compile; the face-remap path changed the orientation,
   // so only there is it re-derived (via the same metrics scan).
-  const printRisk =
-    stable === next
-      ? stable.metrics.printRisk
-      : computePrintRisk(stable.skeleton, stable.orientation.matrix);
-  viewer.setPrintRisk({
-    skeleton: stable.skeleton,
-    flatEdgeIndices: printRisk.flatEdgeIndices,
-    overhangFaceIndices: printRisk.overhangFaceIndices,
-  });
+  // Print risk is a printed shell's; Cut and Fold have none.
+  if (stable.metrics) {
+    const printRisk =
+      stable === next
+        ? stable.metrics.printRisk
+        : computePrintRisk(stable.skeleton, stable.orientation.matrix);
+    viewer.setPrintRisk({
+      skeleton: stable.skeleton,
+      flatEdgeIndices: printRisk.flatEdgeIndices,
+      overhangFaceIndices: printRisk.overhangFaceIndices,
+    });
+  } else {
+    viewer.setPrintRisk(null);
+  }
   ui.setResult(stable, { limits: lastLimits, warnings, warningKeys: reduced });
   ui.setEmptyNote(null);
   sheetMode?.onResult();
@@ -888,7 +916,9 @@ function refreshHistoryPayload() {
 
 function updateProjectStatus() {
   const dirty =
-    projectName !== cleanName || !statesEqual(draft, cleanState);
+    projectName !== cleanName ||
+    !statesEqual(draft, cleanState) ||
+    JSON.stringify(sheetMode?.savedJob() ?? null) !== JSON.stringify(cleanJob);
   ui.setProjectStatus({
     name: projectName,
     dirty,
@@ -928,10 +958,15 @@ function fallbackCopy(url) {
     viewer,
     ui,
     getLast: () => last,
-    applyPatch,
     download: downloadBlob,
     printFiles,
+    // Print builds the shell and Cut and Fold the shape alone: a switch rebuilds.
+    onProcessChange: () => {
+      if (draftValid || last) regenerate({ forceFrame: false, commit: false, fromHistory: true });
+    },
+    onJobChange: () => updateProjectStatus(),
   });
+  cleanJob = sheetMode.savedJob();
 }
 
 // Boot: prefer URL hash, else defaults. Seed the URL without a live-edit entry.

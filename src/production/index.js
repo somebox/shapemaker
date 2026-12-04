@@ -45,7 +45,7 @@ export function sheetOptions(job, state) {
   const common = { mode: job.process, board: boardOf(m), openings: openingSpec(state) };
   return job.process === "cut"
     ? { ...m, ...common, coupon: true, printBed: PRINT_BEDS[m.printBed] }
-    : { ...m, ...common, foldStyle: m.join === "sew" ? "mark" : m.foldStyle, rootFace: state.faceIndex }; // felt and cloth take no score line
+    : { ...m, ...common, foldStyle: m.join === "sew" ? "mark" : m.foldStyle, rootFace: m.rootFace >= 0 ? m.rootFace : state.faceIndex }; // felt and cloth take no score line
 }
 
 /** The parts of a production put together, as tagged triangles any renderer can draw. */

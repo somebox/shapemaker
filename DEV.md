@@ -215,7 +215,8 @@ from a branch" — `docs/` is documentation, not the site root.
 - Geometry modules must not import Three.js; the pipeline runs under
   `node --test`.
 - `compile(state)` is the only regeneration API; `compileShape(state)` is the
-  same path without the shell.
+  same path without the shell, and `compileShapeView(state)` adds the bare
+  faces as a mesh, which is what the app shows and builds in Cut and Fold.
 - `src/production/` and `src/sheet/` must not touch the DOM or a viewer, and the
   shape pipeline must not import them (`test/production.test.js` checks).
 - What a design makes is `listArtifacts()`, for the app and the CLI alike.

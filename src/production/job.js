@@ -100,6 +100,8 @@ export const JOB_DEFS = Object.freeze({
       ["mark", "Mark", "Engraved only; fold by hand"],
     ], { group: "main", when: (m) => !sews(m) }),
     ...stock("a4"),
+    // The face the first net centres on; -1 takes the face the shape rests on.
+    { key: "rootFace", kind: "face", label: "Net centre", default: -1 },
   ],
 });
 
@@ -113,6 +115,7 @@ export function validSetting(def, v) {
     case "choice": return def.options.some(([value]) => value === v);
     case "board": return typeof v === "string" && (v === "custom" || Object.hasOwn(BOARD_PROFILES, v));
     case "bed": return typeof v === "string" && Object.hasOwn(PRINT_BEDS, v);
+    case "face": return Number.isInteger(v) && v >= -1;
     case "size": return [v?.w, v?.h].every((n) => typeof n === "number" && n >= BOARD_MIN && n <= BOARD_MAX);
     default: return false;
   }

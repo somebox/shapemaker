@@ -14,7 +14,7 @@
 
 import {
   produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, serializeJob,
-  settingsOf, settingApplies, boardOf, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS, PLATE_CLIP,
+  settingsOf, settingApplies, boardOf, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
@@ -64,18 +64,17 @@ function saveSettings(s) {
  *   viewer: ReturnType<import("./viewer.js").createViewer>,
  *   ui: ReturnType<import("./ui.js").createPanel>,
  *   getLast: () => any,
- *   applyPatch: (patch: object, commit: boolean) => void,
  *   download: (data: BlobPart, filename: string, mime: string) => void,
  *   printFiles: () => object[],
+ *   onProcessChange: () => void,
+ *   onJobChange: () => void,
  * }} app
  */
-export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, printFiles }) {
+export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onProcessChange, onJobChange }) {
   const S = loadSettings();
   /** The latest production; null in Print. @type {any} */
   let prod = null;
   let buildTimer = null;
-
-  injectStyles();
 
   const panelEl = document.getElementById("panel");
   const canvasHost = document.getElementById("canvas-host");
@@ -104,7 +103,14 @@ export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, prin
     if (v === S.job.process) return;
     switchOverlays(S.job.process, v);
     S.job.process = v;
-    changed();
+    changed(false);
+    // Print builds the shell, Cut and Fold the shape alone; the rebuild lays
+    // the parts out again through onResult.
+    onProcessChange();
+    if (v === "print") {
+      prod = null;
+      render();
+    }
   });
   buildRow.root.classList.add("sheet-build");
   buildRow.root.dataset.wide = "1";
@@ -172,6 +178,13 @@ export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, prin
     syncPanel();
     if (rebuild) scheduleBuild();
     else render();
+    onJobChange();
+  }
+
+  /** The face Fold's first net centres on: its own pick, else the resting face. */
+  function rootFace() {
+    const pick = S.job.fold.rootFace;
+    return pick >= 0 ? pick : getLast()?.state?.faceIndex ?? null;
   }
 
   function syncPanel() {
@@ -189,6 +202,7 @@ export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, prin
     faceRow.hidden = process === "cut";
     faceLabel.textContent = process === "fold" ? "Net centres on" : "Rests on";
     faceHint.textContent = process === "fold" ? "Click a face on the model to centre the first net on it." : faceHintPrint;
+    ui.showFace(process === "fold" ? rootFace() : null);
     hud?.classList.toggle("sheet-mode", sheetMode);
     flatInput.checked = S.flat;
     buildRow.sync();
@@ -457,7 +471,22 @@ export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, prin
   return {
     /** Called after every rebuild of the model. */
     onResult() {
+      // A new shape with fewer faces drops a net centre it no longer has.
+      const faces = getLast()?.skeleton?.faces?.length ?? 0;
+      if (S.job.fold.rootFace >= faces) {
+        S.job.fold.rootFace = -1;
+        saveSettings(S);
+      }
       if (S.job.process !== "print") scheduleBuild();
+      syncPanel();
+    },
+    /** Whether a face click belongs to the job: Fold's net centre. */
+    takesFace: () => S.job.process === "fold",
+    /** Centre Fold's first net on this face; the model stays as it rests. */
+    pickFace(faceIndex) {
+      if (S.job.process !== "fold" || !Number.isInteger(faceIndex)) return;
+      S.job.fold.rootFace = faceIndex;
+      changed();
     },
     /** Called when a rebuild fails: the last layout's files go, and so does any build or weld still on its way. */
     onInvalid() {
@@ -487,65 +516,4 @@ export function mountSheetMode({ viewer, ui, getLast, applyPatch, download, prin
       changed();
     },
   };
-}
-
-function injectStyles() {
-  const style = document.createElement("style");
-  style.textContent = `
-#panel .control[hidden], #panel .control-cluster[hidden], #panel .control-row[hidden], #panel p[hidden],
-.sheet-control[hidden], .sheet-custom[hidden], .sheet-flat[hidden], .sheet-flat-tip[hidden],
-.section-hud.sheet-mode > :not(.sheet-flat-toggle), .section-hud:not(.sheet-mode) > .sheet-flat-toggle,
-.sheet-material[hidden] { display: none; }
-.sheet-build .control-row { margin-bottom: 2px; }
-.sheet-material { margin: 0 0 6px; }
-.sheet-custom { grid-template-columns: 4.5rem 1fr auto 1fr auto; align-items: center; gap: 6px; margin-top: 4px; }
-.sheet-num {
-  width: 100%; min-width: 0; padding: 3px 6px; font: 0.75rem var(--font-mono); color: var(--text);
-  background: var(--panel-inset); border: 1px solid var(--line); border-radius: 3px;
-}
-#canvas-host .section-hud { z-index: 2; }
-.sheet-flat {
-  position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column;
-  background: var(--bg); padding: 12px 12px 60px;
-}
-.sheet-flat-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.sheet-flat-tabs { display: flex; gap: 4px; }
-.sheet-tab {
-  font: 500 0.68rem var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-dim);
-  background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 3px 9px; cursor: pointer;
-}
-.sheet-tab[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
-.sheet-flat-legend { display: flex; gap: 12px; margin-left: auto; font: 0.68rem var(--font-mono); color: var(--text-dim); }
-.sheet-legend-item::before {
-  content: ""; display: inline-block; width: 14px; height: 0; margin-right: 5px; vertical-align: middle;
-  border-top: 2px solid var(--c);
-}
-.sheet-flat-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
-.sheet-board { width: 100%; height: 100%; }
-.sheet-board-bg { stroke: rgba(0,0,0,0.25); stroke-width: 0.6; }
-.sheet-part { cursor: pointer; }
-.sheet-part-hit { fill: transparent; stroke: none; pointer-events: fill; }
-.sheet-part-fill { fill: rgba(0,0,0,0.04); stroke: none; pointer-events: none; transition: fill 120ms ease; }
-.sheet-line { pointer-events: none; }
-.sheet-part:hover .sheet-part-fill,
-.sheet-part:focus-visible .sheet-part-fill { fill: color-mix(in srgb, #ffcc44 45%, transparent); }
-.sheet-part:focus { outline: none; }
-.sheet-part--coupon { cursor: help; }
-.sheet-part--printed .sheet-part-fill { fill: ${PLATE_CLIP}; }
-.sheet-part--printed .sheet-line--cut { stroke: #8a4a20; }
-.sheet-part--printed:hover .sheet-part-fill,
-.sheet-part--printed:focus-visible .sheet-part-fill { fill: #ffcc44; }
-.sheet-line { fill: none; stroke-width: 0.45; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.sheet-line--cut { stroke-width: 1.2; }
-.sheet-line--mark { stroke-width: 0.8; opacity: 0.75; }
-.sheet-line--valley, .sheet-line--mountain, .sheet-line--score { stroke-width: 1.1; }
-.sheet-line--mountain { stroke-dasharray: 6 3; }
-.sheet-line--valley { stroke-dasharray: 6 2 1.5 2; }
-.sheet-flat-tip {
-  position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 3px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent); font: 500 0.72rem var(--font-mono); color: var(--accent);
-  pointer-events: none;
-}
-`;
-  document.head.append(style);
 }

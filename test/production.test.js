@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile, compileShape } from "../src/compile.js";
+import { compile, compileShape, compileShapeView } from "../src/compile.js";
 import { DEFAULT_STATE, PRINT_KEYS } from "../src/schema.js";
 import { parseProject, serializeProjectV1 } from "../src/project-format.js";
 import { boardSvg } from "../src/sheet/index.js";
@@ -57,6 +57,47 @@ describe("compileShape", () => {
     assert.equal(r.validation.ok, false);
     assert.equal(r.skeleton, null);
     assert.ok(compileShape({ base: "cube", circumdiameterMm: -1 }).validation.errors.length);
+  });
+});
+
+describe("compileShapeView", () => {
+  it("shows the shape alone: one triangle fan per face, each tagged with its face", () => {
+    const r = compileShapeView(dodeca);
+    assert.equal(r.validation.ok, true);
+    assert.equal(r.metrics, null);
+    assert.equal(r.mesh.faceId.length, 12 * 3);
+    assert.equal(r.mesh.indices.length, r.mesh.faceId.length * 3);
+    assert.deepEqual([...new Set(r.mesh.faceId)].sort((a, b) => a - b), [...Array(12).keys()]);
+    assert.deepEqual(r.orientation, compile(dodeca).orientation);
+    assert.ok(r.limits);
+  });
+
+  it("measures what the shell would, within the wall", () => {
+    const a = compile(dodeca).metrics.extentsMm, b = compileShapeView(dodeca).extentsMm;
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 10, `${a} vs ${b}`);
+  });
+
+  it("builds where only the printed shell fails, and fails where the shape does", () => {
+    assert.equal(compileShapeView({ ...dodeca, wallMm: 0 }).validation.ok, true);
+    const bad = compileShapeView({ base: "nothing" });
+    assert.equal(bad.validation.ok, false);
+    assert.equal(bad.mesh, null);
+  });
+});
+
+describe("Fold's net centre", () => {
+  it("defaults to the resting face, and a pick of its own wins", () => {
+    const state = compileShape(dodeca).state;
+    const at = (rootFace) => sheetOptions(normalizeJob({ process: "fold", fold: { rootFace } }), state).rootFace;
+    assert.equal(at(undefined), state.faceIndex);
+    assert.equal(at(-1), state.faceIndex);
+    assert.equal(at(5), 5);
+    assert.equal(normalizeJob({ fold: { rootFace: 2.5 } }).fold.rootFace, -1);
+  });
+
+  it("is kept in a saved job only when picked", () => {
+    assert.equal(serializeJob({ process: "cut" }).fold, undefined);
+    assert.deepEqual(serializeJob({ process: "cut", fold: { rootFace: 3 } }).fold, { rootFace: 3 });
   });
 });
 

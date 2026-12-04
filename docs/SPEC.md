@@ -83,6 +83,7 @@ compile(state) -> {
 }
 
 compileShape(state) -> { skeleton, validation, state }
+compileShapeView(state) -> compileShape() + { mesh, orientation, extentsMm, limits }
 
 Skeleton    { positions: Float64Array, faces: number[][], edges: [i, j][] }
 Mesh        { positions: Float32Array, indices: Uint32Array,
