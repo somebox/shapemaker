@@ -101,7 +101,14 @@ describe("followFace", () => {
     for (let i = 0; i < a.faces.length; i++) assert.equal(followFace(a, i, b), i);
   });
 
-  it("finds the face pointing the same way after a renumbering", () => {
+  it("keeps faces through a resize, coplanar pieces included", () => {
+    const shape = { base: "cube", subdiv: 2, subdivStyle: "grid", ...closed };
+    const a = compileShape({ ...shape, circumdiameterMm: 80 }).skeleton, b = compileShape({ ...shape, circumdiameterMm: 160 }).skeleton;
+    assert.ok(a.faces.length > 6);
+    for (let i = 0; i < a.faces.length; i++) assert.equal(followFace(a, i, b), i);
+  });
+
+    it("finds the face pointing the same way after a renumbering", () => {
     const a = compileShape(dodeca).skeleton;
     const order = [...a.faces.keys()].reverse();
     const b = { ...a, faces: order.map((k) => a.faces[k]) };

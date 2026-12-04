@@ -424,7 +424,13 @@ function withoutNetCentre(job) {
  */
 function openProjectText(text) {
   const parsed = parseProject(text);
-  if (parsed.ok) whenCsgReady(parsed.state, () => openParsed(parsed), parsed.project.production?.process ?? "print");
+  // A later Open wins over one still waiting for the Through library.
+  const request = ++openRequest;
+  if (parsed.ok) {
+    whenCsgReady(parsed.state, () => {
+      if (request === openRequest) openParsed(parsed);
+    }, parsed.project.production?.process);
+  }
   else openParsed(parsed);
 }
 
@@ -576,6 +582,17 @@ const SKELETON_KEYS = [
 
 /** Edits that arrived while the mesh library loads, merged; null when none wait. */
 let csgWaiting = null;
+/** The latest Open; an older one still loading is dropped. */
+let openRequest = 0;
+
+/** Run edits that wait for the library now, and drop the wait: for leaving Print. */
+function drainCsgWaiting() {
+  if (!csgWaiting) return false;
+  const { patch, commit } = csgWaiting;
+  csgWaiting = null;
+  schedulePatch(patch, commit);
+  return true;
+}
 
 function applyPatch(patch, commit) {
   if (splitActive) return;
@@ -589,8 +606,11 @@ function applyPatch(patch, commit) {
   }
   const prospective = { ...draft, ...normalized };
   if (needsCsgFor(prospective) && !csgReady()) {
-    csgWaiting = { patch: normalized, commit };
+    const waiting = { patch: normalized, commit };
+    csgWaiting = waiting;
     whenCsgReady(prospective, () => {
+      // Drained already, when Cut or Fold took over meanwhile.
+      if (csgWaiting !== waiting) return;
       const { patch: merged, commit: anyCommit } = csgWaiting;
       csgWaiting = null;
       schedulePatch(merged, anyCommit);
@@ -732,9 +752,9 @@ function currentProcess() {
   return sheetMode?.job()?.process ?? "print";
 }
 
-/** Only Print builds the shell, so only Print waits for Through's library. */
+/** Only Print builds the shell, so only Print waits for Through's library. Anything not Cut or Fold is Print, as normalizeJob() reads it. */
 function needsCsgFor(state, process = currentProcess()) {
-  return process === "print" && needsCsg(state);
+  return process !== "cut" && process !== "fold" && needsCsg(state);
 }
 
 function whenCsgReady(state, run, process = currentProcess()) {
@@ -1024,7 +1044,11 @@ function fallbackCopy(url) {
     // Print builds the shell and Cut and Fold the shape alone: a switch rebuilds.
     // Even after a failed build: the other process may build this draft, and
     // the URL takes it then. Print may need the Through library first.
-    onProcessChange: () => whenCsgReady(draft, () => regenerate({ forceFrame: false, commit: true })),
+    onProcessChange: () => {
+      // Edits waiting on Print's library build now, the Cut or Fold way.
+      if (currentProcess() !== "print" && drainCsgWaiting()) return;
+      whenCsgReady(draft, () => regenerate({ forceFrame: false, commit: true }));
+    },
     isDraftValid: () => draftValid,
     onJobChange: () => {
       if (!swappingJob) refreshHistoryPayload();
@@ -1082,6 +1106,8 @@ try {
   });
 }
 updateProjectStatus();
+// The entry this visit landed on takes its job and baseline, not the last visit's.
+refreshHistoryPayload();
 // A shared link means the visitor came to see a specific shape — never
 // interpose the tutorial over it. The header "?" still offers it.
 if (!boot.ok) maybeShowFirstVisit(() => chrome.openOnboarding());
