@@ -107,13 +107,12 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     if (v === S.job.process) return;
     switchOverlays(S.job.process, v);
     S.job.process = v;
-    if (v === "print") {
-      // No sheet build may land in Print, and a failed Print build must not
-      // leave the parts on screen.
-      clearTimeout(buildTimer);
-      prod = null;
-      viewer.setAltModel(null);
-    }
+    // The last layout was another process's: no build of it may land, and
+    // none of its files may be offered meanwhile. A failed Print build must
+    // not leave the parts on screen either.
+    clearTimeout(buildTimer);
+    prod = null;
+    if (v === "print") viewer.setAltModel(null);
     changed(false);
     // Print builds the shell, Cut and Fold the shape alone; the rebuild lays
     // the parts out again through onResult.

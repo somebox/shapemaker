@@ -429,7 +429,7 @@ function openProjectText(text) {
   if (parsed.ok) {
     whenCsgReady(parsed.state, () => {
       if (request === openRequest) openParsed(parsed);
-    }, parsed.project.production?.process);
+    }, parsed.project.production?.process ?? "print");
   }
   else openParsed(parsed);
 }
@@ -478,6 +478,8 @@ function openParsed(parsed) {
   refreshHistoryPayload();
 
   const prevOpenId = openId;
+  // An edit still waiting for the library was the old design's.
+  csgWaiting = null;
   projectName = parsed.project.name || "Untitled";
   openId = ++openCount;
   openedProduction = parsed.project.production ?? null;
@@ -532,6 +534,8 @@ window.addEventListener("popstate", () => {
   const process = restored.openId !== undefined && restored.openId !== openId
     ? restored.job?.process ?? "print"
     : currentProcess();
+  // An edit still waiting for the library belongs to the entry being left.
+  csgWaiting = null;
   whenCsgReady(restored.draft, () => {
     liveHistoryEdit = false;
     draft = restored.draft;
