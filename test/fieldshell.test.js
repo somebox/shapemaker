@@ -69,6 +69,19 @@ describe("field shell on the samples", () => {
     }
   });
 
+  it("keeps the inner skin under the outer on a tall spike at low Smooth (r1-803)", () => {
+    // Read between samples on a steep inner flank, the inner skin swung out
+    // to 56 mm on a ray where the outer skin is at 27 (section 15).
+    const solid = build({ edgeDiv: 10, base: "rhombicosidodeca", spike: 2.64, jitter: 0.5, borderFraction: 0.19, filletMm: 1.7, openingAxis: "normal", soften: 4 });
+    const Q = solid.mesh.positions64, P = Q.length / 6;
+    let over = 0;
+    for (let i = 0; i < P; i++) {
+      const ro = Math.hypot(Q[i * 3], Q[i * 3 + 1], Q[i * 3 + 2]), ri = Math.hypot(Q[(P + i) * 3], Q[(P + i) * 3 + 1], Q[(P + i) * 3 + 2]);
+      if (ri > ro - 0.25 * DEFAULT_STATE.wallMm) over++;
+    }
+    assert.equal(over, 0);
+  });
+
   it("turns Through sides Tapered on a subdivided shape too, laid out on the samples", () => {
     const solid = build({ base: "icosahedron", subdiv: 1, soften: 40, openingAxis: "through" });
     assert.ok(!solid.info.formFallback);

@@ -44,6 +44,15 @@ const SAMPLES_MOST = 50000;
 /** The wall's step along a ray stops growing where the surface lies flatter than this to it (cos θ). */
 const COS_LEAST = 0.15;
 /**
+ * A look between samples stays within this share of its triangle's corners:
+ * over the largest corner's radius, or under |q| times the least (where a
+ * plane would be). On a steep skin (an inner flank of a tall spike at low
+ * Smooth) a sample's slope N / (N · X) grows without bound and the cubic
+ * swung the radius out to three times its corners'. The outer skin rises
+ * at most 0.2 % over its corners at a sharp tip (section 15).
+ */
+const LOOK_SLACK = 0.01;
+/**
  * Times the inner skin is measured against the outer one and moved, and the
  * share of the wall it may then be over by (never under: a sample is moved
  * to WALL_TOL over the wall when it is under it or over by twice that).
@@ -293,7 +302,8 @@ function cloughTocher(f1, f2, f3, d1x, d1y, d2x, d2y, d3x, d3y, xb, yb, xc, yc, 
  * stays exactly a plane; its gradient at a sample, in any plane through
  * it, is N_i / (N_i · X_i) (N_i the sample's normal, X_i = r_i d_i), so
  * the skin is smooth (C1) across every edge and follows the samples'
- * normals.
+ * normals; but a look is held within LOOK_SLACK of its triangle's corners
+ * (only continuous where that holds it).
  *
  * @param {ReturnType<typeof skinGeometry>} geo
  * @param {Float64Array} r  per sample (mm)
@@ -380,7 +390,10 @@ function radialSkin(geo, r) {
       const nz = la * N[a * 3 + 2] + lb * N[b * 3 + 2] + lc * N[c * 3 + 2];
       const nl = Math.hypot(nx, ny, nz);
       skin.nx = nx / nl; skin.ny = ny / nl; skin.nz = nz / nl;
-      return Math.hypot(qx, qy, qz) / G;
+      const ql = Math.hypot(qx, qy, qz);
+      const hi = Math.max(r[a], r[b], r[c]) * (1 + LOOK_SLACK), lo = ql * Math.min(r[a], r[b], r[c]) * (1 - LOOK_SLACK);
+      const rr = ql / G;
+      return !(G > 0) || rr > hi ? hi : rr < lo ? lo : rr;
     },
   };
   return skin;

@@ -14,7 +14,7 @@ import { sfc32 } from "../../src/points/random.js";
 import { clearFieldCache } from "../../src/solid/fieldshaper.js";
 import { firstStellationT } from "../../src/solid/spike.js";
 import { meshTopology } from "../../src/mesh.js";
-import { crossingsOf, foldsOf, reachOf, wallOf } from "./shell-bench.mjs";
+import { crossingsOf, dist2Tri, foldsOf, reachOf } from "./shell-bench.mjs";
 
 const stella = firstStellationT(hullSkeletonForBase("octahedron", {}));
 
@@ -168,15 +168,83 @@ export function measureDesign(design, engine) {
       out.unused = 0;
       for (let i = 0; i < V; i++) if (!used[i]) { vk[i] = 2; out.unused++; }
       if (hollow) {
-        // (Searched within four walls, as the bench does.)
-        const w = wallOf(mesh, tk, vk, 4 * state.wallMm);
-        if (w) out.wall = { min: w.min, p01: w.p01, median: w.median };
+        const w = wallUnder(mesh, tk, vk, state.wallMm);
+        if (w) out.wall = w;
       }
       const f = foldsOf(mesh, tk, 0);
       out.fold = { p99: f.p99, max: f.max };
     }
   }
   return out;
+}
+
+/**
+ * The wall as the mesh has it, where it is thinner than `wallMm`: from every
+ * vertex of each skin (vk 0 outer, 1 inner, else not measured), the distance
+ * to the nearest triangle of the other skin (tk 0 or 1), looked for within
+ * `wallMm` only, so a vertex further than that counts as `wallMm`. (The
+ * bench's wallOf looks within four walls, too slowly for meshes of
+ * hundreds of thousands of triangles.) The least, the 1st percentile and
+ * how many vertices fall under 0.9 of it; null if there is no inner skin.
+ */
+export function wallUnder(mesh, tk, vk, wallMm) {
+  const P = mesh.positions64, I = mesh.indices, T = I.length / 3;
+  const cell = wallMm;
+  // Each skin's triangles by the cells their boxes meet (number keys), and their boxes.
+  const box = new Float64Array(T * 6);
+  const grids = [new Map(), new Map()];
+  const key = (i, j, k) => ((i + 4096) * 8192 + (j + 4096)) * 8192 + (k + 4096);
+  let inner = 0;
+  for (let t = 0; t < T; t++) {
+    if (tk[t] > 1) continue;
+    if (tk[t] === 1) inner++;
+    let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (let q = 0; q < 3; q++) {
+      const v = I[t * 3 + q] * 3;
+      lx = Math.min(lx, P[v]); ly = Math.min(ly, P[v + 1]); lz = Math.min(lz, P[v + 2]);
+      hx = Math.max(hx, P[v]); hy = Math.max(hy, P[v + 1]); hz = Math.max(hz, P[v + 2]);
+    }
+    box.set([lx, ly, lz, hx, hy, hz], t * 6);
+    const g = grids[tk[t]];
+    for (let i = Math.floor(lx / cell); i <= Math.floor(hx / cell); i++)
+      for (let j = Math.floor(ly / cell); j <= Math.floor(hy / cell); j++)
+        for (let k = Math.floor(lz / cell); k <= Math.floor(hz / cell); k++) {
+          const c = key(i, j, k);
+          let l = g.get(c);
+          if (!l) g.set(c, (l = []));
+          l.push(t);
+        }
+  }
+  if (!inner) return null;
+  const seen = new Int32Array(T).fill(-1);
+  const lim2 = wallMm * wallMm;
+  const all = [];
+  let least = Infinity;
+  for (let v = 0; v < vk.length; v++) {
+    if (vk[v] > 1) continue;
+    const g = grids[1 - vk[v]];
+    const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+    const ci = Math.floor(x / cell), cj = Math.floor(y / cell), ck = Math.floor(z / cell);
+    let best = lim2;
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (let k = ck - 1; k <= ck + 1; k++) {
+      const l = g.get(key(i, j, k));
+      if (!l) continue;
+      for (const t of l) {
+        if (seen[t] === v) continue;
+        seen[t] = v;
+        const o = t * 6;
+        const dx = Math.max(box[o] - x, 0, x - box[o + 3]), dy = Math.max(box[o + 1] - y, 0, y - box[o + 4]), dz = Math.max(box[o + 2] - z, 0, z - box[o + 5]);
+        if (dx * dx + dy * dy + dz * dz >= best) continue;
+        const d = dist2Tri(x, y, z, P, I[t * 3] * 3, I[t * 3 + 1] * 3, I[t * 3 + 2] * 3);
+        if (d < best) best = d;
+      }
+    }
+    const d = Math.sqrt(best);
+    all.push(d);
+    if (d < least) least = d;
+  }
+  all.sort((a, b) => a - b);
+  return { min: least, p01: all[Math.floor(0.01 * all.length)], under90: all.filter((d) => d < 0.9 * wallMm).length, measured: all.length };
 }
 
 /** What a field build's record says is wrong with it (empty: nothing). */

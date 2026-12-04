@@ -101,7 +101,7 @@ function triangleGrid(P, I, tris, cell) {
 }
 
 /** Squared distance from p to triangle abc (flat xyz arrays, corner offsets a, b, c). */
-function dist2Tri(px, py, pz, P, a, b, c) {
+export function dist2Tri(px, py, pz, P, a, b, c) {
   const ax = P[a], ay = P[a + 1], az = P[a + 2];
   const abx = P[b] - ax, aby = P[b + 1] - ay, abz = P[b + 2] - az;
   const acx = P[c] - ax, acy = P[c + 1] - ay, acz = P[c + 2] - az;
