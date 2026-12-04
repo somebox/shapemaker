@@ -7,7 +7,9 @@ full record of the current approach is
 below is what the reviewers said and what we take from it. Section 10 is
 the prototype of the radius field and its bench (2026-11-29); section 11
 builds the printed shell's walls and openings on it, section 12 lays
-that shell out on the field's own samples, and section 13 holds its wall.
+that shell out on the field's own samples, section 13 holds its wall,
+section 14 makes it fast enough, and section 15 runs the slice and the
+sweeps on it (2026-12-04).
 
 ## 1. The product in brief
 
@@ -429,6 +431,8 @@ The points worth taking, best first. Each names who raised it.
    layout, its wall and its time in sections 12 to 14.
 4. **Lip roundover, then setback fillets** at Soften 0 if still wanted.
 5. **A 20-design slice, the full sweeps, then the deletion milestone.**
+   The slice and the sweeps ran on 2026-12-04: see section 15. The
+   deletion milestone waits on what 15.6 names.
 
 ### 9.6 Decided (2026-11-29)
 
@@ -1473,3 +1477,234 @@ a few moves of the slider, is past that.
   bench, so step 5's slice of 20 designs and the full sweeps can run on
   it; step 4 (lip roundover and setback fillets at Smooth 0) only if
   still wanted.
+
+## 15. The slice and the sweeps
+
+Status: 2026-12-04, step 5 of 9.5. Same branch, local only.
+
+**In short.** The slice of 20 designs builds clean on both engines. Of
+3,000 random designs, the 2,412 without Rounding build on the field with
+no fault in the mesh: all 2,213 it builds are closed, one piece with a
+hole per opening, cross nothing in double or float32 and keep their Size.
+Today's engine builds 2,033 of the same designs, 1,914 of them clean;
+299 designs are clean on the field only, none on today's only, and the
+field refuses 197 to today's 365. Getting there took five fixes to the
+field (15.3). Two things stand before the deletion milestone (15.5).
+Near the tips of tall spikes and in deep dimples at low Smooth the wall
+comes out thin: under 0.9 of the one asked for on 124 of 1,855 hollow
+builds, under 0.8 on 78. And Rounding still takes the ring layout under
+the field, with a fault on 64 of its 539 builds.
+
+### 15.1 What was run
+
+`scripts/field-sweep.mjs` builds each design through `runPipeline`, as a
+link holds it, on today's Smooth and on the field (`smoothEngine:
+"field"`), each build in a process of its own, six at once (so times run
+slow, the same for both), stopped after 120 s. The designs and measures
+are in `scripts/lib/sweep.mjs`.
+
+- **The slice:** 20 designs that between them cover every base family
+  and every control the field reads (solid, closed, ellipse openings,
+  every Sides, Break out, Spike and dimples, Truncate, Dual, Jitter,
+  Subdivide in both styles, Rounding, Scaled walls, Draft and Fine, other
+  sizes), each at Smooth 15, 40 and 80: 60 builds on each engine.
+- **The random sweep:** 3,000 designs from seed 1, every base and every
+  control drawn over its range, weighted toward common use: 85 % hollow
+  and 80 % of those with openings, Size 100 mm in 80 %, Normal in 70 %,
+  Rounding in 20 %, and Smooth 1 to 20 % in 30 % of designs (where the
+  field works hardest), 1 to 100 % in the rest.
+- **Measured on every build:** closed; one body (two for a closed hollow
+  shell, outside and inside); a hole per opening; no crossings in double
+  or after rounding to float32; the reach against Size/2. On the field's
+  sample layout also the least wall between the skins' triangles and the
+  fold p99.
+- **A fault on the field:** it throws or times out, is open, has the
+  wrong bodies or holes, crosses itself, comes over Size/2 by more than
+  0.01 mm or short of it by more than 1 % (an opening where the field is
+  widest leaves the part a little short: decision 3), or its wall falls
+  under 0.9 of the one asked for.
+
+### 15.2 The slice
+
+On the final code. Every design built on both engines, all closed, one
+piece with a hole per opening, crossing nothing in double or float32: no
+fault on either.
+
+| 60 builds each | Today | The field |
+|---|---|---|
+| Built / refused / threw | 60 / 0 / 0 | 60 / 0 / 0 |
+| Faults | none | none |
+| Time, cold: median / p95 / most | 45 / 267 / 317 ms | 155 / 602 / 973 ms |
+| Median at Smooth 15 / 40 / 80 | 50 / 48 / 35 ms | 172 / 155 / 143 ms |
+| Triangles, median at Smooth 40 | 62,000 | 30,000 |
+| Reach / (Size/2): least / median | 0.47 / 0.92 | 0.995 / 1.000 |
+| Wall least / asked (sample layout, 54 hollow builds) | – | worst 0.953 |
+| Fold p99: median / p95 / worst | – | 4.8° / 17.1° / 24.1° |
+
+Times are cold builds (every cache cleared, so the field is built from
+scratch each time; moving the slider reuses it, section 14) with six at
+once. The slowest are the dimpled icosidodecahedron (0.97 s) and the
+spiked icosahedron (0.71 s) at 15 %, as on the bench. The thinnest walls
+are 4.7 % under at the spiked icosahedron's tips and the stella's
+valleys, within what was accepted in 13.4. Four builds come short of
+Size by 0.01 to 0.26 mm, where an opening takes the widest place (the
+truncated cube at 40 %). Three use Rounding, so the ring layout.
+
+![The 20 designs of the slice at Smooth 40, each as its own state has it, each drawn to the same width. Pairs, today then the field, four designs a row. Rows: the default icosidodecahedron, cube, solid tetrahedron, dodecahedron with ellipse openings; closed rhombicosidodecahedron, globe, twisted globe, sphere with Through and Break out; random hull, rhombic enneacontahedron, icosahedron with Spike 2, dimpled icosidodecahedron; stella octangula with Straight sides, truncated cube, jittered dual dodecahedron, jittered cuboctahedron; subdivided spiked icosahedron, cube with Subdivide 2 in grid and Rounding, rhombic dodecahedron on Draft with Scaled walls, rhombic triacontahedron on Fine at Size 60.](images/shell-slice.png)
+
+### 15.3 What the sweeps found, and what was fixed
+
+The first 480 random designs, on the code of section 14, built 407 on the
+field, 17 threw and 56 were refused. Four faults of the field, each now
+fixed with a test (commit `505a498`):
+
+- **Openings smaller than the samples.** Section 12 thins an opening's
+  outline to a third of the field's sample spacing. An opening under
+  about one spacing across was thinned to two points, and its outline
+  went out and back on itself: a directed edge used twice, or a rim
+  triangle with a repeated corner. 16 of the 17 that threw (9 of them
+  clean on today's engine). An outline now keeps points at most a twelfth
+  of its own length apart, and never fewer than three
+  (`OUTLINE_LEAST_POINTS` in `src/solid/fieldshell.js`).
+- **Corners on no face.** Jitter can move a point inside the hull; the
+  skeleton keeps it as a corner on no face (112 of the 266 corners of one
+  jittered twisted globe). Today's shell carries it into the mesh as a
+  point on no triangle. The field took
+  it as a sample on no triangle, with no mass, and the heat step divided
+  by zero: a solid shell came out with NaN positions after 32 s (the
+  last of the 17), and a hollow one was refused as "too thick for this
+  shape at this Smooth" (4 designs that today builds clean). Such a
+  sample now keeps its own radius out of the solve (`radiusField`), takes
+  its ray as its normal, and counts in neither the largest radius (the
+  scale to Size) nor the wall (`src/solid/fieldshaper.js`).
+- **Subdivide with Through sides** skipped the field: the pipeline lays a
+  subdivided shape's shell out on its unsmoothed faces except under
+  Through, and that design came out as flat facets of the smoothed
+  skeleton (reach 40 to 45 mm of 50, holes miscounted on 3). Under the
+  field Through turns Tapered (decision 2), so the pipeline now lays it
+  out as any other subdivided shape (`layoutOf` in `src/pipeline.js`).
+- **Over Size by up to 0.11 mm.** The field is scaled so that its largest
+  sample is at Size/2 (decision 3), but read between samples beside a
+  sharp tip its interpolant rises a little higher: 53 of 301 builds on
+  the sample layout came over, 14 by more than 0.01 mm, the most 0.11 mm
+  (a twisted globe at Smooth 2 on Draft). The shell is now scaled back,
+  over the points of its triangles.
+
+The full sweep on that code found a fifth (commit `6ca14ae`):
+
+- **An inner skin through the outer one.** On a tall spike at low Smooth
+  (a rhombicosidodecahedron with Spike 2.64 at 4 %) three inner points
+  stood up to 29 mm outside the outer skin on their own rays, 5.7 mm over
+  Size/2, and the wall there was 0. A look between samples interpolates
+  |q|/r by a Clough–Tocher cubic whose slope at a sample is N / (N · X);
+  on a steep inner flank N · X nears 0, the slope grows without bound and
+  the cubic swung the radius out to three times its triangle's corners. A
+  look now stays within 1 % of its corners: under the largest corner's
+  radius, and over |q| times the least, where a plane would be
+  (`LOOK_SLACK` in `src/solid/fieldshaper.js`). The outer skin rises at
+  most 0.2 % over its corners at a sharp tip, so it is not touched
+  elsewhere.
+
+Three faults of the sweep itself, also fixed: a build that ran out of
+memory (4 GB) ended the whole sweep, as worker threads share one
+process, so each build now runs in a process of its own; the wall and
+the reach read the points on no triangle that both engines leave in the
+mesh, so they are measured over triangles; and the bench's wall measure
+(`wallOf`, looking within four walls) took minutes on meshes of hundreds
+of thousands of triangles, so 31 builds were recorded as timeouts; they
+build in 1.9 to 5.6 s. The sweep now looks within one wall only (`wallUnder`),
+which finds the same least wall 12 to 50 times faster.
+
+### 15.4 The random sweep
+
+On the final code (commit `6ca14ae`), 3,000 designs on each engine, split
+by Rounding, which takes the ring layout under the field (12.4). Times
+are cold builds, six at once.
+
+| 3,000 designs | Today, no Rounding | Field, no Rounding | Today, Rounding | Field, Rounding |
+|---|---|---|---|---|
+| Designs | 2,412 | 2,412 | 588 | 588 |
+| Refused | 365 | 197 | 90 | 45 |
+| Threw / timed out | 8 / 6 | 2 / 0 | 0 / 1 | 4 / 0 |
+| Built / clean | 2,033 / 1,914 | 2,213 / 2,213 | 497 / 463 | 539 / 498 |
+| Holes miscounted / crossing / float32 only | 75 / 43 / 6 | 0 / 0 / 0 | 19 / 13 / 3 | 37 / 0 / 18 |
+| Short of Size by over 1 % | 1,574 | 0 | 422 | 0 |
+| Time: median / p95 / p99 | 62 / 1,262 / 3,076 ms | 211 / 1,842 / 3,626 ms | 85 / 1,536 / 5,031 ms | 199 / 1,990 / 5,070 ms |
+| Triangles: median / p95 / most | 66,000 / 619,000 / 5.7 M | 51,000 / 536,000 / 3.5 M | 95,000 / 1.2 M / 8.9 M | 94,000 / 1.8 M / 30.8 M |
+
+- **The same designs, without Rounding:** clean on both 1,914, on the
+  field only 299, on today's only none, on neither 199 (194 of them
+  refused by both). Today refuses 171 that the field builds clean: 139
+  as "inner edges fold over", 18 as too thick for Through, 14 as Through
+  coming out through a neighbouring face. The field refuses 3 that today
+  builds: dimples reaching within 0.5 to 2 mm of the centre, which today
+  builds with faults.
+- **What threw on the field** throws on today's engine too, before the
+  shell: a hull with an edge used twice by its faces, and a recursion too
+  deep in `buildShell`.
+- **With Rounding:** clean on both 462, on the field only 36, on today's
+  only 1 (a ring layout crossing in float32).
+- **Time.** The field takes about three times today's median, in line
+  with the bench (14.3, cold). On Normal alone its median is 223 ms and
+  its p95 1.6 s over 1,568 builds, against the bench's 441 ms cold p95:
+  the sweep has larger parts, more Subdivide and Jitter, and its share of
+  low Smooth.
+- **Folds.** The fold p99 is over 45° on 222 of the 2,213 builds, nearly
+  all tall spikes, dimples or tetrahedra at low Smooth (median 10 %), and
+  36 above 30 % with tall spikes or deep dimples. Not yet looked at close
+  up.
+
+### 15.5 What is left
+
+- **The wall at tall tips and in deep dimples, at low Smooth.** 124 of
+  the 1,855 hollow builds on the sample layout have a least wall under
+  0.9 of the one asked for, 78 under 0.8, the worst 0.23. 113 of them
+  are Spike 1.5 or more or dimples, and 100 are at Smooth 15 % or less.
+  Today's engine refuses 46 of those designs, builds 67 clean and 11 with
+  faults. The thinnest place is not in a valley (13.2) but under a tip:
+  near its tip a tall spike is narrower than two walls, and an inner
+  point under one flank comes within 0.4 to 0.7 mm of the other flank's
+  outside (on two of them the nearest outer triangle is 5 and 10 mm from
+  the point's own outer point). Both corrections of the wall, the inner
+  skin's at its samples (11.1) and the shell's (13.3), find the nearest
+  place by spreading over
+  the other skin's triangles from those round the same ray, and only
+  through triangles nearer than the wall; the far flank is near in space
+  but not along the skin, so neither sees it. On the 16 thinnest designs,
+  measuring every point (not only where the skins bend) or letting the
+  shell's correction go 2 or 4 walls deep instead of half changed nothing.
+  Mending it needs a search by place in both corrections, and then an
+  inner skin that may go deep enough to close where a spike is narrower
+  than two walls, which makes its tip solid. That changes what 13.4
+  decided.
+- **Rounding.** Under the field, Rounding keeps the ring layout: 37 builds
+  with holes miscounted, 18 crossing in float32, 26 over Size/2 by more
+  than 0.01 mm (up to 0.3 %), 3 with degenerate triangles, one out of
+  memory, up to 30.8 million triangles. Step 4
+  replaces Rounding with Round; the ring layout can go with it.
+- **Shared with today's engine.** The two that throw (above). Corners on
+  no face reach the mesh as points on no triangle on both engines,
+  harmless to an STL; the skeleton could drop them.
+- **Not seen, possible:** a midpoint inserted into a face's triangulation
+  (`addTo` in `src/solid/fieldshell.js`) that lands exactly on a point
+  already there would take that point's place.
+
+### 15.6 Verdict and next step
+
+- **Taken: the five fixes of 15.3** and the sweep (`node
+  scripts/field-sweep.mjs --slice`, or `--random=3000`; about 20 minutes
+  for the random one, six at once), with the slice in
+  `node scripts/shell-pictures.mjs --only=slice`.
+- **The slice passes.** The full sweep passes on everything but the wall
+  at tall tips and deep dimples at low Smooth, and Rounding. Without
+  Rounding the field builds more designs than today's engine, and every
+  one it builds is closed, in one piece, crossing nothing and at Size.
+- **The deletion milestone (9.3.9) waits** on four things: the wall of
+  15.5; step 4, so that Round replaces Rounding and the fillet pass;
+  decision 4's version 2 links and project format; and the field as the
+  app's engine. Nothing is deleted yet.
+- **Open for the owner: the wall at tall tips.** Mend it as 15.5
+  describes (a change to 13.4's decision, and to the time); or refuse a
+  design whose wall comes out under a share of the one asked for, with a
+  status line, as today refuses those that fold over; or accept it for
+  these designs.
