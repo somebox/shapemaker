@@ -332,9 +332,15 @@ built falls short of the range, is described further down.) **Inner wall**
   the wall. The Wall slider stops at 90% of the first wall that would be
   refused, each wall tried with the moves it is built with. A refused wall
   is told that first refusal and its cause, not the limit it ran into
-  itself, and is offered the slider's maximum. The maximum is worked out
-  once per shape and kept for the last few shapes, so that dragging Wall
-  or Rounding does not search for it again on every rebuild.
+  itself, and is offered the slider's maximum. (The slider does not go
+  below 0.01 mm. Where the maximum is lower, no wall on the slider fits
+  and none is offered. That is so on 4 of the 9,796 Even-wall states in
+  the sweeps below, two of them a tetrahedron with Truncate 40, Subdivide
+  1 and Smooth 80, whose inner edges fold at 0.0000002 mm. It was so
+  before the face limit, on the same four, and each builds with Scaled
+  walls.) The maximum is worked out once per shape and kept for the last
+  few shapes, so that dragging Wall or Rounding does not search for it
+  again on every rebuild.
 - **Scaled** shrinks the whole surface by `s = 1 − wall / inradius_min`
   about the origin. The face nearest the centre gets the set wall and faces
   farther out get thicker. This is the construction before Even existed, and
