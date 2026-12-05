@@ -1029,6 +1029,72 @@ describe("wallMode", () => {
     assert.doesNotMatch(note.message, /wall|inside/);
   });
 
+  it("advises by what the shell built along the faces, where it says", () => {
+    const on = { depth: "hollow", wallMode: "even", roundingMm: 1.5, soften: 20 };
+    const note = (built, state) => unfitWarning(3, 40, { ...on, ...state }, built);
+    const lead = "3 of 40 faces could not be fitted and may pass through their neighbours";
+    const by = (rounding, smooth) => ({ roundedBy: { rounding, smooth } });
+    // An edge is rounded by the larger of Rounding's radius and Smooth's.
+    // Where Smooth's was the larger on every strip along the faces,
+    // Rounding is not what was built there.
+    assert.equal(note(by(false, true)).message, `${lead}; a thinner wall usually helps, less Smooth sometimes`);
+    assert.equal(note(by(true, true)).message, `${lead}; a thinner wall usually helps, less Smooth or less rounding sometimes`);
+    assert.equal(note(by(true, false)).message, `${lead}; a thinner wall usually helps, less rounding sometimes`);
+    // No strip at all: what is on, Rounding before Smooth.
+    assert.equal(note(by(false, false)).message, `${lead}; a thinner wall usually helps, less rounding sometimes`);
+    assert.equal(note(by(false, true), { wallMode: "scaled" }).message, `${lead}; less Smooth can help`);
+    assert.equal(note(by(false, true), { wallMode: "scaled" }).key, "soften");
+    assert.equal(note(by(true, true), { depth: "solid" }).message, `${lead}; less Smooth or less rounding can help`);
+    // Every face failed on its outer outline, which the wall leaves as it
+    // is; with one that failed inside, a thinner wall can still help.
+    assert.equal(note({ outer: 3, ...by(true, false) }).message, `${lead}; less rounding can help`);
+    assert.equal(note({ outer: 3, ...by(true, false) }).key, "roundingMm");
+    assert.equal(note({ outer: 3, ...by(false, true) }).key, "soften");
+    assert.equal(note({ outer: 2, ...by(true, false) }).message, `${lead}; a thinner wall usually helps, less rounding sometimes`);
+    assert.equal(note({ outer: 2, ...by(true, false) }).key, "wallMm");
+  });
+
+  const fitted = (state) => compile(state).validation.warnings.find((w) => /could not be fitted/.test(w.message));
+
+  it("does not name Rounding where Smooth set every strip along the faces", () => {
+    const state = {
+      base: "icosidodeca", seed: 4006, jitter: 20, jitterMode: "radial", wallMm: 1.4, wallMode: "even",
+      roundingMm: 1.5, soften: 80, borderFraction: 0.6, filletMm: 4.5,
+    };
+    const note = fitted(state);
+    assert.equal(note.key, "wallMm");
+    assert.match(note.message, /^4 of 32 faces .*; a thinner wall usually helps, less Smooth sometimes$/);
+    // Rounding is not what was built along them: with less of it, and
+    // with none, they are the same four. Without Smooth they all fit.
+    assert.match(fitted({ ...state, roundingMm: 0.7 }).message, /^4 of 32 faces .* less Smooth sometimes$/);
+    assert.match(fitted({ ...state, roundingMm: 0 }).message, /^4 of 32 faces .* less Smooth sometimes$/);
+    assert.equal(fitted({ ...state, soften: 0 }), undefined);
+  });
+
+  it("names Smooth and Rounding where each set a strip along the faces", () => {
+    const note = fitted({
+      base: "random", seed: 401, points: 12, spike: 1, wallMm: 2.4, wallMode: "even",
+      roundingMm: 1.5, soften: 80, borderFraction: 0.6, filletMm: 4.5,
+    });
+    assert.equal(note.key, "wallMm");
+    assert.match(note.message, /^17 of 60 faces .*; a thinner wall usually helps, less Smooth or less rounding sometimes$/);
+  });
+
+  it("does not advise a thinner wall where every face failed on its outer outline", () => {
+    // Under Subdivide, Smooth shapes the form and Rounding sets the
+    // strips. They dent four needle outlines so that no point fans them,
+    // and the wall does not change an outer outline.
+    const state = {
+      base: "random", seed: 2734, points: 12, subdiv: 1, soften: 50, wallMm: 4, wallMode: "even",
+      roundingMm: 3, borderFraction: 0.2, filletMm: 0,
+    };
+    const note = fitted(state);
+    assert.equal(note.key, "roundingMm");
+    assert.match(note.message, /^4 of 80 faces .*; less rounding can help$/);
+    assert.match(fitted({ ...state, wallMm: 2 }).message, /^4 of 80 faces .*; less rounding can help$/);
+    assert.equal(fitted({ ...state, roundingMm: 0 }), undefined);
+  });
+
   it("short Distort edges do not cap the Wall slider", () => {
     const r = compile({ jitter: 12.5, wallMode: "even" });
     assert.ok(r.metrics.limits.wallMmMax > 2);

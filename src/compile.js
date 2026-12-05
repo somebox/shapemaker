@@ -208,25 +208,43 @@ function closedMessage(n, rounded, faces, small) {
 
 /**
  * The warning for faces no repair could fit, with advice that names only
- * what the state has on. What helps depends on the wall. Under Even walls
- * most of these are inner faces too small for their rounding, and a
- * thinner wall leaves them larger. A Scaled inner surface is a copy of the
- * outer one, and a solid shape has none: there the outline itself is at
- * fault, which only the rounding (Smooth alone can do it) changes.
+ * what can change them. Under Even walls most of these are inner faces
+ * too small for their rounding, and a thinner wall leaves them larger,
+ * unless every one of them failed on its outer outline, which the wall
+ * leaves as it is. A Scaled inner surface is a copy of the outer one, and
+ * a solid shape has none: there too the outline itself is at fault, which
+ * only the rounding changes. Of Rounding and Smooth, the one that set the
+ * radius of the strips along those faces is named. An edge is rounded by
+ * the larger of the two radii, so the other is not what was built there,
+ * and turning it down changes nothing. Where both set strips there, both
+ * are named, Smooth first: it lowers the count more often. Where the
+ * shell does not say (no strip is built: Smooth under Subdivide shapes
+ * the form), the one that is on is named, Rounding before Smooth.
  * Exported for tests.
  * @param {number} n  faces that could not be fitted
  * @param {number} faces  faces on the shape
  * @param {{ depth: string, wallMode: string, roundingMm: number, soften: number }} state
+ * @param {{ outer?: number, roundedBy?: { rounding: boolean, smooth: boolean } }} [built]
+ *   from the shell: how many of the n failed on their outer outline, and
+ *   which of Rounding and Smooth set the strips along the n
  */
-export function unfitWarning(n, faces, state) {
+export function unfitWarning(n, faces, state, { outer = 0, roundedBy } = {}) {
   const evenWall = state.depth === "hollow" && state.wallMode === "even";
-  const less = state.roundingMm > 0 ? "less rounding" : state.soften > 0 ? "less Smooth" : null;
-  const advice = evenWall
+  const thinner = evenWall && outer < n;
+  const controls = [];
+  if (roundedBy?.smooth) controls.push("soften");
+  if (roundedBy?.rounding) controls.push("roundingMm");
+  if (controls.length === 0) {
+    if (state.roundingMm > 0) controls.push("roundingMm");
+    else if (state.soften > 0) controls.push("soften");
+  }
+  const less = controls.map((key) => (key === "soften" ? "less Smooth" : "less rounding")).join(" or ");
+  const advice = thinner
     ? `; a thinner wall usually helps${less ? `, ${less} sometimes` : ""}`
     : less ? `; ${less} can help` : "";
   return {
     stage: "solid",
-    key: evenWall ? "wallMm" : state.soften > 0 && !(state.roundingMm > 0) ? "soften" : "roundingMm",
+    key: thinner ? "wallMm" : controls[0] ?? "roundingMm",
     message: `${n} of ${faces} faces could not be fitted and may pass through their neighbours${advice}`,
   };
 }
@@ -310,7 +328,10 @@ export function compile(partial = {}) {
       });
     }
     if (solid.info.unfitFaces > 0) {
-      validation.warnings.push(unfitWarning(solid.info.unfitFaces, skeleton.faces.length, state));
+      validation.warnings.push(unfitWarning(solid.info.unfitFaces, skeleton.faces.length, state, {
+        outer: solid.info.unfitOuterFaces,
+        roundedBy: solid.info.unfitRoundedBy,
+      }));
     }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;

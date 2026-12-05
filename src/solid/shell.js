@@ -767,6 +767,11 @@ export function buildShell(skeleton, opts) {
    */
   const unfit = new Set();
   /**
+   * Those of them whose outer outline no point can be fanned from. The
+   * wall does not change that outline: a thinner one cannot help them.
+   */
+  const unfitOuter = new Set();
+  /**
    * Open faces whose inner band still folds against the Centre opening
    * after the last halving, but sits on its face. The face loop lays their
    * inner opening out along the inner ring's own rays, and reports them
@@ -1146,7 +1151,10 @@ export function buildShell(skeleton, opts) {
       // which is a manifold violation (caught by assertMeshInvariants).
       const flat = flatOf(fi);
       const { turn, mid, at } = outerFan(fi, BOr);
-      if (!mid) unfit.add(fi);
+      if (!mid) {
+        unfit.add(fi);
+        unfitOuter.add(fi);
+      }
       const [mx, my] = mid ?? [0, 0];
       const cOuter = verts.length;
       verts.push(at);
@@ -1805,6 +1813,16 @@ export function buildShell(skeleton, opts) {
   // A face that stays closed keeps its own entry, but its border and fillet
   // were not built: the ranges cover the faces that have an opening.
   const opened = faceMetrics.filter((f) => f.openingMinDiameterMm > 0);
+  // Which of Rounding and Smooth set the radius of the strips along the
+  // faces no repair fitted: on the whole shape, where none runs along them.
+  const unfitRoundedBy = { rounding: false, smooth: false };
+  if (stage2 && unfit.size > 0) {
+    const along = (verts) => [...unfit].some((fi) => faces[fi].some((v) => verts.has(v)));
+    const { rounding, smooth } = stage2.roundedBy;
+    const there = along(rounding) || along(smooth);
+    unfitRoundedBy.rounding = there ? along(rounding) : rounding.size > 0;
+    unfitRoundedBy.smooth = there ? along(smooth) : smooth.size > 0;
+  }
 
   return {
     mesh,
@@ -1855,6 +1873,10 @@ export function buildShell(skeleton, opts) {
       closedByRoundingFaces: openings && !through ? closedByRounding : null,
       // Faces a repair could not fit; they may pass through their neighbours.
       unfitFaces: unfit.size,
+      // Those of them that failed on their outer outline, and which of
+      // Rounding and Smooth set the strips along them.
+      unfitOuterFaces: unfitOuter.size,
+      unfitRoundedBy,
       // Break out: holes that cut through a neighbour's outside, and loose
       // pieces those cuts freed (dropped from the mesh).
       throughBreakOutFaces: through ? throughBreakOutFaces : null,

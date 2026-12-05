@@ -344,9 +344,15 @@ built falls short of the range, is described further down.) **Inner wall**
   the wall. The Wall slider stops at 90% of the first wall that would be
   refused, each wall tried with the moves it is built with. A refused wall
   is told that first refusal and its cause, not the limit it ran into
-  itself, and is offered the slider's maximum. The maximum is worked out
-  once per shape and kept for the last few shapes, so that dragging Wall
-  or Rounding does not search for it again on every rebuild.
+  itself, and is offered the slider's maximum. (The slider does not go
+  below 0.01 mm. Where the maximum is lower, no wall on the slider fits
+  and none is offered. That is so on 4 of the 9,796 Even-wall states in
+  the sweeps below, two of them a tetrahedron with Truncate 40, Subdivide
+  1 and Smooth 80, whose inner edges fold at 0.0000002 mm. It was so
+  before the face limit, on the same four, and each builds with Scaled
+  walls.) The maximum is worked out once per shape and kept for the last
+  few shapes, so that dragging Wall or Rounding does not search for it
+  again on every rebuild.
 - **Scaled** shrinks the whole surface by `s = 1 − wall / inradius_min`
   about the origin. The face nearest the centre gets the set wall and faces
   farther out get thicker. This is the construction before Even existed, and
@@ -672,7 +678,17 @@ it as one that kept its wall. The way leaves if it passes out through more
 of the surface's triangles than in. Through a side or a corner that
 triangles share it could be counted at some of them, at all or at none, so
 such a way is gone round instead: a millionth of the surface's size to one
-side, along, and back, with both its ends where they are. A way that still
+side, along, and back, with both its ends where they are. So is a way
+within a billionth of its length of a triangle held as a line, one whose
+two sides at a corner are within a millionth of a millionth of a radian of
+one line. Such a triangle can still have some height, which the rims of
+the triangles beside it need not reach across: a way through it there
+would be counted at no triangle at all. (Of the 186 million triangles of
+the surfaces in the states below, 3,557 are held as lines. The 34 of them
+on states that build are 0.00000000000006 mm high at most, which is the
+rounding of their corners' places, and the rest are on states that fail
+to build. No way asked about passes within a billionth of the length of
+one, so no state is built differently.) A way that still
 cannot be counted has an end within a billionth of a triangle's size of
 the shared side itself, and counts as leaving: of the 40 million ways
 asked about in the states below, 28 pass through a rim and none is left
@@ -744,14 +760,30 @@ not counted if that holds), a closed face no point can be
 fanned from (a needle face's inner outline can keep a spur a few microns
 long at its tip). They are built as they are and counted, and a warning
 gives the count and says they may pass through their neighbours. The count
-covers both surfaces, and the advice depends on the wall. Under Even walls
-most of these are inner faces too small for their rounding, and a thinner
-wall usually helps: in a sweep, halving the wall lowered the count on 42
-of 51 such shapes, and halving Rounding on 17 of 47. A Scaled inner
-surface is a copy of the outer one, and a solid shape has none: there the
-outline itself is at fault, the wall changes nothing (0 of 7), and the
-warning belongs to Rounding (to Smooth, with Rounding off). It names
-neither when neither is on.
+covers both surfaces, and the advice names only what can change the faces
+counted. Under Even walls most of these are inner faces too small for
+their rounding, and a thinner wall usually helps, unless every one of them
+failed on its outer outline, which the wall leaves as it is. A Scaled
+inner surface is a copy of the outer one, and a solid shape has none:
+there too the outline itself is at fault, and the warning belongs to the
+rounding. Of Rounding and Smooth it names the one that set the radius of
+the strips along those faces (of the strips anywhere on the shape, where
+none runs along them). An edge is rounded by the larger of the two radii,
+so where Smooth's is the larger, Rounding is not what was built, and
+turning it down changes nothing. Where each set a strip there, both are
+named, Smooth first. Where no strip is built at all (under Subdivide,
+Smooth shapes the form and only Rounding sets strips) it names what is
+on, Rounding before Smooth, and neither when neither is on.
+
+In that sweep and the 9,000 states, 1,271 carry the warning. Halving the
+wall lowered the count on 875 of the 1,108 where a thinner wall is
+advised, and on none of the 157 Even-wall states whose faces all failed on
+their outer outline. Halving Smooth lowered it on 361 of the 480 where
+Smooth alone is named; 291 of those have Rounding on as well, and neither
+halving it nor turning it off lowered the count on any of them. Where
+both are named (442), halving Smooth lowered it on 321 and halving
+Rounding on 68. Where Rounding alone is named, halving it lowered the
+count on 178 of 348, and turning it off on 345.
 
 A corner cap is a fan of rings swept from the cap's loop toward an apex
 along directions out of the corner sphere's centre X, so the apex must lie
