@@ -4,7 +4,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "../src/perf.js";
+import { HEAVY_COMPILE_MS, createBadgeQueue, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "../src/perf.js";
 
 describe("predictedCompileMs", () => {
   it("passes the last measurement through when subdiv is unchanged", () => {
@@ -104,5 +104,88 @@ describe("runsBehindBadge", () => {
   it("a refused draft with a light measurement runs at once", () => {
     assert.equal(runsBehindBadge(12, 12, false), false);
     assert.equal(runsBehindBadge(0, 0, false), false);
+  });
+});
+
+describe("createBadgeQueue", () => {
+  /** A queue on hand-driven frames and timers. */
+  function harness() {
+    const busy = [];
+    const frames = [];
+    const timers = [];
+    const queue = createBadgeQueue({
+      setBusy: (on) => busy.push(on),
+      requestFrame: (fn) => frames.push(fn),
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+    const runTimers = () => {
+      while (timers.length) timers.shift().fn();
+    };
+    /** The frame comes, then every timer, as in a visible tab. */
+    const paint = () => {
+      for (const fn of frames.splice(0)) fn();
+      runTimers();
+    };
+    return { queue, busy, paint, runTimers };
+  }
+
+  it("shows the badge before the work, runs the edits in order, then clears it", () => {
+    const { queue, busy, paint } = harness();
+    const ran = [];
+    queue.defer(() => ran.push(`a, busy ${busy.at(-1)}`));
+    queue.defer(() => ran.push("b"));
+    assert.deepEqual(busy, [true]);
+    assert.deepEqual(ran, []);
+    paint();
+    assert.deepEqual(ran, ["a, busy true", "b"]);
+    assert.deepEqual(busy, [true, false]);
+  });
+
+  it("runs without a frame, on the backstop timer of a hidden tab", () => {
+    const { queue, busy, runTimers } = harness();
+    const ran = [];
+    queue.defer(() => ran.push("a"));
+    runTimers();
+    assert.deepEqual(ran, ["a"]);
+    assert.deepEqual(busy, [true, false]);
+  });
+
+  it("drop leaves nothing to land on a replaced design, and the badge still clears", () => {
+    const { queue, busy, paint } = harness();
+    const ran = [];
+    queue.defer(() => ran.push("edit of the old design"));
+    queue.drop();
+    paint();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(busy, [true, false]);
+  });
+
+  it("an edit made after a drop runs, with the batch that was waiting", () => {
+    const { queue, busy, paint } = harness();
+    const ran = [];
+    queue.defer(() => ran.push("old"));
+    queue.drop();
+    queue.defer(() => ran.push("new"));
+    paint();
+    assert.deepEqual(ran, ["new"]);
+    assert.deepEqual(busy, [true, false]);
+    // And the queue starts over afterwards.
+    queue.defer(() => ran.push("later"));
+    paint();
+    assert.deepEqual(ran, ["new", "later"]);
+    assert.deepEqual(busy, [true, false, true, false]);
+  });
+
+  it("drop with nothing waiting does nothing", () => {
+    const { queue, busy } = harness();
+    queue.drop();
+    assert.deepEqual(busy, []);
+  });
+
+  it("clears the badge when an edit throws", () => {
+    const { queue, busy, paint } = harness();
+    queue.defer(() => { throw new Error("mesh"); });
+    assert.throws(paint, /mesh/);
+    assert.deepEqual(busy, [true, false]);
   });
 });

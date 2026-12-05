@@ -724,6 +724,8 @@ Additional principles:
   is refused and that time is over the threshold, every edit runs behind
   the badge (`runsBehindBadge`): the prediction scales from the last model
   that built, which may be several edits from the draft.
+  An edit still waiting behind the badge is dropped when an Open, a start
+  or a step in history replaces the design it was made on.
 - Ordinary parameter changes preserve the camera view. Reframing occurs on
   first load, explicit reset, or a major size/base change — not on jitter-only
   or seed-only edits. Framing fits the bounding *sphere*, so solids of equal

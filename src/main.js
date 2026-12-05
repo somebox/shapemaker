@@ -27,7 +27,7 @@ import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
 import { computeOrientation, followFace } from "./orient.js";
-import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "./perf.js";
+import { HEAVY_COMPILE_MS, createBadgeQueue, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
 import { csgReady, loadCsg, needsCsg } from "./solid/csg.js";
@@ -478,8 +478,10 @@ function openParsed(parsed) {
   refreshHistoryPayload();
 
   const prevOpenId = openId;
-  // An edit still waiting for the library was the old design's.
+  // An edit still waiting, for the library or behind the busy badge, was
+  // the old design's.
   csgWaiting = null;
+  badgeQueue.drop();
   projectName = parsed.project.name || "Untitled";
   openId = ++openCount;
   openedProduction = parsed.project.production ?? null;
@@ -534,8 +536,10 @@ window.addEventListener("popstate", () => {
   const process = restored.openId !== undefined && restored.openId !== openId
     ? restored.job?.process ?? "print"
     : currentProcess();
-  // An edit still waiting for the library belongs to the entry being left.
+  // An edit still waiting, for the library or behind the busy badge,
+  // belongs to the entry being left.
   csgWaiting = null;
+  badgeQueue.drop();
   whenCsgReady(restored.draft, () => {
     liveHistoryEdit = false;
     draft = restored.draft;
@@ -645,7 +649,7 @@ function schedulePatch(normalized, commit) {
       last?.skeleton?.faces?.length ?? 0,
     ) * (reshapes ? 2 : 1);
   const run = () => applyEdit(normalized, commit);
-  if (runsBehindBadge(est, lastCompileMs, draftValid)) deferBehindBadge(run);
+  if (runsBehindBadge(est, lastCompileMs, draftValid)) badgeQueue.defer(run);
   else run();
 }
 
@@ -717,45 +721,18 @@ function noteCompileMs(ms, built) {
   ui.setHeavy(lastCompileMs > HEAVY_COMPILE_MS);
   ui.setCompileMs?.(lastCompileMs);
 }
-/** @type {Array<() => void>|null} edits queued behind the busy badge */
-let heavyQueue = null;
 const busyEl = document.getElementById("busy");
 
 function setBusy(on) {
   if (busyEl) busyEl.hidden = !on;
 }
 
-/**
- * Show the busy badge, let it paint, then run the queued work. Edits that
- * arrive while a launch is pending run in order in the same batch. rAF lands
- * before the paint and the timeout inside launch() lands behind one, so the
- * badge is visible before the blocking work; rAF never fires in hidden
- * tabs, so a plain timeout backstops it.
- */
-function deferBehindBadge(run) {
-  if (heavyQueue) {
-    heavyQueue.push(run);
-    return;
-  }
-  heavyQueue = [run];
-  setBusy(true);
-  let launched = false;
-  const launch = () => {
-    if (launched) return;
-    launched = true;
-    setTimeout(() => {
-      const queue = heavyQueue;
-      heavyQueue = null;
-      try {
-        for (const fn of queue) fn();
-      } finally {
-        setBusy(false);
-      }
-    }, 0);
-  };
-  requestAnimationFrame(launch);
-  setTimeout(launch, 150);
-}
+/** Edits queued behind the busy badge (createBadgeQueue in perf.js). */
+const badgeQueue = createBadgeQueue({
+  setBusy,
+  requestFrame: (fn) => requestAnimationFrame(fn),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+});
 
 /**
  * Run `run` now, or once the mesh library has loaded when `state` cuts. The
