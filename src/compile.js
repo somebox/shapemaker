@@ -14,7 +14,7 @@ import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeOrientation, defaultRestingFace } from "./orient.js";
 import { toMesh } from "./mesh.js";
 import { computeMetrics, shapeMeasures } from "./metrics.js";
-import { computeLimits, borderPrintabilityWarning } from "./limits.js";
+import { computeLimits, borderPrintabilityWarning, filletCeiling } from "./limits.js";
 import { validateState } from "./validate.js";
 import { csgLoadError, csgReady, needsCsg } from "./solid/csg.js";
 
@@ -89,11 +89,13 @@ export function limitsForState(state) {
  */
 function limitsFor(skeleton, state) {
   const limits = computeLimits(skeleton, state);
-  if ((state.subdiv ?? 0) > 0) {
+  if ((state.subdiv ?? 0) > 0 && state.openings !== false) {
+    // Only the Fillet ceiling is wanted of the pre-subdivision solid: its
+    // wall and rounding limits are not, and take far longer to work out.
     const unit = hullSkeletonForBase(state.base, { ...state, subdiv: 0, soften: 0 });
-    const preSub = computeLimits(scaleSkeleton(unit, state.circumdiameterMm / 2), state);
-    if (limits.filletMmMax != null && preSub.filletMmMax != null) {
-      limits.filletMmMax = Math.max(limits.filletMmMax, preSub.filletMmMax);
+    const preSub = filletCeiling(scaleSkeleton(unit, state.circumdiameterMm / 2), state);
+    if (limits.filletMmMax != null && preSub != null) {
+      limits.filletMmMax = Math.max(limits.filletMmMax, preSub);
     }
   }
   return limits;
@@ -189,6 +191,65 @@ export function compileShapeView(partial = {}) {
 }
 
 /**
+ * @param {number} n  faces that stay closed
+ * @param {number} rounded  those of them closed by their rounded outline
+ * @param {number} faces  faces on the shape
+ * @param {string} small  what the others are: "too thin for an opening"
+ */
+function closedMessage(n, rounded, faces, small) {
+  const of = `${n} of ${faces} faces`;
+  if (rounded === 0) return `${of} are ${small} and stay closed`;
+  if (rounded === n) {
+    return `${of} have no room for an opening inside their rounded edges and stay closed`;
+  }
+  return `${of} stay closed: ${n - rounded} ${small}, ` +
+    `${rounded} with no room for one inside their rounded edges`;
+}
+
+/**
+ * The warning for faces no repair could fit, with advice that names only
+ * what can change them. Under Even walls most of these are inner faces
+ * too small for their rounding, and a thinner wall leaves them larger,
+ * unless every one of them failed on its outer outline, which the wall
+ * leaves as it is. A Scaled inner surface is a copy of the outer one, and
+ * a solid shape has none: there too the outline itself is at fault, which
+ * only the rounding changes. Of Rounding and Smooth, the one that set the
+ * radius of the strips along those faces is named. An edge is rounded by
+ * the larger of the two radii, so the other is not what was built there,
+ * and turning it down changes nothing. Where both set strips there, both
+ * are named, Smooth first: it lowers the count more often. Where the
+ * shell does not say (no strip is built: Smooth under Subdivide shapes
+ * the form), the one that is on is named, Rounding before Smooth.
+ * Exported for tests.
+ * @param {number} n  faces that could not be fitted
+ * @param {number} faces  faces on the shape
+ * @param {{ depth: string, wallMode: string, roundingMm: number, soften: number }} state
+ * @param {{ outer?: number, roundedBy?: { rounding: boolean, smooth: boolean } }} [built]
+ *   from the shell: how many of the n failed on their outer outline, and
+ *   which of Rounding and Smooth set the strips along the n
+ */
+export function unfitWarning(n, faces, state, { outer = 0, roundedBy } = {}) {
+  const evenWall = state.depth === "hollow" && state.wallMode === "even";
+  const thinner = evenWall && outer < n;
+  const controls = [];
+  if (roundedBy?.smooth) controls.push("soften");
+  if (roundedBy?.rounding) controls.push("roundingMm");
+  if (controls.length === 0) {
+    if (state.roundingMm > 0) controls.push("roundingMm");
+    else if (state.soften > 0) controls.push("soften");
+  }
+  const less = controls.map((key) => (key === "soften" ? "less Smooth" : "less rounding")).join(" or ");
+  const advice = thinner
+    ? `; a thinner wall usually helps${less ? `, ${less} sometimes` : ""}`
+    : less ? `; ${less} can help` : "";
+  return {
+    stage: "solid",
+    key: thinner ? "wallMm" : controls[0] ?? "roundingMm",
+    message: `${n} of ${faces} faces could not be fitted and may pass through their neighbours${advice}`,
+  };
+}
+
+/**
  * @param {Partial<typeof DEFAULT_STATE>} [partial]
  */
 export function compile(partial = {}) {
@@ -234,18 +295,43 @@ export function compile(partial = {}) {
     const limits = limitsFor(skeleton, state);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
-    const guidance = borderPrintabilityWarning(state, limits, solid.info.borderMm);
+    // With every face closed no border was built, and there is none to
+    // call thin: the guidance would fall back on the widths asked for.
+    const noneOpened = solid.info.openingMinDiameterMm === 0;
+    const guidance = noneOpened
+      ? null
+      : borderPrintabilityWarning(state, limits, solid.info.borderMm);
     if (guidance) validation.warnings.push(guidance);
     const axisWarning = straightAxisWarning(solid.info, skeleton.faces.length, state.wallMm);
     if (axisWarning) validation.warnings.push(axisWarning);
+    // Faces that stay closed, with the cause: too small for any opening,
+    // or a rounded outline that leaves the opening no room, which less
+    // rounding opens again.
     if (solid.info.throughClosedFaces > 0) {
       validation.warnings.push({
         stage: "solid",
         key: "openingAxis",
-        message:
-          `${solid.info.throughClosedFaces} of ${skeleton.faces.length} faces are too ` +
-          `small to cut through and stay closed`,
+        message: closedMessage(
+          solid.info.throughClosedFaces, solid.info.throughClosedByRoundingFaces ?? 0,
+          skeleton.faces.length, "too small to cut through",
+        ),
       });
+    }
+    if (solid.info.closedFaces > 0) {
+      validation.warnings.push({
+        stage: "solid",
+        key: "openings",
+        message: closedMessage(
+          solid.info.closedFaces, solid.info.closedByRoundingFaces ?? 0,
+          skeleton.faces.length, "too thin for an opening",
+        ),
+      });
+    }
+    if (solid.info.unfitFaces > 0) {
+      validation.warnings.push(unfitWarning(solid.info.unfitFaces, skeleton.faces.length, state, {
+        outer: solid.info.unfitOuterFaces,
+        roundedBy: solid.info.unfitRoundedBy,
+      }));
     }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;
