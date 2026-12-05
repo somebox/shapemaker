@@ -81,7 +81,7 @@ const CAP_EDGE_ON = 0.01;
 
 /**
  * Two macro edges meeting at a knee count as one straight boundary when
- * they turn by less than five degrees (this is the cosine).
+ * they turn by less than five degrees there (this is the cosine).
  */
 const KNEE_STRAIGHT_COS = Math.cos((5 * Math.PI) / 180);
 
@@ -104,15 +104,16 @@ const norm = (a) => {
  * vertex that touches only two macros where the face across was split
  * into nearly coplanar parts (Distort and Truncate leave such pairs), so
  * both strips lie on one straight boundary. Those that do (a knee can also
- * be bent) keep one width, the narrower. A rounded strip ending against a
- * sharp one steps the face outline square in, and where that step runs
- * backwards as seen from the face centre, the opening's rays (and the rim
- * lips on them) cross.
+ * be bent, or double back at the tip of a needle face) keep one width, the
+ * narrower. A rounded strip ending against a sharp one steps the face
+ * outline square in, and where that step runs backwards as seen from the
+ * face centre, the opening's rays (and the rim lips on them) cross.
  *
  * Each strip of a run gets `run`, the strips of its run, so that later
  * narrowing can take the whole run along. The Rounding slider's ceiling
  * (`src/limits.js`) solves the same widths and calls this too.
- * @param {{ d: number[], w: number, run?: object[] }[]} edges  strips, by index
+ * @param {{ u: number, v: number, d: number[], w: number, run?: object[] }[]} edges
+ *   strips, by index: `d` is the unit direction from vertex `u` to vertex `v`
  * @param {{ vertEdges: Map<number, number[]>, edges: { keys: string[] }[] }} topo
  * @param {Set<number>} cornerVerts
  * @param {Map<string, number>} edgeByTopo  edge key → index in `edges`
@@ -123,7 +124,11 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
     if (cornerVerts.has(v) || eids.length !== 2) continue;
     const [a, b] = eids.map((ti) => edges[edgeByTopo.get(topo.edges[ti].keys[0])]);
     if (!a || !b || a === b) continue;
-    if (Math.abs(dot(a.d, b.d)) < KNEE_STRAIGHT_COS) continue;
+    // Seen from the knee, the two edges of a straight boundary leave it
+    // opposite ways. Two that leave it the same way double back on each
+    // other: as parallel, and no run.
+    const between = (a.u === v) === (b.u === v) ? dot(a.d, b.d) : -dot(a.d, b.d);
+    if (between > -KNEE_STRAIGHT_COS) continue;
     const run = [...new Set([...(a.run ?? [a]), ...(b.run ?? [b])])];
     for (const e of run) e.run = run;
   }
@@ -394,6 +399,10 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     // the vertex (the end trim along the edge plus the row's offset), so
     // the shell can draw the inner copy of the strip in towards a corner
     // whose inner faces are too small for it (the inner-fit pass in shell.js).
+    // A vertex inside the strip's chain is taken as standing on the strip's
+    // line, where its column is. Smooth can leave one a fraction of a
+    // micron off it, within what still chains as one straight run; the
+    // inner strip stays straight there.
     const anchors = merged.filter((c) => c.vert >= 0);
     const lastAnchor = anchors[anchors.length - 1];
     const hostAt = (frac, off) => {
