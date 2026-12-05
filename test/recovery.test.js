@@ -7,6 +7,7 @@ import { compile, limitsForState, checkedWallOffer } from "../src/compile.js";
 import { adaptStateForBase } from "../src/adapt-base.js";
 import { fixPatch } from "../src/controls.js";
 import { CONTROL_DEFS } from "../src/schema.js";
+import { runPipeline, clearPipelineCache } from "../src/pipeline.js";
 
 describe("failed compiles keep the shape's limits", () => {
   it("a wall error still reports the wall ceiling", () => {
@@ -133,6 +134,33 @@ describe("a Wall offered under 0.1 mm is built before it is offered", () => {
       assert.equal(third.validation.ok, true, third.validation.errors[0]?.message);
     });
   }
+
+  // The trial is of a wall nobody asked for yet, so its shell is not kept.
+  // Kept, it would push the last two models out of the cache, and applying
+  // the offer would be a cache hit: a few milliseconds measured for a shape
+  // that takes a build's time, and the next edit run as if it were light.
+  it("the trial leaves the two cached models as they are", () => {
+    clearPipelineCache();
+    const tiny = { base: "cube", circumdiameterMm: 0.1, wallMm: 1.4 };
+    const cube = compile({ base: "cube" });
+    const tetra = compile({ base: "tetrahedron" });
+    for (const wallMode of ["even", "scaled"]) {
+      const r = compile({ ...tiny, wallMode });
+      assert.ok(fixPatch(r.validation.errors[0], CONTROL_DEFS), "this test needs a trial that builds");
+    }
+    assert.equal(compile({ base: "cube" }).mesh, cube.mesh);
+    assert.equal(compile({ base: "tetrahedron" }).mesh, tetra.mesh);
+  });
+
+  it("a pipeline run that is not stored leaves nothing behind, and uses what is stored", () => {
+    const { state } = compile({ base: "cube" });
+    clearPipelineCache();
+    const trial = runPipeline(state, { store: false });
+    const built = runPipeline(state);
+    assert.notEqual(built.solid, trial.solid);
+    assert.equal(runPipeline(state).solid, built.solid);
+    assert.equal(runPipeline(state, { store: false }).solid, built.solid);
+  });
 
   // An icosahedron with Truncate 15 and Jitter 8 leaves room for a wall of
   // hundredths of a millimetre on about a quarter of its seeds. At such a

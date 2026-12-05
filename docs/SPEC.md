@@ -720,7 +720,10 @@ Additional principles:
   before any slow compile has been measured. A build sets the measured
   time. A refusal only raises it (`measuredCompileMs` in `perf.js`): most
   stop before the shell and say nothing about a build, but one that builds
-  a thin Wall before offering it takes as long as a build.
+  a thin Wall before offering it takes as long as a build. While the draft
+  is refused and that time is over the threshold, every edit runs behind
+  the badge (`runsBehindBadge`): the prediction scales from the last model
+  that built, which may be several edits from the draft.
 - Ordinary parameter changes preserve the camera view. Reframing occurs on
   first load, explicit reset, or a major size/base change — not on jitter-only
   or seed-only edits. Framing fits the bounding *sphere*, so solids of equal
@@ -744,7 +747,8 @@ Additional principles:
   the offer is built first (`checkedWallOffer` in `compile.js`) and
   withdrawn if the mesh fails at it, which at such walls it often does. An
   offer that leads to a refusal of another setting by name is kept: that
-  refusal has its own fix. Offers of 0.1 mm and more are not checked.
+  refusal has its own fix. The trial's shell is not cached, so applying
+  the offer is a build. Offers of 0.1 mm and more are not checked.
 - Printing overlays are optional tools, not the default appearance, and never
   communicate only through colour.
 - Status separates dimensional/fabrication information from mesh diagnostics.

@@ -76,10 +76,11 @@ onward every release gets a full entry here, and breaking changes to the
   way.
 - A refusal that is slow counts as a slow build. Building the offered wall
   first makes those refusals take as long as a build (a median of 95 ms on
-  the 55 designs, from 10 ms). Over 100 ms, sliders now wait for release
-  and edits run behind the busy badge until the next model builds, where
-  each step of a drag used to run the whole trial. A quick refusal still
-  leaves the measured time alone.
+  the 55 designs, from 10 ms). After one over 100 ms, sliders wait for
+  release and every edit runs behind the busy badge until a model builds
+  again. A quick refusal still leaves the measured time alone. The trial's
+  shell is not kept: applying the offer builds it again and is timed as
+  the build it is, and the last two models stay cached.
 - Smooth on a dense globe no longer freezes the app. Even inner walls tried
   every set of three planes at each corner, and Smooth can gather a pole
   into one corner of hundreds of planes: a Globe at density 36 with

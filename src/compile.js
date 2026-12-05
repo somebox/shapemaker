@@ -299,6 +299,8 @@ const WALL_STEP_MM = 0.1;
  *
  * The trial is a whole build, so such a refusal costs as much as one. The
  * app counts it toward its timing policy (`measuredCompileMs` in perf.js).
+ * Its shell is not kept: applying the offer builds it again, at its own
+ * measured cost, and the cached models stay.
  * Exported for tests, which pass their own `failsInMesh`.
  * @param {object} state  the refused state, defaults filled in
  * @param {{ key?: string, clampTo?: unknown }} entry
@@ -321,7 +323,7 @@ export function checkedWallOffer(state, entry, failsInMesh = shellFailsInMesh) {
  */
 function shellFailsInMesh(state) {
   try {
-    runPipeline(state);
+    runPipeline(state, { store: false });
     return false;
   } catch (err) {
     return !err?.validation;

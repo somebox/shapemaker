@@ -31,6 +31,23 @@ export function measuredCompileMs(ms, built, lastMs) {
 }
 
 /**
+ * Whether an edit runs behind the busy badge: when it is predicted heavy,
+ * and also whenever the draft is refused and the measurement is heavy. The
+ * measurement may then be this draft's own slow refusal, while the
+ * prediction scales it from the last model that built, which can be
+ * several edits back: Subdivide Twice there and None in the draft divides
+ * 296 ms to 18.5. A refused draft does not get that discount.
+ *
+ * @param {number} estMs  predicted duration of the edit
+ * @param {number} lastMs  the measurement it was predicted from
+ * @param {boolean} draftValid  whether the draft built at its last compile
+ * @returns {boolean}
+ */
+export function runsBehindBadge(estMs, lastMs, draftValid) {
+  return estMs > HEAVY_COMPILE_MS || (!draftValid && lastMs > HEAVY_COMPILE_MS);
+}
+
+/**
  * Marginal shell cost per skeleton face. A light solid's measured time is
  * dominated by fixed overhead, so scaling it alone under-predicts the first
  * subdivision click (5 ms × 4² = 80 ms for a real ~500 ms compile); the

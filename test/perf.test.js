@@ -4,7 +4,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs } from "../src/perf.js";
+import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "../src/perf.js";
 
 describe("predictedCompileMs", () => {
   it("passes the last measurement through when subdiv is unchanged", () => {
@@ -78,5 +78,31 @@ describe("measuredCompileMs", () => {
     assert.ok(after > HEAVY_COMPILE_MS);
     // First compile of a session, nothing measured yet.
     assert.ok(measuredCompileMs(180, false, 0) > HEAVY_COMPILE_MS);
+  });
+});
+
+describe("runsBehindBadge", () => {
+  it("a predicted heavy edit waits, whatever the draft", () => {
+    assert.equal(runsBehindBadge(HEAVY_COMPILE_MS + 1, 20, true), true);
+    assert.equal(runsBehindBadge(HEAVY_COMPILE_MS + 1, 20, false), true);
+  });
+
+  it("a light edit of a draft that builds runs at once, so backing off Subdivide releases promptly", () => {
+    const est = predictedCompileMs(400, { subdiv: 2 }, { subdiv: 0 });
+    assert.equal(runsBehindBadge(est, 400, true), false);
+    assert.equal(runsBehindBadge(HEAVY_COMPILE_MS, 20, true), false);
+  });
+
+  it("a refused draft with a heavy measurement waits, even where the prediction scales it down", () => {
+    // The model on screen is at Subdivide Twice; the draft, at None, took
+    // 296 ms to refuse. Scaled between the two that reads as 18.5 ms.
+    const est = predictedCompileMs(296, { subdiv: 2 }, { subdiv: 0 });
+    assert.ok(est < HEAVY_COMPILE_MS, `est ${est}`);
+    assert.equal(runsBehindBadge(est, 296, false), true);
+  });
+
+  it("a refused draft with a light measurement runs at once", () => {
+    assert.equal(runsBehindBadge(12, 12, false), false);
+    assert.equal(runsBehindBadge(0, 0, false), false);
   });
 });

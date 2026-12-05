@@ -27,7 +27,7 @@ import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
 import { computeOrientation, followFace } from "./orient.js";
-import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs } from "./perf.js";
+import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
 import { csgReady, loadCsg, needsCsg } from "./solid/csg.js";
@@ -624,7 +624,10 @@ function applyPatch(patch, commit) {
   schedulePatch(normalized, commit);
 }
 
-/** Run the edit now, or behind the busy badge when it is predicted heavy. */
+/**
+ * Run the edit now, or behind the busy badge: when it is predicted heavy,
+ * or the draft is refused after a slow compile (runsBehindBadge in perf.js).
+ */
 function schedulePatch(normalized, commit) {
   // Predict cost BEFORE the adaptation probe: the probe builds the real next
   // skeleton, which for heavy configs is most of the freeze — the busy badge
@@ -642,7 +645,7 @@ function schedulePatch(normalized, commit) {
       last?.skeleton?.faces?.length ?? 0,
     ) * (reshapes ? 2 : 1);
   const run = () => applyEdit(normalized, commit);
-  if (est > HEAVY_COMPILE_MS) deferBehindBadge(run);
+  if (runsBehindBadge(est, lastCompileMs, draftValid)) deferBehindBadge(run);
   else run();
 }
 
