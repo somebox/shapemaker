@@ -68,6 +68,26 @@ describe("Through openings", () => {
     assert.ok(rel < 0.02, `volumes differ by ${(rel * 100).toFixed(2)}%`);
   });
 
+  it("measures the smallest opening on the cutter's own edges", () => {
+    // The cutter is sampled between the corner spokes, so no sample sits at
+    // the middle of a side, where a square opening comes nearest its
+    // centre: the nearest sample read 0.3% over the opening's width. The
+    // cutter's edge there lies along the inset's own, so the figure is the
+    // inset's width, twice the edge distance less the border.
+    const r = build({ base: "cube" });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    const frac = r.state.borderFraction;
+    for (const f of r.metrics.faceMetrics) {
+      const designed = 2 * f.borderMinMm * (1 / frac - 1);
+      assert.ok(
+        Math.abs(f.openingMinDiameterMm - designed) < 1e-9 * designed,
+        `face ${f.faceIndex}: ${f.openingMinDiameterMm} mm, designed ${designed}`,
+      );
+    }
+    // A 100 mm cube's face centre is 50/√3 mm from each edge; the border takes 36%.
+    assert.ok(Math.abs(r.metrics.openingMinDiameterMm - 2 * (50 / Math.sqrt(3)) * 0.64) < 1e-9);
+  });
+
   it("goes straight through where Normal leans back", () => {
     const state = { ...DEFAULT_STATE, base: "random", wallMm: 8 };
     const normal = runPipeline({ ...state, openingAxis: "normal" }).solid.info;

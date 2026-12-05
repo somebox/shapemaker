@@ -483,7 +483,13 @@ displacement:
   where four or more planes meet without one: the icosidodecahedron keeps
   1.40–1.54 mm, as under Scaled, and spike valleys reach about 1.8× the
   wall. Corners joined by an edge shorter than 5% of the smallest inradius
-  move together, so Distort's split corners don't fold. Edge, strip and cap
+  move together, so Distort's split corners don't fold. That needs one
+  move that keeps the wall from every face plane the joined corners touch.
+  On a dense shape there may be none: at Subdivide Twice 95% of a globe's
+  edges are that short, its corners join into one group around the whole
+  shape, and for planes facing every way the nearest move is no move at
+  all. A group with no such move does not move together; each of its
+  corners takes its own move. Edge, strip and cap
   points blend their corners' moves; face-interior points (closed-face
   centres, opening rings) use mean value coordinates over the face corners.
   The wall limit is where an inner edge would shrink below 10% of its length.
@@ -506,7 +512,13 @@ displacement:
   steep neighbours. So the wall limit is also where a face would keep less
   than 1% of its area, seen along its own normal (a tenth of its size each
   way; a face that shrinks evenly reaches both limits at the same wall). A
-  wall past either limit is refused. Slivers move together only from some
+  wall past either limit is refused. Neither limit sees a corner that does
+  not move, so every corner must also keep at least half the wall from
+  each of its face planes, or Even walls are refused outright and Scaled
+  walls are offered. (On a shape star-shaped about the centre a corner
+  with its own move keeps the whole wall, less a fraction of a percent
+  where two of its planes are all but parallel; only a group of corners
+  moved together can fall short.) Slivers move together only from some
   wall on, so the corner moves, and both limits with them, can change with
   the wall. The Wall slider stops at 90% of the first wall that would be
   refused, each wall tried with the moves it is built with. A refused wall
@@ -554,7 +566,14 @@ closely. An ellipse is held to the same measure. Where its samples are too
 few across a sliver, the rim built from them cuts straight across the
 ellipse, and the face takes the bare inset polygon, whose straight edges
 are built exactly. A face whose built rim would still come within 0.1 mm
-of the centroid stays closed. Each face boundary is
+of the centroid stays closed. The smallest opening reported, per face and
+for the shape, is this same measure: twice the built rim's distance from the
+centroid (under Through sides, the cutter's), not twice its nearest
+sample's. It is never over the opening as designed, and falls short of it
+by what the rim's straight segments cut off a curved outline. Where the
+opening is round at the middle of a side (an ellipse, or a small triangle
+whose fillet fills it) that is about 3% at Normal quality, 10% at Draft
+and 1% at Fine; along a straight side it is nothing. Each face boundary is
 subdivided globally so adjacent faces share identical points. The opening is
 sampled on matching centroid rays, preserving the prototype's non-intersecting
 annulus construction. Spike does not change this: openings still require
@@ -698,12 +717,24 @@ stay sharp.
 Subdivide seams that stay coplanar with their parent face are **not** rounding
 features: Stage-2 follows the parent (macro) graph so a subdivided icosahedron
 rounds the original 30 edges rather than leaving sharp midpoints on the 4:1
-split, and the seams keep their edge sampling in each face's boundary ring so
-the opening outline is byte-for-byte the same construction as without rounding.
+split, and every side of every face keeps its edge sampling in the face's
+boundary ring: a seam carries the samples itself, and a rounding strip carries
+them on each stretch between two subdivision vertices of its parent edge, not
+once over the whole edge. A face's opening is built from its samples along the
+rays to those points, so it follows the same outline as without rounding.
+(Spread once over the parent edge, the samples would leave a subdivided
+face's side on it one to four points, and its opening a chord across its own
+outline.) A stretch too short to hold its samples apart keeps its two ends
+only.
 Smooth bends those parent groups out of plane, but they remain one macro
 face: Smooth already rounded the creases between siblings, so Rounding fillets
 only the parent edges — bent chains, one strip per straight run, mitred at
-each subdivision knee by averaging the two strip columns. As a safety net any
+each subdivision knee by averaging the two strip columns. A strip's quads
+wind against the face rings beside it, not by their own normal: Truncate
+and Distort can leave a run a few microns long under a band half a
+millimetre wide, and a knee mitre or an end-row merge can move its end
+column past its first sample, which turns that quad over. (Such a strip
+still folds, and the shape may cross itself there.) As a safety net any
 crease whose rolling-ball band would be narrower than 0.1 % of the
 circumradius stays sharp (a micrometre strip is degenerate in float32). Rim
 lips are rolling-ball fillets between the face plane and the actual opening
@@ -714,13 +745,23 @@ on the same ray as its opening point and neighbouring lips cannot cross; if
 the inner lip's outer ring would cut a corner of the inner face, its radius
 halves until it fits, or the rim stays sharp. An internal invariant failure during rounding
 does not emit a corrupt mesh — the last valid preview stays on screen.
+Before the mesh is checked, an edge whose two ends are one point in float32
+(the STL's precision) becomes one point, and the triangles on it go: on a
+parent face Smooth has bent, two strips' ends at a corner can stay microns
+apart on nearly one ray from the face centre, and the opening's points on
+those two rays then coincide. Only along one surface: an edge through the
+wall with no length means a wall that is not there, and that mesh is still
+refused. Through's boolean makes its own mesh and is not touched.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the
 border band along that edge on open faces, 80% of the centroid–edge distance on
-closed ones) and corner trim ($0.45 \cdot \text{len}$), and each rim to its
-face's remaining flat and wall — one small feature never caps the whole
-model. The applied range is reported as `metrics.roundingMm` {min,max}; the
+closed ones) and corner trim ($0.45 \cdot \text{len}$, and short of the
+edge's first subdivision vertex from that corner: that vertex is a corner of
+the faces beside the edge and needs its own strip column, and at Subdivide 2
+it sits a quarter of the way along, within reach of a needle corner's trim),
+and each rim to its face's remaining flat and wall — one small feature never
+caps the whole model. The applied range is reported as `metrics.roundingMm` {min,max}; the
 slider ceiling (`limits.roundingMmMax`) is computed over the macro-edge graph
 and opening rims so the top of the slider equals the largest radius the model
 can apply. Hollow depths mirror the rounding on the inner shell through the same inner
@@ -749,7 +790,11 @@ sides too, whose own layout comes later and differs a little. Where a
 quad fails, the inner copy of the rounding at the corners its two ring
 points move with halves about the corner, strips in between blending, and
 the faces are checked again, up to six times and once more after the
-last: towards the sharp inner corner a shape without Rounding has. The
+last: towards the sharp inner corner a shape without Rounding has. A
+halving that would leave a triangle of the inner rounding with no area
+once positions are rounded to float32 (a cap a tenth of a millimetre
+across keeps points a nanometre apart at 1/64 of its size) is taken back,
+and those corners keep the size they had. The
 outer surface takes no part in
 this, and a shape whose inner faces all hold builds the same bytes as
 before the check existed. A band that still folds, which a sliver face's
@@ -790,7 +835,11 @@ crosses it once the STL rounds positions to float32. A flat fill (ear-clipped, e
 from its centroid) keeps its ear-clip only if no triangle faces the
 origin by more than 60° past edge-on: the surface is star-shaped about the
 origin, and on a strongly bent loop the best-fit projection can turn a
-reflex corner into an ear lying back across a face. A face outline that
+reflex corner into an ear lying back across a face. Where sharp spokes
+leave the raw corner in the loop more than once, each lobe between them is
+filled flat on its own, wound against the face rings and strips it shares
+edges with: the end of a rounded strip butting into a sharp corner stands
+edge-on to the origin, where its normal picks neither side. A face outline that
 steps out to a sharp strip end and straight back (a spur of a few microns
 where Jitter leaves two faces almost coplanar) drops the spur, whose two
 edges only pair with each other; left in, the rim lips on its rays cross.
@@ -973,7 +1022,8 @@ and can highlight limiting faces.
 
 Metrics are computed once by `compile()` and include dimensions, triangle
 count, volume, edge minimum/mean/maximum, selected-edge length, wall and border
-ranges, applied fillet range, minimum opening diameter, and the longest
+ranges, applied fillet range, minimum opening diameter (of the rim as
+built), and the longest
 near-horizontal skeleton edge. Placement-dependent metrics use the orientation
 matrix.
 
