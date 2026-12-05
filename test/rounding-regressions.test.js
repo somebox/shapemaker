@@ -103,8 +103,9 @@ const CROSSING = [
   // against the one strip that runs untrimmed to the corner.
   { base: "tetrahedron", wallMm: 4, roundingMm: 0.5, jitter: 8, jitterMode: "radial", truncate: 40, borderFraction: 0.2, filletMm: 0, seed: 4138, wallModes: ["even"] },
   // The same faults with Smooth on, from a sweep of random states with
-  // Smooth 20, 50 or 80: with Rounding and Truncate,
-  { base: "cube", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.36, filletMm: 4.5, openingStyle: "ellipse", seed: 4799, edgeDiv: 4, soften: 80, wallModes: ["even"] },
+  // Smooth 20, 50 or 80: with Rounding and Truncate (a cube that stood
+  // here was clean only because its wall had collapsed: see "does not
+  // draw the inner rounding in to under half the wall" in wall-mode),
   { base: "tetrahedron", wallMm: 4, roundingMm: 1.5, jitter: 8, jitterMode: "both", truncate: 15, borderFraction: 0.36, filletMm: 0, seed: 3982, points: 12, soften: 80, wallModes: ["even"] },
   // with Smooth alone,
   { base: "dodecahedron", wallMm: 4, roundingMm: 0, truncate: 15, borderFraction: 0.2, filletMm: 4.5, seed: 2265, edgeDiv: 4, soften: 50, wallModes: ["even"] },

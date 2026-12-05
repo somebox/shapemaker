@@ -769,6 +769,63 @@ describe("wallMode", () => {
     assert.ok(!compile({ roundingMm: 1.5, wallMode: "even" }).validation.warnings.some(fitted));
   });
 
+  it("does not draw the inner rounding in to under half the wall", () => {
+    // Drawing a corner's inner rounding in moves it towards the outer
+    // surface. On this cube with Smooth 80 that fitted all 14 faces and
+    // closed every crossing, with a wall of 0.03 mm at its thinnest and
+    // 680 of 2,364 inner points under three quarters of the 1.4 mm asked.
+    // Those halvings are taken back: the faces stay as they were, and the
+    // warning says so.
+    const r = compile({
+      base: "cube", seed: 4799, truncate: 15, wallMm: 1.4, roundingMm: 1.5, borderFraction: 0.36,
+      filletMm: 4.5, openingStyle: "ellipse", edgeDiv: 4, soften: 80, wallMode: "even",
+    });
+    assert.equal(r.validation.ok, true);
+    const note = r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
+    assert.match(note?.message ?? "", /^14 of 14 faces could not be fitted/);
+    assert.ok(r.metrics.wallMm.min > 1.39, `reports ${r.metrics.wallMm.min}`);
+    // A random shape with Smooth 80: fitted, 641 of its 4,865 inner points
+    // were under three quarters of the wall and it crossed in 300 places
+    // with no warning. Held back it crosses in 13, with the warning.
+    const held = compile({
+      base: "random", seed: 2303, jitter: 8, jitterMode: "radial", points: 12, wallMm: 2.4,
+      roundingMm: 0, borderFraction: 0.6, filletMm: 1.5, soften: 80, wallMode: "even",
+    });
+    assert.ok(held.validation.warnings.some((w) => /^4 of 20 faces could not be fitted/.test(w.message)));
+    assert.ok(held.metrics.wallMm.min >= 1.2, `reports ${held.metrics.wallMm.min}`);
+    assert.ok(selfIntersections(held.mesh, 50).length < 50);
+  });
+
+  it("reports the wall that drawing the inner rounding in leaves", () => {
+    // Truncate leaves this cube small faces whose inner rounding is drawn
+    // in. The outer rounding stays, so the wall behind those corners is
+    // thinner than the 1.4 mm asked: 0.89 mm, which the offsets alone do
+    // not show.
+    const state = {
+      base: "cube", seed: 1049, jitter: 8, jitterMode: "radial", truncate: 15, points: 12,
+      wallMm: 1.4, roundingMm: 3, borderFraction: 0.2, filletMm: 1.5, edgeDiv: 4, wallMode: "even",
+    };
+    const r = compile(state);
+    assert.equal(r.validation.ok, true);
+    assert.ok(!r.validation.warnings.some((w) => /could not be fitted/.test(w.message)));
+    assert.deepEqual(selfIntersections(r.mesh, 5), []);
+    const { min, max } = r.metrics.wallMm;
+    assert.ok(Math.abs(min - 0.89) < 0.005, `reports ${min}`);
+    assert.ok(min >= 0.7, "no less than half the wall");
+    assert.ok(Math.abs(max - 1.4) < 1e-9, `up to ${max}`);
+    // Without Rounding nothing is drawn in, and the wall is the one asked.
+    const sharp = compile({ ...state, roundingMm: 0 }).metrics.wallMm;
+    assert.ok(Math.abs(sharp.min - 1.4) < 1e-9, `reports ${sharp.min}`);
+    // Smooth alone is drawn in the same way: a dual cube whose 2.4 mm wall
+    // is 1.21 mm at its thinnest, just over the half it may not go under.
+    const smooth = compile({
+      base: "cube", seed: 4823, dual: true, truncate: 15, points: 12, wallMm: 2.4, roundingMm: 0,
+      borderFraction: 0.6, filletMm: 0, soften: 80, wallMode: "even",
+    });
+    assert.deepEqual(selfIntersections(smooth.mesh, 5), []);
+    assert.ok(smooth.metrics.wallMm.min >= 1.2 && smooth.metrics.wallMm.min < 1.25, `reports ${smooth.metrics.wallMm.min}`);
+  });
+
   it("does not count a face whose inner opening was laid out again", () => {
     // Two inner bands of this shape still fold against the Centre opening
     // after the last halving. Laid out along the inner ring's own rays

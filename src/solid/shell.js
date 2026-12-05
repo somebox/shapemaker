@@ -25,6 +25,7 @@ import {
 import { faceFrames } from "../faceframe.js";
 import { assertMeshInvariants, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
+import { outerClearance } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { subtractAll } from "./csg.js";
 import { polysNear, surfacePolys, throughCutter, throughDepth } from "./through.js";
@@ -72,6 +73,20 @@ const NORMAL_MIN_FLAT_MM = 0.4;
  * halve to fit its inner faces (down to 1/64 of its size).
  */
 const INNER_FIT_HALVINGS = 6;
+
+/**
+ * Even walls: the share of the wall a halving must leave. Drawing a
+ * corner's inner rounding in moves it towards the outer surface, which
+ * stays where it is: the wall behind a rounded ridge thins with every
+ * halving, and where the radius is several times the wall the copy comes
+ * out through the outside. A halving that brings an inner point closer to
+ * the outer surface than this share of the wall is taken back, and the
+ * corner keeps the size it had. In a sweep of 1,200 random states a half
+ * leaves two that the repair had cleared of crossings crossing again, with
+ * the warning; three quarters leaves one more, and one that no longer
+ * builds.
+ */
+const INNER_FIT_WALL_KEPT = 0.5;
 
 /**
  * Even walls: how far the inner boundary ring may stand off the inner
@@ -739,11 +754,47 @@ export function buildShell(skeleton, opts) {
   // fan of a face that stays closed. Where the band folds, or its ring
   // stands off a tilted inner face, the inner rounding at the corners that
   // stretch moves with halves, towards the sharp inner corner a shape
-  // without Rounding has. A last check follows the last halving; what
-  // still fails is reported. The outer surface is not involved, and shapes
-  // whose inner faces all hold are untouched.
+  // without Rounding has. That is also towards the outer surface, so a
+  // halving that leaves less than INNER_FIT_WALL_KEPT of the wall at one
+  // of the corner's points is taken back and the corner is held where it
+  // was. A last check follows the last halving; what still fails is
+  // reported. The outer surface does not move, and shapes whose inner
+  // faces all hold are untouched.
+  /** Thinnest wall measured at the corners drawn in, mm. */
+  let drawnInWallMm = Infinity;
   if (stage2 && even && !sharpInner) {
     const fit = new Float64Array(nCorners).fill(1);
+    const floorMm = INNER_FIT_WALL_KEPT * wallMm;
+    /** Corners a halving was taken back at: they stay as they are. */
+    const held = new Set();
+    // Built at the first halving: most shapes never need one.
+    /** @type {((p: number[], limit: number) => number)|null} wall at an inner point */
+    let wallAt = null;
+    /** @type {number[][]} the rounding vertices that move with each corner */
+    let moving = [];
+    /** @type {Uint8Array} which of them the mesh uses: stage 2 leaves the sharp corners it replaced among the vertices */
+    let inMesh = new Uint8Array(0);
+    /** @type {Float64Array} the wall at each one's inner copy as the last halving left it, up to the floor; -1 until measured */
+    let wallOf = new Float64Array(0);
+    // The wall where each stands now, for the points measured in the
+    // round of checks its stamp names.
+    let wallNowOf = new Float64Array(0), stamp = new Uint32Array(0), round = 0;
+    const wallNow = (i) => {
+      if (stamp[i] !== round) {
+        stamp[i] = round;
+        wallNowOf[i] = wallAt(verts[baseI + i], floorMm);
+      }
+      return wallNowOf[i];
+    };
+    /** The wall at vertex i's inner copy before the halving under way. */
+    const wallBefore = (i) => {
+      if (wallOf[i] < 0) {
+        // Not moved yet: measured where the plain copy put it.
+        const d = offsetOf(hosts[i]);
+        wallOf[i] = wallAt([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]], floorMm);
+      }
+      return wallOf[i];
+    };
     for (let pass = 0; ; pass++) {
       const tight = new Set();
       const faulty = [];
@@ -805,6 +856,7 @@ export function buildShell(skeleton, opts) {
       // along the ring's own rays, and is reported if that fails. (A
       // closed face is reported by `closeFace`, which may yet fan it from
       // another point.)
+      for (const corner of held) tight.delete(corner);
       if (tight.size === 0 || pass === INNER_FIT_HALVINGS) {
         for (const { fi, leaning } of faulty) {
           const lay = layouts[fi];
@@ -814,9 +866,65 @@ export function buildShell(skeleton, opts) {
         }
         break;
       }
+      if (!wallAt) {
+        wallAt = outerClearance(verts, stage2, frames);
+        inMesh = new Uint8Array(nOuter);
+        for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
+        for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;
+        for (const ring of stage2.faceRings.values()) for (const v of ring) inMesh[v] = 1;
+        moving = Array.from({ length: nCorners }, () => []);
+        for (let i = 0; i < nOuter; i++) {
+          for (const [corner, wgt] of hosts[i]) if (wgt > 0) moving[corner].push(i);
+        }
+        wallOf = new Float64Array(nOuter).fill(-1);
+        wallNowOf = new Float64Array(nOuter);
+        stamp = new Uint32Array(nOuter);
+      }
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
+      // Take back the halvings that leave too little wall. A point that was
+      // already closer than the floor may stay as close, not come closer.
+      // A point between two corners moves with both, so taking one corner's
+      // halving back moves the other's points: those are measured again.
+      let halved = [...tight];
+      for (;;) {
+        round++;
+        const thin = halved.filter((corner) => moving[corner].some((i) => {
+          if (!inMesh[i]) return false;
+          const wall = wallNow(i);
+          return wall < floorMm && wall < wallBefore(i) - 1e-9;
+        }));
+        if (thin.length === 0) break;
+        for (const corner of thin) {
+          fit[corner] *= 2;
+          held.add(corner);
+        }
+        halved = halved.filter((corner) => !held.has(corner));
+        for (const corner of thin) for (const i of moving[corner]) verts[baseI + i] = innerCopy(i);
+      }
+      // The last round measured every point that still moved.
+      for (const corner of halved) for (const i of moving[corner]) if (inMesh[i]) wallOf[i] = wallNowOf[i];
+    }
+    // The thinnest wall the corners drawn in are left with. Their points
+    // under the floor are known; failing any, the rest are measured, up
+    // to the wall asked.
+    const drawnIn = [];
+    for (let corner = 0; corner < nCorners; corner++) if (fit[corner] < 1) drawnIn.push(corner);
+    for (const corner of drawnIn) {
+      for (const i of moving[corner]) {
+        if (wallOf[i] >= 0 && wallOf[i] < floorMm) drawnInWallMm = Math.min(drawnInWallMm, wallOf[i]);
+      }
+    }
+    if (drawnIn.length && !(drawnInWallMm < floorMm)) {
+      round++;
+      for (const corner of drawnIn) {
+        for (const i of moving[corner]) {
+          if (!inMesh[i] || stamp[i] === round) continue;
+          stamp[i] = round;
+          drawnInWallMm = wallAt(verts[baseI + i], Math.min(drawnInWallMm, wallMm));
+        }
+      }
     }
   }
 
@@ -1580,10 +1688,12 @@ export function buildShell(skeleton, opts) {
       throughBreakOutFaces: through ? throughBreakOutFaces : null,
       looseDropped: through ? looseDropped : null,
       looseVolumeMm3: through ? looseVolume : null,
+      // Even: the range the corner moves give, and under it what a
+      // corner's inner rounding left of the wall when it was drawn in.
       wall: !(depth === "hollow")
         ? { min: null, max: null }
         : even
-          ? scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm)
+          ? thinnedTo(scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm), drawnInWallMm)
           : { min: inradius.min * (1 - s), max: inradius.max * (1 - s) },
       volume: inv.volume,
       triangleCount: inv.triangleCount,
@@ -1615,6 +1725,11 @@ function smallestOpening(faceMetrics) {
 
 function scaleRange({ min, max }, k) {
   return { min: min * k, max: max * k };
+}
+
+/** A wall range whose thinnest is no thicker than `wallMm` (Infinity: as it is). */
+function thinnedTo({ min, max }, wallMm) {
+  return { min: Math.min(min, wallMm), max };
 }
 
 /**
