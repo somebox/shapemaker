@@ -23,7 +23,7 @@ import {
   cornerOffsets, evenWallFit, evenWallLimits, meanValueWeights, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
-import { assertMeshInvariants, collapseFloat32Edges, toMesh } from "../mesh.js";
+import { assertMeshInvariants, collapseFloat32Edges, DEGENERATE_AREA2, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
 import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
@@ -706,6 +706,30 @@ export function buildShell(skeleton, opts) {
   };
 
   /**
+   * A closed face's outer fan, for the ring `BOr` the rounding left the
+   * face. It starts at the centroid, or at the outline's own mean point
+   * where the centroid cannot see all of the outline (the corner rounding
+   * can move a needle face's outline off it). `mid` is that point in the
+   * face's frame, null where neither sees all of the outline: the fan then
+   * starts at the centroid all the same. `at` is the point in space,
+   * `turn` the way the ring winds.
+   */
+  const outerFan = (fi, BOr) => {
+    const flat = flatOf(fi);
+    const Bo = BOr.map((v) => flat(verts[v]));
+    const turn = ringArea2(Bo) < 0 ? -1 : 1;
+    const mid = fanPoint(Bo, turn);
+    const [mx, my] = mid ?? FRAME_ORIGIN;
+    const [cx, cy, cz] = frames[fi].origin;
+    const [ux, uy, uz] = frames[fi].u;
+    const [wx, wy, wz] = frames[fi].w;
+    const at = mx !== 0 || my !== 0
+      ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
+      : [cx, cy, cz];
+    return { turn, mid, at };
+  };
+
+  /**
    * Faces a repair could not fit: an inner band that still folds or stands
    * off its face after the last halving, an inner opening neither layout
    * holds, or a closed face no point can be fanned from. They are built as
@@ -776,10 +800,7 @@ export function buildShell(skeleton, opts) {
   if (stage2 && even && !sharpInner) {
     const fit = new Float64Array(nCorners).fill(1);
     const floorMm = INNER_FIT_WALL_KEPT * wallMm;
-    /**
-     * Corners a halving was taken back at, for too little wall or a
-     * triangle too small to hold: they stay as they are.
-     */
+    /** Corners a halving was taken back at: they stay as they are. */
     const held = new Set();
     // Built at the first halving: most shapes never need one.
     /** @type {ReturnType<typeof outerSurface>|null} the outer surface, which the wall is measured to */
@@ -822,6 +843,26 @@ export function buildShell(skeleton, opts) {
       }
       return outOf[i] === 1;
     };
+    /** @type {number[][]} the inner rounding's triangles at each corner, three vertices each, as the mesh has them */
+    let innerTris = [];
+    /**
+     * Has the halving under way left one of the corner's inner triangles
+     * without area? The mesh is stored in single precision: three points
+     * of a rounding drawn in to a fraction of its size, a little off one
+     * line, can come to lie on it there, and a mesh with such a triangle
+     * is refused. (One that had no area before is no worse.)
+     */
+    const flattened = (corner) => {
+      const T = innerTris[corner];
+      for (let k = 0; k < T.length; k += 3) {
+        const a = T[k], b = T[k + 1], c = T[k + 2];
+        if (
+          storedArea2(verts[baseI + a], verts[baseI + b], verts[baseI + c]) < DEGENERATE_AREA2 &&
+          !(storedArea2(before[a], before[b], before[c]) < DEGENERATE_AREA2)
+        ) return true;
+      }
+      return false;
+    };
     /** The wall at vertex i's inner copy before the halving under way. */
     const wallBefore = (i) => {
       if (wallOf[i] < 0) {
@@ -830,46 +871,6 @@ export function buildShell(skeleton, opts) {
         wallOf[i] = outer.distance([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]], floorMm);
       }
       return wallOf[i];
-    };
-    /**
-     * Corners among `halved` that move a point of an inner strip, cap or
-     * ring side that collapses in float32, where the STL holds it: a cap a
-     * tenth of a millimetre across can hold two points 70 nm apart, 1 nm
-     * apart at 1/64 of its size, and both round to the same point.
-     */
-    const collapsedBy = (halved) => {
-      const F = new Float32Array(nOuter * 3);
-      for (let i = 0; i < nOuter; i++) {
-        const p = verts[baseI + i];
-        F[i * 3] = p[0]; F[i * 3 + 1] = p[1]; F[i * 3 + 2] = p[2];
-      }
-      // The test assertMeshInvariants makes of a triangle.
-      const collapses = (a, b, c) => {
-        const ax = F[a * 3], ay = F[a * 3 + 1], az = F[a * 3 + 2];
-        const ux = F[b * 3] - ax, uy = F[b * 3 + 1] - ay, uz = F[b * 3 + 2] - az;
-        const vx = F[c * 3] - ax, vy = F[c * 3 + 1] - ay, vz = F[c * 3 + 2] - az;
-        return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) < 1e-18;
-      };
-      const blame = new Set();
-      const charge = (pts) => {
-        for (const v of pts) {
-          for (const [corner, wgt] of hosts[v]) if (wgt > 0 && halved.has(corner)) blame.add(corner);
-        }
-      };
-      // Inner copies run the other way: (d, c, b, a), and (c, b, a).
-      for (const [a, b, c, d] of stage2.quads) {
-        if (collapses(d, c, b) || collapses(d, b, a)) charge([a, b, c, d]);
-      }
-      for (const [a, b, c] of stage2.tris) if (collapses(c, b, a)) charge([a, b, c]);
-      for (const ring of stage2.faceRings.values()) {
-        for (let k = 0; k < ring.length; k++) {
-          const a = ring[k], b = ring[(k + 1) % ring.length];
-          if (F[a * 3] === F[b * 3] && F[a * 3 + 1] === F[b * 3 + 1] && F[a * 3 + 2] === F[b * 3 + 2]) {
-            charge([a, b]);
-          }
-        }
-      }
-      return blame;
     };
     for (let pass = 0; ; pass++) {
       const tight = new Set();
@@ -943,7 +944,7 @@ export function buildShell(skeleton, opts) {
         break;
       }
       if (!outer) {
-        outer = outerSurface(verts, stage2, frames);
+        outer = outerSurface(verts, stage2, frames, (fi, BOr) => outerFan(fi, BOr).at);
         inMesh = new Uint8Array(nOuter);
         for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
         for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;
@@ -952,6 +953,27 @@ export function buildShell(skeleton, opts) {
         for (let i = 0; i < nOuter; i++) {
           for (const [corner, wgt] of hosts[i]) if (wgt > 0) moving[corner].push(i);
         }
+        // Each inner triangle goes to every corner one of its points
+        // moves with, once.
+        innerTris = Array.from({ length: nCorners }, () => []);
+        const lastAt = new Int32Array(nCorners).fill(-1);
+        let count = 0;
+        const note = (a, b, c) => {
+          for (const v of [a, b, c]) {
+            for (const [corner, wgt] of hosts[v]) {
+              if (!(wgt > 0) || lastAt[corner] === count) continue;
+              lastAt[corner] = count;
+              innerTris[corner].push(a, b, c);
+            }
+          }
+          count++;
+        };
+        for (const [a, b, c, d] of stage2.quads) {
+          const t = quadToTris(d, c, b, a);
+          note(t[0], t[1], t[2]);
+          note(t[3], t[4], t[5]);
+        }
+        for (const [a, b, c] of stage2.tris) note(c, b, a);
         wallOf = new Float64Array(nOuter).fill(-1);
         wallNowOf = new Float64Array(nOuter);
         stamp = new Uint32Array(nOuter);
@@ -962,15 +984,12 @@ export function buildShell(skeleton, opts) {
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
-      // Take back the halvings that leave too little wall, or that take a
-      // point out through the outer surface. A point that was already
-      // closer than the floor may stay as close, not come closer. A point
-      // between two corners moves with both, so taking one corner's
-      // halving back moves the other's points: those are checked again.
-      // Then take back those that leave the inner rounding a triangle too
-      // small to hold, and check again what that moved. Those corners keep
-      // the size they had, and their faces are reported with the rest if
-      // they still do not fit.
+      // Take back the halvings that leave too little wall, that take a
+      // point out through the outer surface, or that leave a triangle of
+      // the inner rounding without area. A point that was already closer
+      // than the floor may stay as close, not come closer. A point between
+      // two corners moves with both, so taking one corner's halving back
+      // moves the other's points: those are checked again.
       let halved = [...tight];
       for (;;) {
         round++;
@@ -978,15 +997,14 @@ export function buildShell(skeleton, opts) {
           if (!inMesh[i]) return false;
           const wall = wallNow(i);
           return (wall < floorMm && wall < wallBefore(i) - 1e-9) || cameOut(i);
-        }));
-        const back = thin.length ? thin : [...collapsedBy(new Set(halved))];
-        if (back.length === 0) break;
-        for (const corner of back) {
+        }) || flattened(corner));
+        if (thin.length === 0) break;
+        for (const corner of thin) {
           fit[corner] *= 2;
           held.add(corner);
         }
         halved = halved.filter((corner) => !held.has(corner));
-        for (const corner of back) for (const i of moving[corner]) verts[baseI + i] = innerCopy(i);
+        for (const corner of thin) for (const i of moving[corner]) verts[baseI + i] = innerCopy(i);
       }
       // The last round measured every point that still moved.
       for (const corner of halved) for (const i of moving[corner]) if (inMesh[i]) wallOf[i] = wallNowOf[i];
@@ -1088,18 +1106,10 @@ export function buildShell(skeleton, opts) {
       // Fan from a dedicated face-centre vertex, never from a corner: two
       // faces sharing a corner would emit the same directed diagonal from it,
       // which is a manifold violation (caught by assertMeshInvariants).
-      // The vertex sits at the centroid, or at the outline's own mean point
-      // where the centroid cannot see all of the outline (the corner
-      // rounding can move a needle face's outline off it).
       const flat = flatOf(fi);
-      const Bo = BOr.map((v) => flat(verts[v]));
-      const turn = ringArea2(Bo) < 0 ? -1 : 1;
-      const mid = fanPoint(Bo, turn);
+      const { turn, mid, at } = outerFan(fi, BOr);
       if (!mid) unfit.add(fi);
       const [mx, my] = mid ?? [0, 0];
-      const at = mx !== 0 || my !== 0
-        ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
-        : [cx, cy, cz];
       const cOuter = verts.length;
       verts.push(at);
       for (let k = 0; k < m; k++) {
@@ -1857,6 +1867,18 @@ export function fanPoint(B, turn = 0) {
   return fansFrom(B, mean, turn) ? mean : null;
 }
 const FRAME_ORIGIN = Object.freeze([0, 0]);
+
+/**
+ * Twice the area of a triangle as the mesh stores it, in single precision:
+ * what `assertMeshInvariants` measures.
+ */
+function storedArea2(a, b, c) {
+  const f = Math.fround;
+  const ax = f(a[0]), ay = f(a[1]), az = f(a[2]);
+  const e1x = f(b[0]) - ax, e1y = f(b[1]) - ay, e1z = f(b[2]) - az;
+  const e2x = f(c[0]) - ax, e2y = f(c[1]) - ay, e2z = f(c[2]) - az;
+  return Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+}
 
 /** Whether every edge of ring B, seen from point c, runs the way B does. */
 function fansFrom(B, c, turn = 0) {

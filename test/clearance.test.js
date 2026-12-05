@@ -36,6 +36,46 @@ const valley = {
   ],
 };
 
+/**
+ * A 2 mm cube about the origin: six faces with nothing between them, so
+ * every side and corner is one that faces share as it is. `turn` moves
+ * every point and direction of it.
+ */
+function cubeOf(turn = (p) => p) {
+  const corners = [];
+  for (let k = 0; k < 8; k++) corners.push([k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1]);
+  const faces = [
+    [[1, 3, 7, 5], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 4, 6, 2], [-1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    [[2, 6, 7, 3], [0, 1, 0], [1, 0, 0], [0, 0, 1]], [[0, 1, 5, 4], [0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    [[4, 5, 7, 6], [0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 2, 3, 1], [0, 0, -1], [1, 0, 0], [0, 1, 0]],
+  ];
+  // The middle of each of the 12 sides: one coordinate 0, the others ±1.
+  const sides = [0, 1, 2].flatMap((axis) => [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([p, q]) => {
+    const m = [p, q];
+    m.splice(axis, 0, 0);
+    return m;
+  }));
+  return {
+    turn,
+    corners: corners.map(turn),
+    sides: sides.map(turn),
+    outer: outerSurface(
+      corners.map(turn),
+      { quads: [], tris: [], faceRings: new Map(faces.map(([ring], fi) => [fi, ring])) },
+      faces.map(([, normal, u, w]) => ({ origin: turn(normal), u: turn(u), w: turn(w), normal: turn(normal) })),
+    ),
+  };
+}
+const cube = cubeOf();
+/** The cube turned about all three axes, so that none of its numbers is round. */
+const turnedCube = cubeOf(([x, y, z]) => {
+  const [a, b, c] = [0.3, 0.5, 0.7];
+  [y, z] = [y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
+  [z, x] = [z * Math.cos(b) - x * Math.sin(b), z * Math.sin(b) + x * Math.cos(b)];
+  [x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)];
+  return [x, y, z];
+});
+
 /** A sphere of 1,280 triangles with noise, some of them slivers. */
 function noisyBall() {
   let seed = 7;
@@ -65,6 +105,57 @@ function noisyBall() {
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+// The distance to a triangle another way than the lookup's: the nearest
+// of its plane, where the point lies over the triangle, and its three sides.
+const sideDistance = (p, a, b) => {
+  const ab = sub(b, a);
+  const len2 = dot(ab, ab);
+  const t = len2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / len2)) : 0;
+  return Math.hypot(...sub(p, [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]]));
+};
+const triangleDistance = (p, a, b, c) => {
+  let best = Math.min(sideDistance(p, a, b), sideDistance(p, b, c), sideDistance(p, c, a));
+  const normal = cross(sub(b, a), sub(c, a));
+  const len = Math.hypot(...normal);
+  if (len > 0) {
+    const over = [[a, b], [b, c], [c, a]].every(([s, e]) => dot(cross(sub(e, s), sub(p, s)), normal) >= 0);
+    if (over) best = Math.min(best, Math.abs(dot(sub(p, a), normal)) / len);
+  }
+  return best;
+};
+
+/** The square face with its corner at (10, 10) lifted 1 mm off the plane, and the fan it is built as. */
+const lifted = (() => {
+  const ring = [[0, 0, 0], [10, 0, 0], [10, 10, 1], [0, 10, 0]];
+  const centre = [5, 5, 0];
+  return {
+    outer: outerSurface(ring, { quads: [], tris: [], faceRings: new Map([[0, [0, 1, 2, 3]]]) },
+      [{ origin: centre, u: [1, 0, 0], w: [0, 1, 0], normal: [0, 0, 1] }]),
+    fan: ring.map((p, k) => [centre, p, ring[(k + 1) % 4]]),
+  };
+})();
+
+/**
+ * The square face, and under it two triangles with no area: one with two
+ * corners in one place, 1 mm down, and one with its corners in a line,
+ * 2 mm down. Both pass under the face's middle. `turn` moves every point.
+ */
+function flatAndLinesOf(turn = (p) => p) {
+  const points = [
+    [0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0],
+    [2, 2, -1], [8, 8, -1], [2, 8, -2], [5, 5, -2], [8, 2, -2],
+  ];
+  return {
+    turn,
+    outer: outerSurface(
+      points.map(turn),
+      { quads: [], tris: [[4, 5, 5, 0], [6, 7, 8, 0]], faceRings: new Map([[0, [0, 1, 2, 3]]]) },
+      [{ origin: turn([5, 5, 0]), u: turn([1, 0, 0]), w: turn([0, 1, 0]), normal: turn([0, 0, 1]) }],
+    ),
+  };
+}
+const flatAndLines = flatAndLinesOf();
 
 describe("outerSurface: distance", () => {
   const { distance: wall } = outerSurface(verts, rounding, frames);
@@ -114,6 +205,55 @@ describe("outerSurface: distance", () => {
     near(distance([5, 3, -0.2], 0.7), 0.2);
   });
 
+  it("measures to the sides and corners of faces with nothing between them", () => {
+    near(cube.outer.distance([0, 0, 0], 5), 1);
+    near(cube.outer.distance([0.5, 0.2, -0.1], 5), 0.5);
+    near(cube.outer.distance([2, 2, 0], 5), Math.SQRT2);
+    near(cube.outer.distance([2, 2, 2], 5), Math.sqrt(3));
+  });
+
+  it("follows a ring that stands off its face's plane", () => {
+    // The square face with one corner lifted 1 mm, as the mitre of two
+    // smoothed edges can leave it. The face is built as a fan from its
+    // centre, which rises to that corner: over (9, 9) it is 0.8 mm up.
+    const { outer, fan } = lifted;
+    const every = (p) => Math.min(...fan.map(([a, b, c]) => triangleDistance(p, a, b, c)));
+    for (const p of [[9, 9, 0.5], [9, 9, -0.2], [8, 9.5, 0.3], [9.5, 6, -1], [11, 11, 1.2]]) {
+      near(outer.distance(p, 5), every(p));
+    }
+    // Under the plane by 0.2 mm, the fan is further off than that.
+    assert.ok(outer.distance([9, 9, -0.2], 5) > 0.9);
+    // Away from the lifted corner the face is flat.
+    near(outer.distance([2, 2, -1], 5), 1);
+  });
+
+  it("fans a face from the point the builder does, where its centre cannot see all of its ring", () => {
+    // An L in the plane z = 0, with its frame's centre in the notch: a fan
+    // from there folds over the notch, which is no part of the face.
+    const L = [[0, 0, 0], [10, 0, 0], [10, 2, 0], [2, 2, 0], [2, 10, 0], [0, 10, 0]];
+    const face = { quads: [], tris: [], faceRings: new Map([[0, [0, 1, 2, 3, 4, 5]]]) };
+    const frame = [{ origin: [6, 6, 0], normal: [0, 0, 1] }];
+    const asked = [];
+    const outer = outerSurface(L, face, frame, (fi, ring) => {
+      asked.push([fi, ring]);
+      return [1, 1, 0];
+    });
+    assert.deepEqual(asked, [[0, [0, 1, 2, 3, 4, 5]]]);
+    // Over the notch the face's nearest point is on its side y = 2.
+    near(outer.distance([5, 4, 1], 5), Math.hypot(2, 1));
+    near(outerSurface(L, face, frame).distance([5, 4, 1], 5), 1);
+    near(outer.distance([1, 5, 1], 5), 1);
+    assert.equal(outer.leftBy([1, 5, -1], [1, 5, 1]), true);
+    assert.equal(outer.leftBy([5, 4, -1], [5, 4, 1]), false);
+  });
+
+  it("measures to a triangle with no area, as to a line", () => {
+    const { outer } = flatAndLines;
+    near(outer.distance([5, 5, -1.5], 5), 0.5);
+    near(outer.distance([4, 6, -2.5], 5), 0.5);
+    near(outer.distance([5, 5, -0.4], 5), 0.4);
+  });
+
   it("has no surface to measure to without a rounding", () => {
     const none = outerSurface([], { quads: [], tris: [], faceRings: new Map() }, []);
     assert.equal(none.distance([0, 0, 0], 3), 3);
@@ -124,28 +264,10 @@ describe("outerSurface: distance", () => {
     const { ball, quads, point } = noisyBall();
     const lookup = outerSurface(ball, { quads, tris: [], faceRings: new Map() }, []).distance;
 
-    // Another way to the same distance: the nearest of the triangle's
-    // plane, where the point lies over the triangle, and its three sides.
-    const toSide = (p, a, b) => {
-      const ab = sub(b, a);
-      const len2 = dot(ab, ab);
-      const t = len2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / len2)) : 0;
-      return Math.hypot(...sub(p, [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]]));
-    };
-    const toTriangle = (p, a, b, c) => {
-      let best = Math.min(toSide(p, a, b), toSide(p, b, c), toSide(p, c, a));
-      const normal = cross(sub(b, a), sub(c, a));
-      const len = Math.hypot(...normal);
-      if (len > 0) {
-        const over = [[a, b], [b, c], [c, a]].every(([s, e]) => dot(cross(sub(e, s), sub(p, s)), normal) >= 0);
-        if (over) best = Math.min(best, Math.abs(dot(sub(p, a), normal)) / len);
-      }
-      return best;
-    };
     const every = (p, limit) => {
       let best = limit;
       for (const [a, b, c, d] of quads) {
-        best = Math.min(best, toTriangle(p, ball[a], ball[b], ball[c]), toTriangle(p, ball[a], ball[c], ball[d]));
+        best = Math.min(best, triangleDistance(p, ball[a], ball[b], ball[c]), triangleDistance(p, ball[a], ball[c], ball[d]));
       }
       return best;
     };
@@ -212,6 +334,79 @@ describe("outerSurface: leftBy", () => {
     assert.equal(outer.leftBy([5, 3, -1], [5, 3, 1]), true);
     assert.equal(outer.leftBy([5, 1, 3], [5, -1, 3]), false);
   });
+
+  for (const [name, box] of [["", cube], [", turned off the axes", turnedCube]]) {
+    it(`is a way out through the side or the corner that faces share as it is${name}`, () => {
+      // The point where such a way leaves lies on the rim of two faces'
+      // triangles, or of more, where a count is not to be trusted: the
+      // way is tried again a little to one side.
+      const { outer, sides, corners, turn } = box;
+      const middle = [0, 0, 0];
+      for (const m of [...sides, ...corners]) {
+        const beyond = m.map((x) => 2 * x);
+        assert.equal(outer.leftBy(middle, beyond), true, `out through ${m}`);
+        assert.equal(outer.leftBy(beyond, middle), false, `in through ${m}`);
+        // In through it and out through the one opposite.
+        assert.equal(outer.leftBy(beyond, beyond.map((x) => -x)), false, `right through from ${m}`);
+        // From a point off the middle, and a little way out only.
+        assert.equal(outer.leftBy(turn([0.1, -0.2, 0.05]), m.map((x) => 1.001 * x)), true, `just out through ${m}`);
+      }
+      // Through a side away from its middle.
+      assert.equal(outer.leftBy(turn([0, 0, 0.3]), turn([2, 2, 0.9])), true);
+      assert.equal(outer.leftBy(turn([0.5, 0.5, -0.9]), turn([1.5, 1.5, -0.9])), true);
+      // Past a side from outside, touching it.
+      assert.equal(outer.leftBy(turn([2, 0, 0]), turn([0, 2, 0])), false);
+      assert.equal(outer.leftBy(turn([0, -2, 0.5]), turn([0, 0, 2.5])), false);
+      // Past a corner from outside, touching it.
+      assert.equal(outer.leftBy(turn([2, 2, 0]), turn([0, 0, 2])), false);
+    });
+  }
+
+  it("is a way out through a corner where the surface is a saddle", () => {
+    // A roof z = |x| - |y| of four triangles about the origin, the shell
+    // under it. A way up through the origin goes with the normal of three
+    // of them and against the fourth's, or the other way about.
+    const S = 10;
+    const outer = outerSurface(
+      [[0, 0, 0], [S, 0, S], [0, S, -S], [-S, 0, S], [0, -S, -S]],
+      { quads: [], tris: [[0, 1, 2, 0], [0, 2, 3, 0], [0, 3, 4, 0], [0, 4, 1, 0]], faceRings: new Map() },
+      [],
+    );
+    for (const up of [[5, 1, 5], [3, 2, 4], [-1, 4, 6], [-4, -1, 8], [2, -6, 5], [-6, 2, 4.5]]) {
+      const under = up.map((x) => -x);
+      assert.equal(outer.leftBy(under, up), true, `out towards ${up}`);
+      assert.equal(outer.leftBy(under, up.map((x) => 0.01 * x)), true, `just out towards ${up}`);
+      assert.equal(outer.leftBy(up, under), false, `in from ${up}`);
+    }
+    // Through the origin from under the roof to under it, along its ridge,
+    // and from over it to over it, along its valley.
+    assert.equal(outer.leftBy([-5, 0, 1], [5, 0, -1]), false);
+    assert.equal(outer.leftBy([0, -5, 1], [0, 5, -1]), false);
+    assert.equal(outer.leftBy([-2, 6, -0.5], [2, -6, 0.5]), false);
+  });
+
+  it("is a way through the fan of a ring that stands off its face's plane", () => {
+    // Over (9, 9) the lifted face is 0.8 mm up: a point 0.5 mm over the
+    // plane there is still under it.
+    const { outer } = lifted;
+    assert.equal(outer.leftBy([9, 9, -1], [9, 9, 0.5]), false);
+    assert.equal(outer.leftBy([9, 9, 0.5], [9, 9, 1.5]), true);
+    assert.equal(outer.leftBy([9, 9, -1], [9, 9, 1.5]), true);
+    assert.equal(outer.leftBy([2, 2, -1], [2, 2, 0.5]), true);
+  });
+
+  for (const [name, { outer, turn }] of [["", flatAndLines], [", turned off the axes", flatAndLinesOf(turnedCube.turn)]]) {
+    it(`is not a way through a triangle with no area${name}`, () => {
+      // Up under the face's middle, through both lines, and on out.
+      assert.equal(outer.leftBy(turn([5, 5, -3]), turn([5, 5, -0.5])), false);
+      assert.equal(outer.leftBy(turn([5, 5, -3]), turn([5, 5, 1])), true);
+      assert.equal(outer.leftBy(turn([5, 5, -1.5]), turn([5, 5, 1])), true);
+      assert.equal(outer.leftBy(turn([5, 5, 1]), turn([5, 5, -3])), false);
+      // Along the lines' own planes and through them.
+      assert.equal(outer.leftBy(turn([3, 3, -3]), turn([7, 7, 0.9])), true);
+      assert.equal(outer.leftBy(turn([3, 3, -3]), turn([6, 6, -0.1])), false);
+    });
+  }
 
   it("tells a rounding halved out through a ridge, which the distance does not", () => {
     // A ridge along x whose faces meet at 60°, rounded with a 10 mm radius
@@ -298,5 +493,17 @@ describe("outerSurface: leftBy", () => {
     }
     // The 100 ways far out all leave, and so do some of the short ones.
     assert.ok(left > 120 && left < 400, `${left} of 600 ways left`);
+
+    // Straight out through a corner of the surface, and through the middle
+    // of a side, from the middle of the sphere: every one a way out, and
+    // none a way in.
+    for (let k = 0; k < 200; k++) {
+      const [a, b] = quads[(k * 37) % quads.length];
+      const through = k % 2 ? ball[a] : [0, 1, 2].map((c) => (ball[a][c] + ball[b][c]) / 2);
+      if (Math.hypot(through[0], through[1]) < 1) continue; // the pole, where the rows meet on a line
+      const beyond = through.map((x) => 1.2 * x);
+      assert.equal(surface.leftBy([0, 0, 0], beyond), true, `out through ${through}`);
+      assert.equal(surface.leftBy(beyond, [0, 0, 0]), false, `in through ${through}`);
+    }
   });
 });

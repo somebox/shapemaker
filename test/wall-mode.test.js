@@ -874,6 +874,24 @@ describe("wallMode", () => {
     assert.ok(selfIntersections(other.mesh, 50).length < 20);
   });
 
+  it("does not draw the inner rounding in until a triangle has no area", () => {
+    // A rounding drawn in several times is a small fraction of its size,
+    // and three of its points a little off one line can then lie on it in
+    // the single precision the mesh is stored in. A mesh with a triangle
+    // of no area is refused, so this shape (Spike, Smooth 80, 3 mm of
+    // Rounding on a 0.4 mm wall) failed to build once one corner was drawn
+    // in to a sixteenth. That halving is taken back, and it builds as it
+    // does without the repair, with the warning.
+    const r = compile({
+      base: "octahedron", seed: 1015, jitter: 8, jitterMode: "radial", truncate: 40, spike: 1, points: 12,
+      wallMm: 0.4, roundingMm: 3, borderFraction: 0.2, soften: 80, openings: false, wallMode: "even",
+    });
+    assert.equal(r.validation.ok, true);
+    assert.ok(r.mesh.indices.length > 0);
+    const note = r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
+    assert.match(note?.message ?? "", /^3 of 108 faces could not be fitted/);
+  });
+
   it("reports the wall that drawing the inner rounding in leaves", () => {
     // Truncate leaves this cube small faces whose inner rounding is drawn
     // in. The outer rounding stays, so the wall behind those corners is
