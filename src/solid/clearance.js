@@ -30,7 +30,12 @@ const RIM = 1e-9;
 /** A way within this angle of a triangle's plane, in radians, runs along it. */
 const FLAT = 1e-9;
 
-/** A triangle whose sides are within this angle of one line has no area for a way to pass through. */
+/**
+ * A triangle whose two sides at its first corner are within this angle of
+ * one line, in radians, is held as a line: its normal is too near
+ * rounding to say which way it faces. It is no higher than this share of
+ * its longest side.
+ */
 const SLIVER = 1e-12;
 
 /**
@@ -126,7 +131,7 @@ function sideDistance2(px, py, pz, T, i, j) {
 }
 
 /**
- * Squared distance from p to a triangle with no area: to the nearest of
+ * Squared distance from p to a triangle held as a line: to the nearest of
  * its three sides. (The regions triangleDistance2() sorts p into are not
  * defined for it: with two corners in one place it would measure to that
  * place alone.)
@@ -167,17 +172,70 @@ function thinDistance2(px, py, pz, T, o, N, n) {
 }
 
 /**
+ * Whether the way from a by d passes the longest side of the triangle
+ * whose corners are the nine numbers at T[o] within RIM of that side's
+ * length, by the nearest points of the two (Ericson, Real-Time Collision
+ * Detection, 5.1.9). Where on the way that is comes from two cross
+ * products, not from the difference of products given there: on a way
+ * nearly along the side that difference is close to rounding alone, and
+ * the distance comes out too long.
+ */
+function passesLine(a, d, d2, T, o) {
+  // The longest side: from the corner at T[i] by e.
+  let i = o, ex = 0, ey = 0, ez = 0, e2 = -1;
+  for (let k = 0; k < 3; k++) {
+    const p = o + 3 * k, q = o + 3 * ((k + 1) % 3);
+    const x = T[q] - T[p], y = T[q + 1] - T[p + 1], z = T[q + 2] - T[p + 2];
+    const len2 = x * x + y * y + z * z;
+    if (len2 > e2) {
+      i = p;
+      ex = x;
+      ey = y;
+      ez = z;
+      e2 = len2;
+    }
+  }
+  const rx = a[0] - T[i], ry = a[1] - T[i + 1], rz = a[2] - T[i + 2];
+  const c = d[0] * rx + d[1] * ry + d[2] * rz;
+  const share = (x) => Math.min(1, Math.max(0, x));
+  // The nearest points are a + s d and the corner + u e.
+  let s = share(-c / d2), u = 0;
+  if (e2 > 0) {
+    const b = d[0] * ex + d[1] * ey + d[2] * ez;
+    const f = ex * rx + ey * ry + ez * rz;
+    // d × e, which is 0 where the way runs along the side, and r × e.
+    const mx = d[1] * ez - d[2] * ey, my = d[2] * ex - d[0] * ez, mz = d[0] * ey - d[1] * ex;
+    const kx = ry * ez - rz * ey, ky = rz * ex - rx * ez, kz = rx * ey - ry * ex;
+    const m2 = mx * mx + my * my + mz * mz;
+    s = m2 > 0 ? share(-(mx * kx + my * ky + mz * kz) / m2) : 0;
+    u = (b * s + f) / e2;
+    if (u < 0) {
+      u = 0;
+      s = share(-c / d2);
+    } else if (u > 1) {
+      u = 1;
+      s = share((b - c) / d2);
+    }
+  }
+  const x = rx + s * d[0] - u * ex, y = ry + s * d[1] - u * ey, z = rz + s * d[2] - u * ez;
+  return x * x + y * y + z * z <= RIM * RIM * e2;
+}
+
+/**
  * How the way from a by d passes the triangle whose corners are the nine
  * numbers at T[o]: 1 out through it, the way its normal points (off the
  * side its corners run counter-clockwise on), -1 in through it, 0 not at
  * all, or UNSURE. `N[n]` holds the normal and its length squared, which
- * is 0 for a triangle with no area: nothing passes through that.
+ * is 0 for a triangle held as a line. That one is all rim: it can still
+ * have some height, which the rims of the triangles beside it need not
+ * reach across. A way within RIM of its length of it is UNSURE, and no
+ * other passes through it.
  * `jointA` and `jointB` say that the way's start and its end are joints
  * of a way round, where it is UNSURE which leg a passage belongs to.
  */
 function passage(a, d, d2, T, o, N, n, jointA, jointB) {
   const nx = N[n], ny = N[n + 1], nz = N[n + 2], n2 = N[n + 3];
-  if (n2 === 0) return 0;
+  if (n2 === 0) return passesLine(a, d, d2, T, o) ? UNSURE : 0;
   const sx = a[0] - T[o], sy = a[1] - T[o + 1], sz = a[2] - T[o + 2];
   const climb = d[0] * nx + d[1] * ny + d[2] * nz; // over the plane, by the way's end
   const height = sx * nx + sy * ny + sz * nz; // over the plane, at its start
@@ -340,7 +398,7 @@ function eachAlong(tree, a, d, meet) {
 /**
  * Triangles, each nine numbers of T, ready to be asked about: a tree of
  * their boxes, each one's normal and its length squared (0 where the
- * triangle has no area), and whether it is thin.
+ * triangle is held as a line), and whether it is thin.
  */
 function triangleSet(T) {
   const n = T.length / 9;

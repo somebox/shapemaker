@@ -637,7 +637,17 @@ it as one that kept its wall. The way leaves if it passes out through more
 of the surface's triangles than in. Through a side or a corner that
 triangles share it could be counted at some of them, at all or at none, so
 such a way is gone round instead: a millionth of the surface's size to one
-side, along, and back, with both its ends where they are. A way that still
+side, along, and back, with both its ends where they are. So is a way
+within a billionth of its length of a triangle held as a line, one whose
+two sides at a corner are within a millionth of a millionth of a radian of
+one line. Such a triangle can still have some height, which the rims of
+the triangles beside it need not reach across: a way through it there
+would be counted at no triangle at all. (Of the 186 million triangles of
+the surfaces in the states below, 3,557 are held as lines. The 34 of them
+on states that build are 0.00000000000006 mm high at most, which is the
+rounding of their corners' places, and the rest are on states that fail
+to build. No way asked about passes within a billionth of the length of
+one, so no state is built differently.) A way that still
 cannot be counted has an end within a billionth of a triangle's size of
 the shared side itself, and counts as leaving: of the 40 million ways
 asked about in the states below, 28 pass through a rim and none is left

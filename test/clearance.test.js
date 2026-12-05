@@ -649,6 +649,38 @@ describe("outerSurface: leftBy", () => {
     assert.equal(outer.leftBy([5, 12, -12], [5, -12, -12]), false);
   });
 
+  for (const [name, turn] of [["", (p) => p], [", turned off the axes", turnedCube.turn]]) {
+    it(`goes round a triangle held as a line, where the rims beside it do not reach across it${name}`, () => {
+      // Three triangles in the plane z = 0, facing up, the shell under
+      // them. The middle one is 20 mm long and 0.000000000015 mm high at
+      // its far end: its long sides are within a millionth of a millionth
+      // of a radian of one line, so it is held as a line. The two beside
+      // it, along those sides, are a thousandth of a millimetre high, and
+      // their rims a fifteenth as wide as the middle one is high.
+      const h = 1.5e-11;
+      const points = [[0, 0, 0], [20, 0, 0], [20, h, 0], [10, -1e-3, 0], [10, 1e-3, 0]].map(turn);
+      const { leftBy } = outerSurface(points, { quads: [], tris: [[0, 3, 1, 0], [0, 1, 2, 0], [0, 2, 4, 0]], faceRings: new Map() }, []);
+      const through = (x, y) => [leftBy(turn([x, y, -1]), turn([x, y, 1])), leftBy(turn([x, y, 1]), turn([x, y, -1]))];
+      // Through the middle one, where it is 0.000000000012 mm high, clear
+      // of both rims: out on the way up, and not on the way down.
+      assert.deepEqual(through(16, 0.4 * h), [true, false]);
+      assert.deepEqual(through(10, 0.25 * h), [true, false]);
+      // Through it nearly along its length, two hundred-millionths of a
+      // radian off: 0.0000001 mm under it at one end, as far over it at
+      // the other.
+      assert.equal(leftBy(turn([6, 0.25 * h, -1e-7]), turn([16, 0.25 * h, 1e-7])), true);
+      assert.equal(leftBy(turn([16, 0.25 * h, 1e-7]), turn([6, 0.25 * h, -1e-7])), false);
+      // Through the two beside it, well inside each, and past all three.
+      assert.deepEqual(through(16, -1e-4), [true, false]);
+      assert.deepEqual(through(16, 1e-4), [true, false]);
+      assert.deepEqual(through(16, -1e-3), [false, false]);
+      assert.deepEqual(through(16, 1e-3), [false, false]);
+      // Past the middle one's ends, in line with it.
+      assert.deepEqual(through(-1e-3, 0), [false, false]);
+      assert.deepEqual(through(20.001, 0), [false, false]);
+    });
+  }
+
   it("agrees with a search of every triangle on a large surface", () => {
     const { ball, quads, point } = noisyBall();
     const surface = outerSurface(ball, { quads, tris: [], faceRings: new Map() }, []);
