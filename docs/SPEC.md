@@ -604,7 +604,17 @@ own depth. The border is taken flat to the edge the lip is rounded from,
 where the built one ends at the start of the lip: with a ring off its
 plane that is up to 0.03 mm further from an inner point in the sweep
 below, and 0.07 mm among the 9,000 states. (A triangle of the surface
-without area is measured as the line it is.) The other check is whether
+without area is measured as the line it is, and one under a thousandth as
+high as it is long by its three sides and its plane. Which part of a
+triangle a point lies over is told by sums that cancel to the triangle's
+area, and on a needle they are rounding alone: to one 20 mm long and a
+millionth of a millimetre high, on its own, they gave a distance up to
+0.18 mm too long, never one too short. About one triangle in 500 of the
+surfaces measured is that thin. With its neighbours around it the
+difference is small: of the 133 million points asked about in the states
+below, 26 were measured too far, by 0.00001 mm at most and all on one
+state that fails to build either way, and no state is built differently.)
+The other check is whether
 the straight way the point moved leaves the shell through that
 surface, because a point that has come out on the far side is as far from
 it as one that kept its wall. The way leaves if it passes out through more
