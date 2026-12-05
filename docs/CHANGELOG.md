@@ -76,7 +76,8 @@ onward every release gets a full entry here, and breaking changes to the
   - Under Even walls the inner copy of the rounding kept its outer size on
     inner faces a fraction of that size, or tilted against them, so strips
     overlapped and reached past the openings. It now shrinks towards its
-    corner until the inner face holds. The outside is unchanged, so the
+    corner until the inner face holds, and with Smooth it keeps the mitre
+    where two rounded edges meet at a bend. The outside is unchanged, so the
     wall behind such a corner is thinner than the one asked for: the wall
     readout shows the thinnest it measures there, and the shrinking stops
     where it would leave under half the wall, come out through the
@@ -93,8 +94,9 @@ onward every release gets a full entry here, and breaking changes to the
     edge already did, where one move clears every face around it and the
     corners moved touch no more than 48 faces.
   - A rounded edge ending against a sharp one on a straight boundary
-    stepped the face outline and crossed the opening rim. Both now take the
-    narrower width.
+    stepped the face outline and crossed the opening rim. Edges that meet
+    within 5° of a straight line now share the narrowest width among them;
+    at a sharper bend each keeps its own.
   - Corner caps a fraction of a millimetre across left fins that crossed
     once the STL rounded positions. Those caps are filled flat.
   - A wall could turn a face inside out on the inner surface while every
@@ -106,18 +108,14 @@ onward every release gets a full entry here, and breaking changes to the
     On about one shape in ten the slider ended too late,
     typically by 11% and at worst by half; a plain rhombic
     enneacontahedron went to 35 mm, and a face of it flips at 32.
-  - With Smooth, two rounded edges mitred where a smoothed edge bends kept
-    the unmitred position on the inner surface once the rounding there was
-    drawn in, up to 0.5 mm off.
   - A closed face is fanned from a point that sees its whole outline,
-    inside and out, where there is one. Being inside the outline was not
-    enough. Where neither the centroid nor the outline's mean point sees
+    inside and out, where there is one. It was always fanned from its
+    centroid, which does not see all of a dented outline. Where neither
+    the centroid nor the outline's mean point sees
     all of it, the fan starts at the middle of the part of the outline's
     inside that does, if that has a micron of room. A face with no such
     point is fanned from its centroid, as before, and counted in the
     warning below.
-  - Edges that meet at a bend of more than 5° no longer share one rounding
-    width as if they were one straight run.
 - **A warning says when a face could not be fitted**, with the count.
   Those faces are built as they are and may pass through their neighbours.
   A face that a second layout of its inner opening fits is not counted.
