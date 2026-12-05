@@ -740,6 +740,8 @@ export function createPanel(panelEl, handlers) {
   let statusErrors = [];
   /** What a job's status says, in place of Print's; null in Print. @type {object|null} */
   let jobStatus = null;
+  /** The face the stepper shows in place of the resting face (Fold's net centre); null for the resting face. */
+  let faceShown = null;
 
   saveBtn?.addEventListener("click", () => handlers.onSave());
   openBtn?.addEventListener("click", () => handlers.onOpen?.());
@@ -895,19 +897,23 @@ export function createPanel(panelEl, handlers) {
 
       if (result?.skeleton?.faces) {
         families = faceFamilies(result.skeleton.faces);
-        const fi = state?.faceIndex ?? 0;
+        const fi = faceShown ?? state?.faceIndex ?? 0;
         const loc = locateFace(families, fi);
         familyIndex = loc.familyIndex;
         updateFaceStepper(faceStepper, faceReadout, loc, families.length > 1);
       }
 
-      if (metrics) {
-        edgeMean = metrics.edgeMm.mean;
-        lastVolumeCm3 = metrics.volumeCm3;
+      // Cut and Fold build no shell: their edge lengths come with the shape.
+      const edgeMm = metrics?.edgeMm ?? result?.edgeMm;
+      if (edgeMm) {
+        edgeMean = edgeMm.mean;
         const edgeInput = inputs.get("edgeLengthMm");
         if (edgeInput && document.activeElement !== edgeInput) {
-          edgeInput.value = fmtInput(metrics.edgeMm.mean);
+          edgeInput.value = fmtInput(edgeMm.mean);
         }
+      }
+      if (metrics) {
+        lastVolumeCm3 = metrics.volumeCm3;
         updateMassReadout();
         const problems = validation?.warnings ?? [];
         printStatus = {
@@ -948,6 +954,19 @@ export function createPanel(panelEl, handlers) {
 
     setHeavy(on) {
       sched.setHeavy(!!on);
+    },
+
+    /**
+     * Show this face in the face stepper in place of the resting face, as
+     * Fold's net centre does; null goes back to the resting face.
+     * @param {number|null} faceIndex
+     */
+    showFace(faceIndex) {
+      faceShown = faceIndex;
+      if (!families.length) return;
+      const loc = locateFace(families, faceShown ?? lastState?.faceIndex ?? 0);
+      familyIndex = loc.familyIndex;
+      updateFaceStepper(faceStepper, faceReadout, loc, families.length > 1);
     },
 
     /** The job in use, for the Build caption; null means Print. */
