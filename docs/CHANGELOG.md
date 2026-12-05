@@ -116,8 +116,10 @@ onward every release gets a full entry here, and breaking changes to the
 - **A warning says when a face could not be fitted**, with the count.
   Those faces are built as they are and may pass through their neighbours.
   A face that a second layout of its inner opening fits is not counted.
-  Under Even walls a thinner wall usually helps; under Scaled walls and on
-  solid shapes only less rounding can. Before, nothing said so.
+  Under Even walls a thinner wall usually helps, unless the faces failed
+  on their outer outline; there, under Scaled walls and on solid shapes,
+  only less rounding or less Smooth can. Of those two the warning names
+  the one that set the rounding along the faces. Before, nothing said so.
 - The smallest-opening figure no longer reads 0 mm because one face stays
   closed, and the border and fillet ranges leave closed faces out. A shape
   whose faces all stay closed gets no thin-border warning.

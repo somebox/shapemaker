@@ -719,14 +719,30 @@ not counted if that holds), a closed face no point can be
 fanned from (a needle face's inner outline can keep a spur a few microns
 long at its tip). They are built as they are and counted, and a warning
 gives the count and says they may pass through their neighbours. The count
-covers both surfaces, and the advice depends on the wall. Under Even walls
-most of these are inner faces too small for their rounding, and a thinner
-wall usually helps: in a sweep, halving the wall lowered the count on 42
-of 51 such shapes, and halving Rounding on 17 of 47. A Scaled inner
-surface is a copy of the outer one, and a solid shape has none: there the
-outline itself is at fault, the wall changes nothing (0 of 7), and the
-warning belongs to Rounding (to Smooth, with Rounding off). It names
-neither when neither is on.
+covers both surfaces, and the advice names only what can change the faces
+counted. Under Even walls most of these are inner faces too small for
+their rounding, and a thinner wall usually helps, unless every one of them
+failed on its outer outline, which the wall leaves as it is. A Scaled
+inner surface is a copy of the outer one, and a solid shape has none:
+there too the outline itself is at fault, and the warning belongs to the
+rounding. Of Rounding and Smooth it names the one that set the radius of
+the strips along those faces (of the strips anywhere on the shape, where
+none runs along them). An edge is rounded by the larger of the two radii,
+so where Smooth's is the larger, Rounding is not what was built, and
+turning it down changes nothing. Where each set a strip there, both are
+named, Smooth first. Where no strip is built at all (under Subdivide,
+Smooth shapes the form and only Rounding sets strips) it names what is
+on, Rounding before Smooth, and neither when neither is on.
+
+In that sweep and the 9,000 states, 1,271 carry the warning. Halving the
+wall lowered the count on 875 of the 1,108 where a thinner wall is
+advised, and on none of the 157 Even-wall states whose faces all failed on
+their outer outline. Halving Smooth lowered it on 361 of the 480 where
+Smooth alone is named; 291 of those have Rounding on as well, and neither
+halving it nor turning it off lowered the count on any of them. Where
+both are named (442), halving Smooth lowered it on 321 and halving
+Rounding on 68. Where Rounding alone is named, halving it lowered the
+count on 178 of 348, and turning it off on 345.
 
 A corner cap is a fan of rings swept from the cap's loop toward an apex
 along directions out of the corner sphere's centre X, so the apex must lie

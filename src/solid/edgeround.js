@@ -162,7 +162,12 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
  *   tris: number[][],
  *   radiusMin: number,
  *   radiusMax: number,
+ *   roundedBy: { rounding: Set<number>, smooth: Set<number> },
  * }}
+ *   `roundedBy`: the skeleton vertices along the strips whose radius
+ *   Rounding set, and along those whose radius Smooth set. An edge takes
+ *   the larger of the two, so along the second kind Rounding is not what
+ *   was built, and turning it down changes nothing.
  */
 export function buildEdgeRounding(skeleton, frames, opts) {
   const { positions, faces } = skeleton;
@@ -267,6 +272,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       ma: me.ma,
       mb: me.mb,
       u, v, U, V, d, t0, t1, r, rRound, w, cosw, sinw, cotHalf, len, reflex,
+      bySmooth: rSmooth >= rRound,
     });
   }
 
@@ -1372,7 +1378,13 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   }
 
   if (!Number.isFinite(radiusMin)) radiusMin = 0;
-  return { faceRings, quads, tris, radiusMin, radiusMax };
+  const roundedBy = { rounding: new Set(), smooth: new Set() };
+  for (const e of edges) {
+    if (e.r === 0) continue;
+    const along = e.bySmooth ? roundedBy.smooth : roundedBy.rounding;
+    for (const vert of e.verts) along.add(vert);
+  }
+  return { faceRings, quads, tris, radiusMin, radiusMax, roundedBy };
 }
 
 /**
