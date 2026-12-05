@@ -404,8 +404,26 @@ A closed face is fanned
 from its centroid, or from the mean point of its outline where the
 centroid cannot see all of the outline: seen from the fan point, every
 edge must run the way the outline does. Being inside the outline is not
-enough. The inner side is fanned from the same point carried in with the
-face, or from the inner outline's own mean point by the same test.
+enough. Where neither point sees all of it, the fan starts at the middle
+of the part of the outline's inside that does: what is left of the
+outline's box once each edge has cut away the side it faces away from. An
+L has such a part, its corner, with neither of the two points in it; a U
+has none. That middle is taken only with a micron of room to the line of
+every edge, and if the fan from it keeps its area in the single precision
+the mesh is stored in: a fan from nearer an edge does not hold there. It
+can lie close to the outline, so it is put at the outline's own depth
+there (the depths of the outline's points, by mean value weights), not in
+the face's plane, which Smooth can leave the outline standing off. The
+inner side is fanned from the same point carried in with the face, or from
+the inner outline's own mean point, or from the middle of that outline's
+own such part, by the same tests. Where none of these serves, the fan
+starts at the first of them all the same, and the face is counted in the
+warning below. In the 1,200 states of the sweeps below, the third point
+changes 19: each names fewer faces in the warning (450 in all, from 611),
+nine cross in fewer places, two of them nowhere, and none in more. Among
+the 9,000 further states it changes 342: 341 name fewer faces, 100 cross
+in fewer places, five of them nowhere, and six that already crossed in
+five places or more cross in one to nine more.
 
 **Sides** (`openingAxis`) sets the direction of the opening wall through the
 shell. Under **Tapered** (`center`, default) each inner opening point is its
@@ -621,7 +639,7 @@ outer surface (177, from 6,874), on 6 fewer crossings, on none more, and
 on 9 more faces in the warning. The check for
 triangles lets four states of the sweep build, all with Smooth, three of
 them without a crossing. Among the 9,000 it alone takes a halving back on
-66, and 63 of those fail to build without it.
+65, and 62 of those fail to build without it.
 
 A band that still folds, which a sliver face's
 can without any Rounding, has its inner opening laid out along the inner

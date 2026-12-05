@@ -104,7 +104,10 @@ onward every release gets a full entry here, and breaking changes to the
     the unmitred position on the inner surface once the rounding there was
     drawn in, up to 0.5 mm off.
   - A closed face is fanned from a point that sees its whole outline,
-    inside and out. Being inside the outline was not enough.
+    inside and out. Being inside the outline was not enough. Where neither
+    the centroid nor the outline's mean point sees all of it, the fan
+    starts at the middle of the part of the outline's inside that does, if
+    that has a micron of room.
   - Edges that meet at a bend of more than 5° no longer share one rounding
     width as if they were one straight run.
 - **A warning says when a face could not be fitted**, with the count.
@@ -134,11 +137,11 @@ onward every release gets a full entry here, and breaking changes to the
   past their opening. Their walls crossed before.
 
   In a sweep of 800 random states, 128 crossed in the exported STL before
-  these changes and 15 do now. Fourteen of those crossed before. The other
+  these changes and 14 do now. Thirteen of those crossed before. The other
   failed to build before, and now builds with one crossing. With Smooth on
-  (400 more states) 93 crossed before and 48 do now, and 12 still fail to
-  build (23 before). The new warning marks 29 of the 63 that still cross,
-  and 26 states in which the scan finds no crossing. On 82 of the 1,200
+  (400 more states) 93 crossed before and 47 do now, and 12 still fail to
+  build (23 before). The new warning marks 27 of the 61 that still cross,
+  and 24 states in which the scan finds no crossing. On 82 of the 1,200
   states the wall readout shows a wall thinner than the one asked for,
   behind a corner whose inner rounding is drawn in: on 14 of them under
   three quarters of it, on none under half.

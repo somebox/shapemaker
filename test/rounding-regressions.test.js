@@ -119,6 +119,12 @@ const CROSSING = [
   // laid out along rays from the centroid, folded ("degenerate triangle").
   // Those faces now stay closed.
   { base: "cuboctahedron", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 4.5, seed: 2600, edgeDiv: 4, subdiv: 1, openingAxis: "normal", soften: 50, wallModes: ["scaled"] },
+  // A needle face that stays closed among faces with openings: neither
+  // the point carried in with it nor the mean point of its inner outline
+  // sees all of that outline, and the inner fan passed through the next
+  // face. It is fanned from the middle of the part of the outline's
+  // inside that does see all of it.
+  { base: "twistedglobe", wallMm: 2.4, roundingMm: 0.5, jitter: 20, jitterMode: "radial", truncate: 40, borderFraction: 0.36, filletMm: 0, seed: 2190, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {
