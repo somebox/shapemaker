@@ -81,6 +81,46 @@ export function nearestFaceByNormal(skeleton, normal) {
 }
 
 /**
+ * The face of `next` that is face `i` of `prev`: the same index when that
+ * face hasn't moved (an Openings edit rebuilds an identical skeleton), else
+ * the face pointing the same way, and among faces pointing alike (coplanar
+ * pieces of one side) the one whose centre is nearest.
+ * @returns {number} faceIndex
+ */
+export function followFace(prev, i, next) {
+  // Centres are compared at the shapes' own scale, so a resize keeps faces.
+  const radius = (sk) => {
+    let r = 0;
+    for (let k = 0; k < sk.positions.length; k += 3) r = Math.max(r, Math.hypot(sk.positions[k], sk.positions[k + 1], sk.positions[k + 2]));
+    return r || 1;
+  };
+  const ra = radius(prev), rb = radius(next);
+  const from = { ...toFaceFrame(prev, i) };
+  from.origin = from.origin.map((v) => v / ra);
+  const frame = (k) => {
+    const f = toFaceFrame(next, k);
+    return { normal: f.normal, origin: f.origin.map((v) => v / rb) };
+  };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  if (i < next.faces.length) {
+    const same = frame(i);
+    if (dot(same.normal, from.normal) > 1 - 1e-9 && dist(same.origin, from.origin) < 1e-6) return i;
+  }
+  let best = 0, bestDot = -Infinity, bestDist = Infinity;
+  for (let k = 0; k < next.faces.length; k++) {
+    const f = frame(k);
+    const d = dot(f.normal, from.normal), c = dist(f.origin, from.origin);
+    if (d > bestDot + 1e-9 || (Math.abs(d - bestDot) <= 1e-9 && c < bestDist)) {
+      best = k;
+      bestDot = Math.max(d, bestDot);
+      bestDist = c;
+    }
+  }
+  return best;
+}
+
+/**
  * Default resting face: maximum area, then most sides, then lowest index
  * (face identity already sorted the list).
  *

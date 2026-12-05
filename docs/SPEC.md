@@ -60,7 +60,7 @@ general CAD.
   ranks session-only print poses; click-to-rest stays a face pick).
 - Toolpaths, Gerber generation, or slicer output. Laser-cut and folded
   output is designed in [`PRODUCTION.md`](PRODUCTION.md) and joins this
-  specification when it ships; until then it runs only behind `?sheet`.
+  specification when it ships; the app offers it as Cut and Fold in the Build tab.
 - Opening styles beyond polygon and ellipse, several openings per face, or
   editable operator stacks.
 - Valley / concave fillets, or resin drain-hole design. Convex dihedral
@@ -83,6 +83,7 @@ compile(state) -> {
 }
 
 compileShape(state) -> { skeleton, validation, state }
+compileShapeView(state) -> compileShape() + { mesh, orientation, edgeMm, extentsMm, limits }
 
 Skeleton    { positions: Float64Array, faces: number[][], edges: [i, j][] }
 Mesh        { positions: Float32Array, indices: Uint32Array,
@@ -282,7 +283,9 @@ are deferred.
 A hollow shell's inner surface is a copy of the outer mesh with every vertex
 displaced inward, so shared vertices stay exact and the shell is watertight
 by construction. Wall thickness specifies the minimum thickness; the actual
-range is reported. **Inner wall** (`wallMode`, in Build → Advanced) picks the
+range is reported. (Under Even walls with Rounding or Smooth the wall can
+be thinner behind a corner whose inner rounding is drawn in, down to half,
+as described further down. The reported range shows it.) **Inner wall** (`wallMode`, in Build → Advanced) picks the
 displacement:
 
 - **Even** (default) moves every face plane in along its own normal by the
@@ -606,7 +609,26 @@ across keeps points a nanometre apart at 1/64 of its size) is taken back,
 and those corners keep the size they had. The
 outer surface takes no part in
 this, and a shape whose inner faces all hold builds the same bytes as
-before the check existed. A band that still folds, which a sliver face's
+before the check existed.
+
+Drawing a corner's inner rounding in also moves it towards the outer
+surface, which keeps its rounding, so the wall behind that corner is
+thinner than the one asked for (behind a square ridge rounded by 3 mm, a
+1.4 mm wall is 0.76 mm once the rounding is drawn in all the way). Each
+halving is therefore measured: the
+distance from every inner point that moved to the outer surface, that is
+to its strips and caps and to each face inside its ring
+(`solid/clearance.js`). A halving that brings a point within half the wall
+of the outer surface is taken back, and the corner keeps the size it had
+from then on; a point that was already that close may stay, not come
+closer. The faces it leaves folded go on to the second layout and the
+warning below. The thinnest wall measured at the corners that stay drawn
+in is the lower end of the reported wall range, which is otherwise the
+range the corners' moves give: the wall behind a rounding is measured
+only there. In a sweep of 1,200 random states it is thinner than the wall
+asked for on 81, and under three quarters of it on 13.
+
+A band that still folds, which a sliver face's
 can without any Rounding, has its inner opening laid out along the inner
 ring's own rays instead: each point as far from the inner face's centre
 towards its ring point as the outer opening is along its ray.

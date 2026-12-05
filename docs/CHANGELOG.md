@@ -11,6 +11,13 @@ onward every release gets a full entry here, and breaking changes to the
 
 ### Changed
 
+- Cut and Fold are back in the app without `?sheet`: a Print / Cut / Fold
+  switch at the top of the Build tab shows each process's settings, and the
+  Files tab lists its files. Each visit starts in Print; projects saved with a
+  job reopen into it. Cut and Fold build the shape alone, without the printed
+  shell, so they are faster and a Print-only setting can't fail them; changing
+  the job marks the project modified; and in Fold, clicking or stepping a face
+  centres the first net on it without turning the model.
 - Sides option **Cut** is now **Through**, to leave the word Cut for laser
   cutting. Saved designs and links are unaffected: the stored value was
   already `through`.
@@ -69,7 +76,10 @@ onward every release gets a full entry here, and breaking changes to the
   - Under Even walls the inner copy of the rounding kept its outer size on
     inner faces a fraction of that size, or tilted against them, so strips
     overlapped and reached past the openings. It now shrinks towards its
-    corner until the inner face holds. The outside is unchanged.
+    corner until the inner face holds. The outside is unchanged, so the
+    wall behind such a corner is thinner than the one asked for: the wall
+    readout shows the thinnest it measures there, and the shrinking stops
+    where it would leave under half the wall.
   - A sliver face's inner opening could lie across its own border, even
     with Rounding off. It is now laid out along the inner outline.
   - A thick Even wall could turn a sliver face inside out on the inner
@@ -208,9 +218,12 @@ onward every release gets a full entry here, and breaking changes to the
   In a sweep of 800 random states, 128 crossed in the exported STL before
   these changes and 15 do now. Fourteen of those crossed before. The other
   failed to build before, and now builds with one crossing. With Smooth on
-  (400 more states) 93 crossed before and 45 do now, and 16 still fail to
-  build (23 before). The new warning marks 25 of the 60 that still cross,
-  and 33 states in which the scan finds no crossing.
+  (400 more states) 93 crossed before and 47 do now, and 16 still fail to
+  build (23 before). The new warning marks 28 of the 62 that still cross,
+  and 24 states in which the scan finds no crossing. On 81 of the 1,200
+  states the wall readout shows a wall thinner than the one asked for,
+  behind a corner whose inner rounding is drawn in: on 13 of them under
+  three quarters of it, on none under half.
 
 ## [0.16.1] — 2026-10-11
 
