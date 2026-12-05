@@ -65,12 +65,21 @@ onward every release gets a full entry here, and breaking changes to the
   is opened. A Wall that fits at 0.1 mm or more is reduced to fit, as
   before.
 - A Wall offered under 0.1 mm ("Use 0.04 mm") is built before it is
-  offered, and left out if it does not build. Of 55 designs in the test
+  offered, and left out if the mesh fails at it. Of 55 designs in the test
   sweeps that were offered such a wall, 38 failed in the mesh when it was
   applied, nearly all with Rounding or Smooth on, and the error then named
   another setting or none. Those now get the Wall refusal with no button.
-  Offers of 0.1 mm and more are not checked, as before: in the same sweeps
-  38 of 377 of those fail the same way.
+  An offer that leads to a refusal of another setting by name is kept, as
+  that refusal has its own fix: a border set in millimetres that is too
+  wide for the same small faces, say. Offers of 0.1 mm and more are not
+  checked, as before: in the same sweeps 38 of 377 of those fail the same
+  way.
+- A refusal that is slow counts as a slow build. Building the offered wall
+  first makes those refusals take as long as a build (a median of 95 ms on
+  the 55 designs, from 10 ms). Over 100 ms, sliders now wait for release
+  and edits run behind the busy badge until the next model builds, where
+  each step of a drag used to run the whole trial. A quick refusal still
+  leaves the measured time alone.
 - Smooth on a dense globe no longer freezes the app. Even inner walls tried
   every set of three planes at each corner, and Smooth can gather a pole
   into one corner of hundreds of planes: a Globe at density 36 with

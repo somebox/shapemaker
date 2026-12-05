@@ -717,7 +717,10 @@ Additional principles:
   number readout and the recompile lands on release; a busy badge is
   painted before heavy blocking work so the UI never looks locked.
   Subdivision clicks are predicted heavy from the projected face count
-  before any slow compile has been measured.
+  before any slow compile has been measured. A build sets the measured
+  time. A refusal only raises it (`measuredCompileMs` in `perf.js`): most
+  stop before the shell and say nothing about a build, but one that builds
+  a thin Wall before offering it takes as long as a build.
 - Ordinary parameter changes preserve the camera view. Reframing occurs on
   first load, explicit reset, or a major size/base change — not on jitter-only
   or seed-only edits. Framing fits the bounding *sphere*, so solids of equal
@@ -738,9 +741,10 @@ Additional principles:
   fits it keeps its value and the build refuses it: reducing it further
   would leave a paper-thin wall behind on every later shape.
 - A refused Wall is offered the wall that fits. Where that is under 0.1 mm
-  the offer is built first (`checkedWallOffer` in `compile.js`) and made
-  only if it builds, since at such walls the mesh often fails. Offers of
-  0.1 mm and more are not checked.
+  the offer is built first (`checkedWallOffer` in `compile.js`) and
+  withdrawn if the mesh fails at it, which at such walls it often does. An
+  offer that leads to a refusal of another setting by name is kept: that
+  refusal has its own fix. Offers of 0.1 mm and more are not checked.
 - Printing overlays are optional tools, not the default appearance, and never
   communicate only through colour.
 - Status separates dimensional/fabrication information from mesh diagnostics.

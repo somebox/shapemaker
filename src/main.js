@@ -27,7 +27,7 @@ import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
 import { computeOrientation, followFace } from "./orient.js";
-import { HEAVY_COMPILE_MS, predictedCompileMs } from "./perf.js";
+import { HEAVY_COMPILE_MS, measuredCompileMs, predictedCompileMs } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
 import { csgReady, loadCsg, needsCsg } from "./solid/csg.js";
@@ -702,8 +702,18 @@ function applyEdit(patchIn, commit) {
   draft = { ...draft, ...normalized };
   regenerate({ commit, warnings, reduced });
 }
-/** Last measured valid-compile duration; drives the heavy-config policy. */
+/**
+ * Last measured compile duration; drives the heavy-config policy. A build
+ * sets it; a refusal only raises it (measuredCompileMs in perf.js).
+ */
 let lastCompileMs = 0;
+
+/** Feed a finished compile's duration to the heavy-config policy. */
+function noteCompileMs(ms, built) {
+  lastCompileMs = measuredCompileMs(ms, built, lastCompileMs);
+  ui.setHeavy(lastCompileMs > HEAVY_COMPILE_MS);
+  ui.setCompileMs?.(lastCompileMs);
+}
 /** @type {Array<() => void>|null} edits queued behind the busy badge */
 let heavyQueue = null;
 const busyEl = document.getElementById("busy");
@@ -837,6 +847,9 @@ function regenerate({
     return;
   }
   if (!next.validation.ok) {
+    // Most refusals stop before the shell and cost little; one that was
+    // slow all the same makes the next edits wait like a slow build.
+    noteCompileMs(performance.now() - t0, false);
     draftValid = false;
     viewer.setSplitEnabled(false);
     ui.setResult(next, { limits: next.limits ?? limitsForState(draft) ?? lastLimits, invalid: true, warnings });
@@ -847,11 +860,7 @@ function regenerate({
     // Do not write an invalid hash.
     return;
   }
-  // Only valid compiles carry geometry cost; invalid ones return early and
-  // must not clear heavy mode.
-  lastCompileMs = performance.now() - t0;
-  ui.setHeavy(lastCompileMs > HEAVY_COMPILE_MS);
-  ui.setCompileMs?.(lastCompileMs);
+  noteCompileMs(performance.now() - t0, true);
 
   // Do not reframe on jitter/seed-only edits. Reframe on force, first mesh,
   // base change, or size change.

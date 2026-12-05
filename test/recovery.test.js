@@ -85,17 +85,17 @@ describe("a Wall offered under 0.1 mm is built before it is offered", () => {
   const refused = { stage: "solid", key: "wallMm", message: "Wall 1.4 mm is too thick", clampTo: 0.0483 };
   const state = { base: "cube", wallMm: 1.4 };
 
-  it("builds the wall the fix would set, and withdraws the offer if that fails", () => {
+  it("builds the wall the fix would set, and withdraws the offer if the mesh fails", () => {
     const tried = [];
-    const entry = checkedWallOffer(state, refused, (s) => { tried.push(s.wallMm); return false; });
+    const entry = checkedWallOffer(state, refused, (s) => { tried.push(s.wallMm); return true; });
     assert.deepEqual(tried, [fixPatch(refused, CONTROL_DEFS).patch.wallMm]);
     assert.equal(entry.clampTo, undefined);
     assert.equal(entry.message, refused.message);
     assert.equal(fixPatch(entry, CONTROL_DEFS), null);
   });
 
-  it("keeps the offer if that wall builds", () => {
-    assert.equal(checkedWallOffer(state, refused, () => true), refused);
+  it("keeps the offer if the mesh does not fail at that wall", () => {
+    assert.equal(checkedWallOffer(state, refused, () => false), refused);
   });
 
   it("leaves other offers unchecked: 0.1 mm and more, under 0.01 mm, other settings", () => {
@@ -111,6 +111,28 @@ describe("a Wall offered under 0.1 mm is built before it is offered", () => {
       assert.equal(checkedWallOffer(state, entry, never), entry);
     }
   });
+
+  // Small faces can leave a border set in millimetres too wide as well as
+  // the wall too thick, and the shell reports the wall first. The wall on
+  // offer is then refused for the Border, by name and with its own fix,
+  // which is no reason to withdraw it: each click is a step to a model.
+  for (const walls of [{ wallMode: "scaled" }, { wallMode: "even" }]) {
+    it(`keeps an offer that leads to another refusal by name: ${JSON.stringify(walls)}`, () => {
+      const design = { base: "cube", circumdiameterMm: 0.1, wallMm: 1.4, borderMm: 1, ...walls };
+      const first = compile(design);
+      assert.deepEqual(first.validation.errors.map((e) => e.key), ["wallMm"]);
+      const wallFix = fixPatch(first.validation.errors[0], CONTROL_DEFS);
+      assert.ok(wallFix?.patch.wallMm > 0 && wallFix.patch.wallMm < 0.1, first.validation.errors[0].message);
+
+      const second = compile({ ...design, ...wallFix.patch });
+      assert.deepEqual(second.validation.errors.map((e) => e.key), ["borderMm"]);
+      const borderFix = fixPatch(second.validation.errors[0], CONTROL_DEFS);
+      assert.ok(borderFix, second.validation.errors[0].message);
+
+      const third = compile({ ...design, ...wallFix.patch, ...borderFix.patch });
+      assert.equal(third.validation.ok, true, third.validation.errors[0]?.message);
+    });
+  }
 
   // An icosahedron with Truncate 15 and Jitter 8 leaves room for a wall of
   // hundredths of a millimetre on about a quarter of its seeds. At such a

@@ -13,6 +13,24 @@
 export const HEAVY_COMPILE_MS = 100;
 
 /**
+ * The compile duration the policy goes by, after a compile that took `ms`.
+ * A build sets it outright. A refusal usually stops before the shell and
+ * costs little, which says nothing about a build of this shape, so it never
+ * lowers the measurement or clears heavy mode. It can still be slow: the
+ * skeleton alone on a dense shape, or the trial build behind a thin Wall on
+ * offer (`checkedWallOffer` in compile.js). Later edits then have to wait
+ * as they do after any slow build, so a refusal can raise the measurement.
+ *
+ * @param {number} ms  how long this compile took
+ * @param {boolean} built  whether it produced a model
+ * @param {number} lastMs  the measurement so far (0 = no data)
+ * @returns {number}
+ */
+export function measuredCompileMs(ms, built, lastMs) {
+  return built ? ms : Math.max(ms, lastMs);
+}
+
+/**
  * Marginal shell cost per skeleton face. A light solid's measured time is
  * dominated by fixed overhead, so scaling it alone under-predicts the first
  * subdivision click (5 ms × 4² = 80 ms for a real ~500 ms compile); the

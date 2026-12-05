@@ -293,29 +293,38 @@ const WALL_STEP_MM = 0.1;
  * shapes with so little room the mesh often cannot be built at the wall on
  * offer, and the fix turned a refusal that names the Wall into an internal
  * failure. So an offer that thin is built first, at the whole hundredths
- * the app would set (`fixPatch` in controls.js), and withdrawn if it does
- * not build. Offers of 0.1 mm and more are passed on unchecked, and so is
+ * the app would set (`fixPatch` in controls.js), and withdrawn if the mesh
+ * fails at it. Offers of 0.1 mm and more are passed on unchecked, and so is
  * one under 0.01 mm, which the app has no wall to offer for.
- * Exported for tests, which pass their own `builds`.
+ *
+ * The trial is a whole build, so such a refusal costs as much as one. The
+ * app counts it toward its timing policy (`measuredCompileMs` in perf.js).
+ * Exported for tests, which pass their own `failsInMesh`.
  * @param {object} state  the refused state, defaults filled in
  * @param {{ key?: string, clampTo?: unknown }} entry
- * @param {(state: object) => boolean} [builds]
+ * @param {(state: object) => boolean} [failsInMesh]
  */
-export function checkedWallOffer(state, entry, builds = shellBuilds) {
+export function checkedWallOffer(state, entry, failsInMesh = shellFailsInMesh) {
   if (entry.key !== "wallMm" || typeof entry.clampTo !== "number") return entry;
   if (!(entry.clampTo < WALL_STEP_MM)) return entry;
   const wallMm = Math.floor(entry.clampTo * 100) / 100;
-  if (!(wallMm > 0) || builds({ ...state, wallMm })) return entry;
+  if (!(wallMm > 0) || !failsInMesh({ ...state, wallMm })) return entry;
   return { ...entry, clampTo: undefined };
 }
 
-/** Whether the shell of a state builds: neither refused nor failing in the mesh. */
-function shellBuilds(state) {
+/**
+ * Whether the shell of a state fails in the mesh: an error that names no
+ * setting. A refusal by name is not that. Small faces can leave a border
+ * set in millimetres too wide as well as the wall too thick, and the shell
+ * reports one at a time, the wall first. Applying the wall on offer then
+ * shows the Border's refusal with its own fix, so the offer stays.
+ */
+function shellFailsInMesh(state) {
   try {
     runPipeline(state);
-    return true;
-  } catch {
     return false;
+  } catch (err) {
+    return !err?.validation;
   }
 }
 
