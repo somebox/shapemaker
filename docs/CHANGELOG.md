@@ -79,7 +79,8 @@ onward every release gets a full entry here, and breaking changes to the
     corner until the inner face holds. The outside is unchanged, so the
     wall behind such a corner is thinner than the one asked for: the wall
     readout shows the thinnest it measures there, and the shrinking stops
-    where it would leave under half the wall.
+    where it would leave under half the wall or come out through the
+    outside.
   - A sliver face's inner opening could lie across its own border, even
     with Rounding off. It is now laid out along the inner outline.
   - A thick Even wall could turn a sliver face inside out on the inner
