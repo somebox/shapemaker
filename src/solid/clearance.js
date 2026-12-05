@@ -1,17 +1,20 @@
 /**
  * A rounded shell's outer surface, to measure the wall to: the rounding's
- * strips and caps, and each face as the fan to its ring that a closed face
- * is built as. The builder asks how far the inner
- * surface's points are from it, which is the wall's thickness there, and
- * whether the way a point has moved leaves the shell through it.
+ * strips and caps, and each face as it is built. The builder asks how far
+ * the inner surface's points are from it, which is the wall's thickness
+ * there, and whether the way a point has moved leaves the shell through
+ * it.
  *
- * A face counts as whole: under its opening the distance is the depth
- * under the fan, and a way out through the opening leaves through the
- * face. With Smooth a ring can stand a few tenths of a millimetre off its
- * face's plane, where two rounded edges are mitred. The fan follows the
- * ring there, as the built face does. (Inside its border a face with an
- * opening is flat, which the fan is off by less than the ring is off the
- * plane.)
+ * A closed face is the fan to its ring. A face with an opening is its
+ * border, the band from its ring to the opening's edge, and counts as
+ * whole: the opening is closed by a fan to its edge, so under it the
+ * distance is the depth under that fan, and a way out through the opening
+ * leaves through the face. With Smooth a ring can stand a few tenths of a
+ * millimetre off its face's plane, where two rounded edges are mitred.
+ * The fan or the border follows the ring there, as the built face does.
+ * (The rounding of an opening's lip is not followed: its radius is fitted
+ * to the inner surface, which is what is being placed. The border runs
+ * flat to the edge the lip is rounded from.)
  */
 
 /** Triangles in a leaf of the tree. */
@@ -34,19 +37,25 @@ const SLIVER = 1e-12;
 const UNSURE = 2;
 
 /**
- * A way that passes through a rim is tried again a little to one side,
- * each end moved its own way so that it also turns a little: by this
- * share of the surface's size, along each of these pairs of directions in
- * turn. The first try is the way as it is.
+ * A way that passes through a rim is gone round: from its start this
+ * share of the surface's size to one side, along the way at that distance,
+ * and back to its end. Both ends stay where they are, so which side of the
+ * surface each is on does not change. These are the sides tried, in turn.
  */
-const NUDGE = 1e-7;
-const NUDGES = [
-  [0, 0, 0, 0, 0, 0],
-  [0.61, -0.47, 0.64, -0.35, 0.71, 0.61],
-  [-0.79, 0.37, 0.49, 0.58, -0.62, -0.53],
-  [0.31, 0.89, -0.34, -0.83, -0.29, 0.48],
-  [-0.53, -0.71, -0.46, 0.44, 0.52, -0.73],
+const ASIDE = 1e-6;
+const ASIDES = [
+  [0.61, -0.47, 0.64],
+  [-0.79, 0.37, 0.49],
+  [0.31, 0.89, -0.34],
+  [-0.53, -0.71, -0.46],
 ];
+
+/**
+ * A leg of a way round that meets a triangle within this share of its
+ * length of the leg's joint with the next: which of the two legs passes
+ * through there is down to rounding.
+ */
+const JOINT = 1e-6;
 
 /**
  * Squared distance from p to the triangle whose corners are the nine
@@ -96,13 +105,43 @@ function triangleDistance2(px, py, pz, T, o) {
 }
 
 /**
+ * Squared distance from p to the straight line between the two corners
+ * at T[i] and T[j].
+ */
+function sideDistance2(px, py, pz, T, i, j) {
+  const abx = T[j] - T[i], aby = T[j + 1] - T[i + 1], abz = T[j + 2] - T[i + 2];
+  const apx = px - T[i], apy = py - T[i + 1], apz = pz - T[i + 2];
+  const ab2 = abx * abx + aby * aby + abz * abz;
+  const along = abx * apx + aby * apy + abz * apz;
+  const t = ab2 > 0 ? Math.min(1, Math.max(0, along / ab2)) : 0;
+  const x = apx - t * abx, y = apy - t * aby, z = apz - t * abz;
+  return x * x + y * y + z * z;
+}
+
+/**
+ * Squared distance from p to a triangle with no area: to the nearest of
+ * its three sides. (The regions triangleDistance2() sorts p into are not
+ * defined for it: with two corners in one place it would measure to that
+ * place alone.)
+ */
+function lineDistance2(px, py, pz, T, o) {
+  return Math.min(
+    sideDistance2(px, py, pz, T, o, o + 3),
+    sideDistance2(px, py, pz, T, o + 3, o + 6),
+    sideDistance2(px, py, pz, T, o + 6, o),
+  );
+}
+
+/**
  * How the way from a by d passes the triangle whose corners are the nine
  * numbers at T[o]: 1 out through it, the way its normal points (off the
  * side its corners run counter-clockwise on), -1 in through it, 0 not at
  * all, or UNSURE. `N[n]` holds the normal and its length squared, which
  * is 0 for a triangle with no area: nothing passes through that.
+ * `jointA` and `jointB` say that the way's start and its end are joints
+ * of a way round, where it is UNSURE which leg a passage belongs to.
  */
-function passage(a, d, d2, T, o, N, n) {
+function passage(a, d, d2, T, o, N, n, jointA, jointB) {
   const nx = N[n], ny = N[n + 1], nz = N[n + 2], n2 = N[n + 3];
   if (n2 === 0) return 0;
   const sx = a[0] - T[o], sy = a[1] - T[o + 1], sz = a[2] - T[o + 2];
@@ -116,13 +155,14 @@ function passage(a, d, d2, T, o, N, n) {
     return height * height <= FLAT * FLAT * n2 * (d2 + size2) ? UNSURE : 0;
   }
   const t = -height / climb;
-  if (!(t >= 0 && t <= 1)) return 0;
+  if (!(t >= (jointA ? -JOINT : 0) && t <= (jointB ? 1 + JOINT : 1))) return 0;
   // The way meets the plane at corner a + v ab + w ac.
   const qx = sx + t * d[0], qy = sy + t * d[1], qz = sz + t * d[2];
   const v = ((qy * acz - qz * acy) * nx + (qz * acx - qx * acz) * ny + (qx * acy - qy * acx) * nz) / n2;
   const w = ((aby * qz - abz * qy) * nx + (abz * qx - abx * qz) * ny + (abx * qy - aby * qx) * nz) / n2;
   if (!(v >= -RIM && w >= -RIM && v + w <= 1 + RIM)) return 0;
   if (v <= RIM || w <= RIM || v + w >= 1 - RIM) return UNSURE;
+  if ((jointA && t < JOINT) || (jointB && t > 1 - JOINT)) return UNSURE;
   return climb > 0 ? 1 : -1;
 }
 
@@ -304,10 +344,13 @@ function triangleSet(T) {
  *   seen from outside, as the mesh has them
  * @param {{ origin: number[], normal: number[] }[]} frames  each face's
  *   centre and its normal, pointing out
- * @param {(fi: number, ring: number[]) => number[]} [fanFrom]  the point
- *   each face's fan is drawn from, where that is not its centre: the
- *   builder fans a face whose centre cannot see all of its ring from
- *   another point
+ * @param {(fi: number, ring: number[]) => { from: number[], rim?: number[][] }} [built]
+ *   how the builder makes each face, where that is not a fan from its
+ *   centre. `from`: the point its fan is drawn from (the builder fans a
+ *   face whose centre cannot see all of its ring from another point).
+ *   `rim`: for a face with an opening, the opening's edge on the face, one
+ *   point for each of the ring's; the fan from `from` then closes the
+ *   opening.
  * @returns {{
  *   distance: (p: number[], limit: number) => number,
  *   leftBy: (from: number[], to: number[]) => boolean,
@@ -315,35 +358,49 @@ function triangleSet(T) {
  *   `distance`: how far p is from the surface, in mm, where that is under
  *   `limit`, otherwise `limit`. It is the same on both sides of the
  *   surface. `leftBy`: whether the straight way between two points goes
- *   out of the shell through the surface more often than it comes in.
+ *   out of the shell through the surface more often than it comes in, or
+ *   cannot be told not to.
  */
-export function outerSurface(verts, rounding, frames, fanFrom = (fi) => frames[fi].origin) {
+export function outerSurface(verts, rounding, frames, built = (fi) => ({ from: frames[fi].origin })) {
   const strips = [];
   for (const [a, b, c, d] of rounding.quads) for (const v of [a, b, c, a, c, d]) strips.push(...verts[v]);
   for (const [a, b, c] of rounding.tris) for (const v of [a, b, c]) strips.push(...verts[v]);
-  const fans = [];
+  const faces = [];
   for (const [fi, ring] of rounding.faceRings) {
     const { normal } = frames[fi];
-    const origin = fanFrom(fi, ring);
+    const { from, rim } = built(fi, ring);
     const m = ring.length;
-    // Wound so that the fan faces the way the face's normal points.
+    // Wound so that the face faces the way its normal points.
     let turn = 0;
     for (let k = 0; k < m; k++) {
       const p = verts[ring[k]], q = verts[ring[(k + 1) % m]];
-      const px = p[0] - origin[0], py = p[1] - origin[1], pz = p[2] - origin[2];
-      const qx = q[0] - origin[0], qy = q[1] - origin[1], qz = q[2] - origin[2];
+      const px = p[0] - from[0], py = p[1] - from[1], pz = p[2] - from[2];
+      const qx = q[0] - from[0], qy = q[1] - from[1], qz = q[2] - from[2];
       turn += (py * qz - pz * qy) * normal[0] + (pz * qx - px * qz) * normal[1] + (px * qy - py * qx) * normal[2];
     }
+    const triangle = (a, b, c) => {
+      if (turn < 0) faces.push(...a, ...c, ...b);
+      else faces.push(...a, ...b, ...c);
+    };
     for (let k = 0; k < m; k++) {
-      const p = verts[ring[k]], q = verts[ring[(k + 1) % m]];
-      if (turn < 0) fans.push(...origin, ...q, ...p);
-      else fans.push(...origin, ...p, ...q);
+      const k2 = (k + 1) % m;
+      const p = verts[ring[k]], q = verts[ring[k2]];
+      if (!rim) {
+        triangle(from, p, q);
+        continue;
+      }
+      // The border's quad from the ring to the opening's edge, split as
+      // the builder splits it, and the fan that closes the opening.
+      triangle(p, q, rim[k2]);
+      triangle(p, rim[k2], rim[k]);
+      triangle(from, rim[k], rim[k2]);
     }
   }
-  const sets = [triangleSet(new Float64Array(strips)), triangleSet(new Float64Array(fans))];
+  const sets = [triangleSet(new Float64Array(strips)), triangleSet(new Float64Array(faces))];
 
   let px = 0, py = 0, pz = 0;
-  const toTriangle = sets.map(({ T }) => (t) => triangleDistance2(px, py, pz, T, t * 9));
+  const toTriangle = sets.map(({ T, N }) => (t) =>
+    N[t * 4 + 3] === 0 ? lineDistance2(px, py, pz, T, t * 9) : triangleDistance2(px, py, pz, T, t * 9));
   const distance = (p, limit) => {
     [px, py, pz] = p;
     const reach = limit * limit;
@@ -352,40 +409,63 @@ export function outerSurface(verts, rounding, frames, fanFrom = (fi) => frames[f
     return best < reach ? Math.sqrt(best) : limit;
   };
 
-  // The surface's size, for the step a way is moved aside by.
+  // The surface's size, for the distance a way is gone round at.
   let size = 0;
   for (const { tree } of sets) {
     for (let c = 0; c < 3 && tree.n > 0; c++) size = Math.max(size, tree.nodeBox[3 + c] - tree.nodeBox[c]);
   }
-  // The way asked about, from a by d, and what it has passed through:
-  // more triangles out than in, and whether any by its rim.
+  // The straight way under test, from a by d, whether its start and its
+  // end are joints of a way round, and what has been passed through: more
+  // triangles out than in, and whether any by its rim.
   const a = [0, 0, 0], d = [0, 0, 0];
-  let d2 = 0, out = 0, unsure = false;
+  let d2 = 0, jointA = false, jointB = false, out = 0, unsure = false;
   const through = sets.map(({ T, N }) => (t) => {
-    const pass = passage(a, d, d2, T, t * 9, N, t * 4);
+    const pass = passage(a, d, d2, T, t * 9, N, t * 4, jointA, jointB);
     if (pass === UNSURE) unsure = true;
     else out += pass;
   });
+  const walk = (p, q, fromJoint, toJoint) => {
+    d2 = 0;
+    for (let c = 0; c < 3; c++) {
+      a[c] = p[c];
+      d[c] = q[c] - p[c];
+      d2 += d[c] * d[c];
+    }
+    if (d2 === 0) return;
+    jointA = fromJoint;
+    jointB = toJoint;
+    for (let k = 0; k < sets.length; k++) eachAlong(sets[k].tree, a, d, through[k]);
+  };
+  const beside = [0, 0, 0], besideEnd = [0, 0, 0];
   const leftBy = (from, to) => {
-    for (const nudge of NUDGES) {
-      d2 = 0;
+    out = 0;
+    unsure = false;
+    walk(from, to, false, false);
+    // A way through a side or a corner that triangles share is counted
+    // at some of them, at all, or at none: only a way that passes each
+    // triangle well inside its rim, or well clear of it, is counted. One
+    // that does not is gone round, a little to one side. Seen from the
+    // surface that is the same way: it passes the same triangles, unless
+    // an open edge of the surface lies in the sliver between the two.
+    // Should every way round pass through a rim too, the way counts as
+    // leaving. That is so where one of its ends lies within a rim itself,
+    // a billionth of a triangle's size from a side that triangles share:
+    // no way from it passes them anywhere else. The builder takes a
+    // halving back for it, where the other answer could leave a point
+    // outside the shell.
+    for (let k = 0; unsure && k < ASIDES.length; k++) {
       for (let c = 0; c < 3; c++) {
-        a[c] = from[c] + NUDGE * size * nudge[c];
-        d[c] = to[c] + NUDGE * size * nudge[3 + c] - a[c];
-        d2 += d[c] * d[c];
+        const step = ASIDE * size * ASIDES[k][c];
+        beside[c] = from[c] + step;
+        besideEnd[c] = to[c] + step;
       }
-      if (d2 === 0) return false;
       out = 0;
       unsure = false;
-      for (let k = 0; k < sets.length; k++) eachAlong(sets[k].tree, a, d, through[k]);
-      // A way through a side or a corner that triangles share is counted
-      // at some of them, at all, or at none: only a way that passes each
-      // triangle well inside its rim, or well clear of it, is counted.
-      // (Should every try pass through a rim, the last one's count of
-      // the triangles it passed well inside stands.)
-      if (!unsure) break;
+      walk(from, beside, false, true);
+      walk(beside, besideEnd, true, true);
+      walk(besideEnd, to, true, false);
     }
-    return out > 0;
+    return unsure || out > 0;
   };
   return { distance, leftBy };
 }

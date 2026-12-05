@@ -706,26 +706,56 @@ export function buildShell(skeleton, opts) {
   };
 
   /**
+   * Whether the fan from point `c` to the ring of vertices `ring` (offset
+   * by `base` for the inner surface) keeps its area in the mesh: none of
+   * its triangles is one the mesh check refuses.
+   */
+  const fanHasArea = (c, ring, base) => {
+    for (let k = 0, m = ring.length; k < m; k++) {
+      if (storedArea2(c, verts[ring[k] + base], verts[ring[(k + 1) % m] + base]) < DEGENERATE_AREA2) return false;
+    }
+    return true;
+  };
+
+  /**
    * A closed face's outer fan, for the ring `BOr` the rounding left the
    * face. It starts at the centroid, or at the outline's own mean point
    * where the centroid cannot see all of the outline (the corner rounding
-   * can move a needle face's outline off it). `mid` is that point in the
-   * face's frame, null where neither sees all of the outline: the fan then
-   * starts at the centroid all the same. `at` is the point in space,
-   * `turn` the way the ring winds.
+   * can move a needle face's outline off it). Where neither sees all of
+   * it, it starts at the middle of the part of the outline's inside that
+   * does, if there is one and the fan from it keeps its area in the mesh.
+   * That middle can lie close to the ring, so it is put at the ring's own
+   * depth there: Smooth can stand a ring off its face's plane, and a fan
+   * point in the plane beside it would stand the fan on edge.
+   * `mid` is the point in the face's frame, null where none of the three
+   * serves: the fan then starts at the centroid all the same. `at` is the
+   * point in space, `turn` the way the ring winds.
    */
   const outerFan = (fi, BOr) => {
     const flat = flatOf(fi);
     const Bo = BOr.map((v) => flat(verts[v]));
     const turn = ringArea2(Bo) < 0 ? -1 : 1;
-    const mid = fanPoint(Bo, turn);
-    const [mx, my] = mid ?? FRAME_ORIGIN;
     const [cx, cy, cz] = frames[fi].origin;
     const [ux, uy, uz] = frames[fi].u;
     const [wx, wy, wz] = frames[fi].w;
-    const at = mx !== 0 || my !== 0
+    const inSpace = ([mx, my]) => (mx !== 0 || my !== 0
       ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
-      : [cx, cy, cz];
+      : [cx, cy, cz]);
+    let mid = fanPoint(Bo, turn);
+    let at = inSpace(mid ?? FRAME_ORIGIN);
+    if (!mid) {
+      const middle = kernelPoint(Bo, turn);
+      if (middle) {
+        const z = depthAt(Bo, middle);
+        const [nx, ny, nz] = frames[fi].normal;
+        const p = inSpace(middle);
+        const c = [p[0] + z * nx, p[1] + z * ny, p[2] + z * nz];
+        if (fanHasArea(c, BOr, 0)) {
+          mid = middle;
+          at = c;
+        }
+      }
+    }
     return { turn, mid, at };
   };
 
@@ -888,9 +918,9 @@ export function buildShell(skeleton, opts) {
         const open = lay && !lay.closed && !through;
         // The inner ring must wind as the outer one does: a ring the
         // strips have turned over would pass a test against itself.
-        const Bo = open ? null : BOr.map((v) => flat(verts[v]));
-        const turn = lay ? lay.turn : ringArea2(Bo) < 0 ? -1 : 1;
-        const [mx, my] = (open ? null : fanPoint(Bo, turn)) ?? FRAME_ORIGIN;
+        const fan = open ? null : outerFan(fi, BOr);
+        const turn = lay ? lay.turn : fan.turn;
+        const [mx, my] = fan?.mid ?? FRAME_ORIGIN;
         const d0 = offsetOf(faceHost(ring, skelFlat(fi), mx, my));
         const c = flat([
           cx + mx * ux + my * wx + d0[0],
@@ -944,7 +974,15 @@ export function buildShell(skeleton, opts) {
         break;
       }
       if (!outer) {
-        outer = outerSurface(verts, stage2, frames, (fi, BOr) => outerFan(fi, BOr).at);
+        // Each face as it will be built: a face with an opening as its
+        // border, up to the edge its lip is rounded from, and a closed
+        // one (every face under Through, which cuts later) as its fan.
+        outer = outerSurface(verts, stage2, frames, (fi, BOr) => {
+          const lay = through ? null : layouts[fi];
+          return lay && !lay.closed
+            ? { from: frames[fi].origin, rim: lay.ooPts }
+            : { from: outerFan(fi, BOr).at };
+        });
         inMesh = new Uint8Array(nOuter);
         for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
         for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;
@@ -1136,8 +1174,25 @@ export function buildShell(skeleton, opts) {
             mean[0] += p[0]; mean[1] += p[1]; mean[2] += p[2];
           }
           for (let a = 0; a < 3; a++) mean[a] /= inner.length;
-          if (bandFaults(Bi, flat(mean), true, turn).length === 0) ci = mean;
-          else unfit.add(fi);
+          if (bandFaults(Bi, flat(mean), true, turn).length === 0) {
+            ci = mean;
+          } else {
+            // Neither sees all of the inner outline: the middle of the part
+            // of its inside that does, at the outline's own depth there.
+            // (An inner outline is tilted in its face's frame, and that
+            // middle can lie far from the mean point and close to the
+            // outline: at the mean point's depth the fan stood on edge.)
+            const middle = kernelPoint(Bi, turn);
+            const z = middle ? depthAt(Bi, middle) : 0;
+            const [nx, ny, nz] = frame.normal;
+            const cm = middle && [
+              cx + middle[0] * ux + middle[1] * wx + z * nx,
+              cy + middle[0] * uy + middle[1] * wy + z * ny,
+              cz + middle[0] * uz + middle[1] * wz + z * nz,
+            ];
+            if (cm && fanHasArea(cm, inner, baseI)) ci = cm;
+            else unfit.add(fi);
+          }
         }
         const cInner = verts.length;
         verts.push(ci);
@@ -1867,6 +1922,99 @@ export function fanPoint(B, turn = 0) {
   return fansFrom(B, mean, turn) ? mean : null;
 }
 const FRAME_ORIGIN = Object.freeze([0, 0]);
+
+/**
+ * A fan point is not taken closer than this to the line of an edge of its
+ * ring (mm). The mesh is stored in single precision, a few millionths of a
+ * millimetre at this size, and a fan triangle no higher than that above
+ * its edge comes out tilted or turned over.
+ */
+const FAN_ROOM = 1e-3;
+
+/**
+ * The middle of the part of a flat ring's inside that sees the whole ring
+ * (its kernel: what is left of the ring's box once every edge has cut away
+ * the side it faces away from), or null where no point does, where that
+ * middle has less than `FAN_ROOM` to an edge, or where the fan from it
+ * fails `fanPoint`'s test all the same. A ring can have such a part with
+ * neither its centroid nor its mean point in it: an L, whose arms both see
+ * only the corner. Exported for tests.
+ * @param {number[][]} B  [x, y] points in mm
+ * @param {number} [turn]  which way the ring should wind (see `bandFaults`)
+ * @returns {number[]|null}
+ */
+export function kernelPoint(B, turn = 0) {
+  const area2 = ringArea2(B);
+  if (area2 === 0 || (turn !== 0 && !(area2 * turn > 0))) return null;
+  const sign = area2 > 0 ? 1 : -1;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of B) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  let part = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  for (let k = 0, m = B.length; k < m && part.length >= 3; k++) {
+    const a = B[k], b = B[(k + 1) % m];
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    if (ex === 0 && ey === 0) continue;
+    // Over 0 on the side the edge faces towards the ring's inside.
+    const side = (p) => sign * (ex * (p[1] - a[1]) - ey * (p[0] - a[0]));
+    const kept = [];
+    for (let i = 0; i < part.length; i++) {
+      const p = part[i], q = part[(i + 1) % part.length];
+      const sp = side(p), sq = side(q);
+      if (sp >= 0) kept.push(p);
+      if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
+        const t = sp / (sp - sq);
+        kept.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
+    }
+    part = kept;
+  }
+  if (part.length < 3) return null;
+  let partArea2 = 0, mx = 0, my = 0;
+  for (let i = 0; i < part.length; i++) {
+    const p = part[i], q = part[(i + 1) % part.length];
+    const cross = p[0] * q[1] - q[0] * p[1];
+    partArea2 += cross;
+    mx += (p[0] + q[0]) * cross;
+    my += (p[1] + q[1]) * cross;
+  }
+  if (!(partArea2 > 0)) return null;
+  const middle = [mx / (3 * partArea2), my / (3 * partArea2)];
+  for (let k = 0, m = B.length; k < m; k++) {
+    const a = B[k], b = B[(k + 1) % m];
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    const height = sign * (ex * (middle[1] - a[1]) - ey * (middle[0] - a[0]));
+    if (height < FAN_ROOM * Math.hypot(ex, ey)) return null;
+  }
+  return fansFrom(B, middle, turn) ? middle : null;
+}
+
+/**
+ * The depth of a flat ring's surface at a point [x, y] that sees the whole
+ * ring: the depths of the ring's points (their third coordinate), by mean
+ * value weights, which are all positive from such a point. For a ring in
+ * one plane that is the plane's depth there, however it is tilted; close
+ * to the ring it is the ring's own.
+ * @param {number[][]} B  [x, y, depth] points
+ * @param {number[]} at
+ * @returns {number}
+ */
+function depthAt(B, [x, y]) {
+  const m = B.length;
+  const xy = new Float64Array(m * 2);
+  for (let k = 0; k < m; k++) {
+    xy[k * 2] = B[k][0];
+    xy[k * 2 + 1] = B[k][1];
+  }
+  const w = meanValueWeights(xy, x, y);
+  let z = 0;
+  for (let k = 0; k < m; k++) z += w[k] * B[k][2];
+  return z;
+}
 
 /**
  * Twice the area of a triangle as the mesh stores it, in single precision:

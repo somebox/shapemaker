@@ -151,6 +151,12 @@ const CROSSING = [
   // one point in float32 ("degenerate triangle"). Such a halving is now
   // taken back, and the corner keeps its size.
   { base: "icosahedron", seed: 1795, wallMm: 1.4, roundingMm: 0.5, truncate: 15, borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
+  // A needle face that stays closed among faces with openings: neither
+  // the point carried in with it nor the mean point of its inner outline
+  // sees all of that outline, and the inner fan passed through the next
+  // face. It is fanned from the middle of the part of the outline's
+  // inside that does see all of it.
+  { base: "twistedglobe", wallMm: 2.4, roundingMm: 0.5, jitter: 20, jitterMode: "radial", truncate: 40, borderFraction: 0.36, filletMm: 0, seed: 2190, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {

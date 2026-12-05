@@ -157,6 +157,38 @@ function flatAndLinesOf(turn = (p) => p) {
 }
 const flatAndLines = flatAndLinesOf();
 
+/**
+ * A 20 mm square face with a 10 mm square opening, as the builder makes
+ * it: the ring stands 1 mm off the face's plane, as the mitre of two
+ * smoothed edges can leave it, and the border runs from the ring down to
+ * the opening's edge, which lies in the plane. Over (7.5, 0) the border is
+ * 0.5 mm up, where a fan from the centre to the ring is 0.75 mm up.
+ * `built` is the border's triangles and those of the fan that closes the
+ * opening, `fan` the lookup of the face as a fan to its ring. `ring` and
+ * `rim` may run the other way round.
+ */
+function openedOf(order = (points) => points) {
+  const ring = order([[-10, -10, 1], [10, -10, 1], [10, 10, 1], [-10, 10, 1]]);
+  const rim = order([[-5, -5, 0], [5, -5, 0], [5, 5, 0], [-5, 5, 0]]);
+  const centre = [0, 0, 0];
+  const face = { quads: [], tris: [], faceRings: new Map([[0, [0, 1, 2, 3]]]) };
+  const frame = [{ origin: centre, u: [1, 0, 0], w: [0, 1, 0], normal: [0, 0, 1] }];
+  const asked = [];
+  return {
+    outer: outerSurface(ring, face, frame, (fi, of) => {
+      asked.push([fi, of]);
+      return { from: centre, rim };
+    }),
+    asked,
+    fan: outerSurface(ring, face, frame),
+    built: ring.flatMap((p, k) => {
+      const k2 = (k + 1) % 4;
+      return [[p, ring[k2], rim[k2]], [p, rim[k2], rim[k]], [centre, rim[k], rim[k2]]];
+    }),
+  };
+}
+const opened = openedOf();
+
 describe("outerSurface: distance", () => {
   const { distance: wall } = outerSurface(verts, rounding, frames);
 
@@ -236,7 +268,7 @@ describe("outerSurface: distance", () => {
     const asked = [];
     const outer = outerSurface(L, face, frame, (fi, ring) => {
       asked.push([fi, ring]);
-      return [1, 1, 0];
+      return { from: [1, 1, 0] };
     });
     assert.deepEqual(asked, [[0, [0, 1, 2, 3, 4, 5]]]);
     // Over the notch the face's nearest point is on its side y = 2.
@@ -253,6 +285,53 @@ describe("outerSurface: distance", () => {
     near(outer.distance([4, 6, -2.5], 5), 0.5);
     near(outer.distance([5, 5, -0.4], 5), 0.4);
   });
+
+  it("measures to a triangle with corners in one place, whichever they are", () => {
+    // A triangle with area is measured by the part of it a point lies
+    // over. Those parts are not there to tell apart without area: with the
+    // first two corners in one place, every point would be measured to
+    // that place alone.
+    const ends = [[0, 0, 0], [10, 0, 0]];
+    for (const tri of [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 1, 1], [1, 0, 1], [1, 1, 0]]) {
+      const { distance } = outerSurface(ends, { quads: [], tris: [[...tri, 0]], faceRings: new Map() }, []);
+      near(distance([5, 0.25, 0], 20), 0.25);
+      near(distance([12, 0, 1], 20), Math.hypot(2, 1));
+      near(distance([-3, 4, 0], 20), 5);
+    }
+    // Three corners along one line, in each order.
+    const along = [[0, 0, 0], [4, 0, 0], [10, 0, 0]];
+    for (const tri of [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2]]) {
+      const { distance } = outerSurface(along, { quads: [], tris: [[...tri, 0]], faceRings: new Map() }, []);
+      near(distance([7, 0.25, 0], 20), 0.25);
+      near(distance([2, 0, 0.5], 20), 0.5);
+      near(distance([-3, 4, 0], 20), 5);
+    }
+    // All three in one place.
+    const point = outerSurface(ends, { quads: [], tris: [[1, 1, 1, 0]], faceRings: new Map() }, []);
+    near(point.distance([10, 3, 4], 20), 5);
+  });
+
+  for (const [name, face] of [["", opened], [", its ring the other way round", openedOf((points) => [...points].reverse())]]) {
+    it(`measures to the border of a face with an opening, and to the fan that closes the opening${name}`, () => {
+      const { outer, asked, fan, built } = face;
+      assert.deepEqual(asked, [[0, [0, 1, 2, 3]]]);
+      const every = (p) => Math.min(...built.map(([a, b, c]) => triangleDistance(p, a, b, c)));
+      for (const p of [
+        [7.5, 0, 0.6], [7.5, 0, 0.4], [9, 9, 0.2], [-6, 2, 1.5], [5.5, -5.5, -0.3], [12, 3, 0.8],
+        [0, 0, -2], [3, -4, 1], [4.9, 0, 0.05], [-5, -5, -1],
+      ]) {
+        near(outer.distance(p, 8), every(p));
+      }
+      // Over (7.5, 0) the border is 0.5 mm up, and slopes by 1 in 5: a
+      // point 0.6 mm up is 0.098 mm from it. The fan to the ring is
+      // 0.75 mm up there, and would give 0.149 mm.
+      near(outer.distance([7.5, 0, 0.6], 8), 0.1 * Math.cos(Math.atan(0.2)));
+      near(fan.distance([7.5, 0, 0.6], 8), 0.15 * Math.cos(Math.atan(0.1)));
+      // Under the opening, the depth under the fan that closes it.
+      near(outer.distance([0, 0, -2], 8), 2);
+      near(outer.distance([3, -4, -0.7], 8), 0.7);
+    });
+  }
 
   it("has no surface to measure to without a rounding", () => {
     const none = outerSurface([], { quads: [], tris: [], faceRings: new Map() }, []);
@@ -359,6 +438,68 @@ describe("outerSurface: leftBy", () => {
       assert.equal(outer.leftBy(turn([0, -2, 0.5]), turn([0, 0, 2.5])), false);
       // Past a corner from outside, touching it.
       assert.equal(outer.leftBy(turn([2, 2, 0]), turn([0, 0, 2])), false);
+    });
+  }
+
+  for (const [name, box] of [["", cube], [", turned off the axes", turnedCube]]) {
+    /** The ways `s` long to either side of the middle of each upright side, of two more points of it, and of its top corner. */
+    const across = (s) => [[1, -1], [1, 1], [-1, 1], [-1, -1]].flatMap(([x, y]) => [0, 0.3, -0.7, 1].map((z) => [
+      box.turn([x * (1 - s), y * (1 - s), z === 1 ? 1 - s : z]),
+      box.turn([x * (1 + s), y * (1 + s), z === 1 ? 1 + s : z]),
+    ]));
+
+    it(`is a short way out through the side or the corner that faces share${name}`, () => {
+      // Such a way is gone round with both its ends where they are. Tried
+      // again as a whole a little to one side, by more than its own
+      // length, it would start and end on the same side of the surface.
+      const { outer, turn } = box;
+      for (const s of [1e-3, 1e-5, 1e-6, 1e-7, 1e-8]) {
+        for (const [inside, outside] of across(s)) {
+          assert.equal(outer.leftBy(inside, outside), true, `${s} out from ${inside}`);
+          assert.equal(outer.leftBy(outside, inside), false, `${s} in to ${inside}`);
+        }
+      }
+      const e = 1e-8;
+      assert.equal(outer.leftBy(turn([1 - e, -1 + e, 0]), turn([1 + e, -1 - e, 0])), true);
+      assert.equal(outer.leftBy(turn([1 + e, -1 - e, 0]), turn([1 - e, -1 + e, 0])), false);
+    });
+
+    it(`is a way out where it cannot be told, with an end in the rim of the side it passes through${name}`, () => {
+      // An end within a billionth of a triangle's size of a side that two
+      // triangles share lies in the rim of both, and so does every way
+      // from it through either: none can be counted. A way out is never
+      // taken for one that stays in. (One that comes in is taken for a way
+      // out here, from about 3 billionths down.)
+      const { outer } = box;
+      for (const s of [3e-9, 1e-9, 3e-10, 1e-10, 1e-12, 1e-14]) {
+        for (const [inside, outside] of across(s)) {
+          assert.equal(outer.leftBy(inside, outside), true, `${s} out from ${inside}`);
+        }
+      }
+      for (const [inside, outside] of across(1e-12)) {
+        assert.equal(outer.leftBy(outside, inside), true, `in to ${inside}`);
+      }
+    });
+  }
+
+  for (const [name, face] of [["", opened], [", its ring the other way round", openedOf((points) => [...points].reverse())]]) {
+    it(`is a way out through the border of a face with an opening, and through the opening${name}`, () => {
+      const { outer, fan } = face;
+      // Over (7.5, 0) the border is 0.5 mm up. The fan to the ring is
+      // 0.75 mm up there: by it, a point 0.6 mm up would still be inside.
+      assert.equal(outer.leftBy([7.5, 0, 0.4], [7.5, 0, 0.6]), true);
+      assert.equal(fan.leftBy([7.5, 0, 0.4], [7.5, 0, 0.6]), false);
+      assert.equal(outer.leftBy([7.5, 0, -1], [7.5, 0, 0.4]), false);
+      assert.equal(outer.leftBy([7.5, 0, 0.6], [7.5, 0, 0.4]), false);
+      // Through the line the border's two triangles share, and the one
+      // where the border meets the fan over the opening.
+      assert.equal(outer.leftBy([7.5, -7.5, 0.2], [7.5, -7.5, 0.8]), true);
+      assert.equal(outer.leftBy([5, 1, -0.5], [5, 1, 0.5]), true);
+      // The opening counts as closed: out through it is out through the face.
+      assert.equal(outer.leftBy([0, 0, -1], [0, 0, 1]), true);
+      assert.equal(outer.leftBy([3, -4, -0.2], [3, -4, 0.2]), true);
+      assert.equal(outer.leftBy([0, 0, 1], [0, 0, -1]), false);
+      assert.equal(outer.leftBy([0, 0, -2], [0, 0, -0.5]), false);
     });
   }
 
