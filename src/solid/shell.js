@@ -23,7 +23,7 @@ import {
   cornerOffsets, evenWallFit, evenWallLimits, meanValueWeights, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
-import { assertMeshInvariants, toMesh } from "../mesh.js";
+import { assertMeshInvariants, DEGENERATE_AREA2, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
 import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
@@ -833,6 +833,26 @@ export function buildShell(skeleton, opts) {
       }
       return outOf[i] === 1;
     };
+    /** @type {number[][]} the inner rounding's triangles at each corner, three vertices each, as the mesh has them */
+    let innerTris = [];
+    /**
+     * Has the halving under way left one of the corner's inner triangles
+     * without area? The mesh is stored in single precision: three points
+     * of a rounding drawn in to a fraction of its size, a little off one
+     * line, can come to lie on it there, and a mesh with such a triangle
+     * is refused. (One that had no area before is no worse.)
+     */
+    const flattened = (corner) => {
+      const T = innerTris[corner];
+      for (let k = 0; k < T.length; k += 3) {
+        const a = T[k], b = T[k + 1], c = T[k + 2];
+        if (
+          storedArea2(verts[baseI + a], verts[baseI + b], verts[baseI + c]) < DEGENERATE_AREA2 &&
+          !(storedArea2(before[a], before[b], before[c]) < DEGENERATE_AREA2)
+        ) return true;
+      }
+      return false;
+    };
     /** The wall at vertex i's inner copy before the halving under way. */
     const wallBefore = (i) => {
       if (wallOf[i] < 0) {
@@ -923,6 +943,27 @@ export function buildShell(skeleton, opts) {
         for (let i = 0; i < nOuter; i++) {
           for (const [corner, wgt] of hosts[i]) if (wgt > 0) moving[corner].push(i);
         }
+        // Each inner triangle goes to every corner one of its points
+        // moves with, once.
+        innerTris = Array.from({ length: nCorners }, () => []);
+        const lastAt = new Int32Array(nCorners).fill(-1);
+        let count = 0;
+        const note = (a, b, c) => {
+          for (const v of [a, b, c]) {
+            for (const [corner, wgt] of hosts[v]) {
+              if (!(wgt > 0) || lastAt[corner] === count) continue;
+              lastAt[corner] = count;
+              innerTris[corner].push(a, b, c);
+            }
+          }
+          count++;
+        };
+        for (const [a, b, c, d] of stage2.quads) {
+          const t = quadToTris(d, c, b, a);
+          note(t[0], t[1], t[2]);
+          note(t[3], t[4], t[5]);
+        }
+        for (const [a, b, c] of stage2.tris) note(c, b, a);
         wallOf = new Float64Array(nOuter).fill(-1);
         wallNowOf = new Float64Array(nOuter);
         stamp = new Uint32Array(nOuter);
@@ -933,11 +974,12 @@ export function buildShell(skeleton, opts) {
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
-      // Take back the halvings that leave too little wall, or that take a
-      // point out through the outer surface. A point that was already
-      // closer than the floor may stay as close, not come closer. A point
-      // between two corners moves with both, so taking one corner's
-      // halving back moves the other's points: those are checked again.
+      // Take back the halvings that leave too little wall, that take a
+      // point out through the outer surface, or that leave a triangle of
+      // the inner rounding without area. A point that was already closer
+      // than the floor may stay as close, not come closer. A point between
+      // two corners moves with both, so taking one corner's halving back
+      // moves the other's points: those are checked again.
       let halved = [...tight];
       for (;;) {
         round++;
@@ -945,7 +987,7 @@ export function buildShell(skeleton, opts) {
           if (!inMesh[i]) return false;
           const wall = wallNow(i);
           return (wall < floorMm && wall < wallBefore(i) - 1e-9) || cameOut(i);
-        }));
+        }) || flattened(corner));
         if (thin.length === 0) break;
         for (const corner of thin) {
           fit[corner] *= 2;
@@ -1793,6 +1835,18 @@ export function fanPoint(B, turn = 0) {
   return fansFrom(B, mean, turn) ? mean : null;
 }
 const FRAME_ORIGIN = Object.freeze([0, 0]);
+
+/**
+ * Twice the area of a triangle as the mesh stores it, in single precision:
+ * what `assertMeshInvariants` measures.
+ */
+function storedArea2(a, b, c) {
+  const f = Math.fround;
+  const ax = f(a[0]), ay = f(a[1]), az = f(a[2]);
+  const e1x = f(b[0]) - ax, e1y = f(b[1]) - ay, e1z = f(b[2]) - az;
+  const e2x = f(c[0]) - ax, e2y = f(c[1]) - ay, e2z = f(c[2]) - az;
+  return Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+}
 
 /** Whether every edge of ring B, seen from point c, runs the way B does. */
 function fansFrom(B, c, turn = 0) {

@@ -79,8 +79,8 @@ onward every release gets a full entry here, and breaking changes to the
     corner until the inner face holds. The outside is unchanged, so the
     wall behind such a corner is thinner than the one asked for: the wall
     readout shows the thinnest it measures there, and the shrinking stops
-    where it would leave under half the wall or come out through the
-    outside.
+    where it would leave under half the wall, come out through the
+    outside, or leave a triangle too thin for the file to hold.
   - A sliver face's inner opening could lie across its own border, even
     with Rounding off. It is now laid out along the inner outline.
   - A thick Even wall could turn a sliver face inside out on the inner
@@ -136,11 +136,11 @@ onward every release gets a full entry here, and breaking changes to the
   In a sweep of 800 random states, 128 crossed in the exported STL before
   these changes and 15 do now. Fourteen of those crossed before. The other
   failed to build before, and now builds with one crossing. With Smooth on
-  (400 more states) 93 crossed before and 47 do now, and 16 still fail to
-  build (23 before). The new warning marks 28 of the 62 that still cross,
-  and 24 states in which the scan finds no crossing. On 81 of the 1,200
+  (400 more states) 93 crossed before and 48 do now, and 12 still fail to
+  build (23 before). The new warning marks 29 of the 63 that still cross,
+  and 26 states in which the scan finds no crossing. On 81 of the 1,200
   states the wall readout shows a wall thinner than the one asked for,
-  behind a corner whose inner rounding is drawn in: on 13 of them under
+  behind a corner whose inner rounding is drawn in: on 14 of them under
   three quarters of it, on none under half.
 
 ## [0.16.1] — 2026-10-11
