@@ -80,7 +80,10 @@ onward every release gets a full entry here, and breaking changes to the
     wall behind such a corner is thinner than the one asked for: the wall
     readout shows the thinnest it measures there, and the shrinking stops
     where it would leave under half the wall, come out through the
-    outside, or leave a triangle too thin for the file to hold.
+    outside, or leave a triangle too thin for the file to hold. Behind a
+    rounded corner that keeps its inner copy the wall is not measured, as
+    before, and can be thinner than the readout says: by over 5% of the
+    wall on 54 of 671 shapes in a sweep, more often with Smooth.
   - A sliver face's inner opening could lie across its own border, even
     with Rounding off. It is now laid out along the inner outline.
   - A thick Even wall could turn a sliver face inside out on the inner

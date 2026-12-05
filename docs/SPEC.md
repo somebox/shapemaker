@@ -283,10 +283,13 @@ are deferred.
 A hollow shell's inner surface is a copy of the outer mesh with every vertex
 displaced inward, so shared vertices stay exact and the shell is watertight
 by construction. Wall thickness specifies the minimum thickness; the actual
-range is reported. (Under Even walls with Rounding or Smooth the wall can
-be thinner behind a corner whose inner rounding is drawn in, down to half,
-as described further down. The reported range shows it.) **Inner wall** (`wallMode`, in Build → Advanced) picks the
-displacement:
+range is reported. (With Rounding or Smooth that is so behind the flat of
+each face. Behind a rounded edge or corner the wall can be thinner than the
+range says: the range comes from the corners' moves, and the wall behind a
+rounding is measured only under Even walls, at the corners whose inner
+rounding is drawn in. What is measured there, and how far the wall as
+built falls short of the range, is described further down.) **Inner wall**
+(`wallMode`, in Build → Advanced) picks the displacement:
 
 - **Even** (default) moves every face plane in along its own normal by the
   wall. Each skeleton corner moves to the point where no incident face plane
@@ -407,6 +410,13 @@ for an ellipse also its own minor axis, which can be shorter).
 Through sides are held to the same measure, and also to the opening they
 cut, sampled at a few angles (which alone can read a narrow opening a few
 percent wide).
+These widths are exact far beyond what the floor needs. The one that loses
+digits is an ellipse's minor axis, whose sums cancel more the longer a
+face is for its width: on a face 200 mm long with an opening at the floor
+it is right to a tenth of a billionth of itself, and it takes a face ten
+million times longer than wide to be a percent off. Of the
+2.3 million widths held against the floor in the states measured further
+down, none comes within 0.00001 mm of it.
 Nothing that narrow prints, and the two walls of a slot microns wide, each
 leaning its own way under Even walls, cross. With Rounding or Smooth it is
 also a face whose centroid cannot see all of its outline: the strips have
@@ -645,7 +655,17 @@ own depth. The border is taken flat to the edge the lip is rounded from,
 where the built one ends at the start of the lip: with a ring off its
 plane that is up to 0.03 mm further from an inner point in the sweep
 below, and 0.07 mm among the 9,000 states. (A triangle of the surface
-without area is measured as the line it is.) The other check is whether
+without area is measured as the line it is, and one under a thousandth as
+high as it is long by its three sides and its plane. Which part of a
+triangle a point lies over is told by sums that cancel to the triangle's
+area, and on a needle they are rounding alone: to one 20 mm long and a
+millionth of a millimetre high, on its own, they gave a distance up to
+0.18 mm too long, never one too short. About one triangle in 500 of the
+surfaces measured is that thin. With its neighbours around it the
+difference is small: of the 133 million points asked about in the states
+below, 26 were measured too far, by 0.00001 mm at most and all on one
+state that fails to build either way, and no state is built differently.)
+The other check is whether
 the straight way the point moved leaves the shell through that
 surface, because a point that has come out on the far side is as far from
 it as one that kept its wall. The way leaves if it passes out through more
@@ -669,11 +689,41 @@ thinnest wall measured at the corners that stay drawn in is the lower end
 of the reported wall range, which is otherwise the range the corners'
 moves give: the wall behind a rounding is measured only there. In a sweep
 of 1,200 random states it is thinner than the wall
-asked for on 82, and under three quarters of it on 14. The check for a
-way out changes none of those states. Where a halving takes a point out it
+asked for on 82, and under three quarters of it on 14.
+
+Neither the half nor the reported range is a floor on the wall. The half
+is what a halving must leave at the points it moves, and the range is
+lowered by those points alone. A corner that keeps its inner rounding is
+not measured, and its copy of the rounding can lie closer to the outer
+surface than the wall, more often with Smooth. The shells as built were
+measured for this: from every point of the inner rounding to the outer
+surface and of the outer rounding to the inner, and from the middle of
+every side and triangle of each surface to the other, an opening counted
+as closed. Of the sweep's 715 states with Even walls, a rounded outline and
+no Through sides, 671 do not pass through themselves. On those the wall is
+thinner than the reported one by over 5% of the wall on 54 (13 with a
+corner drawn in), by over 20% on 20, and under half the wall asked on 5,
+all five with Smooth, none with a corner drawn in, and at worst 0.2 mm of
+a 1.4 mm wall that is reported in full. It is far more common among 9,000
+more states at the extremes (walls from 0.4 mm, Rounding up to 5 mm, Smooth
+and Spike). Of those, 8,006 are measured and 5,876 do not pass through
+themselves: there the wall is thinner than the reported one by over 5% of
+the wall on 2,774 and by over 20% on 1,806, and under half the wall asked
+on 1,117, of which 314 have a corner drawn in and 14 report less than
+half. Without Smooth it is under half on 9 of 184 with Rounding up to
+twice the wall, and on 121 of 610 with over four times. The points of the
+inner rounding are where the wall is thinnest. On the sweep's 671, none of
+the other three measures finds it over 0.02 mm thinner; among the 5,876,
+they find it thinner by over 5% of the wall on 56, by 0.2 mm at most.
+Measuring
+all those points takes longer than the build itself over the 715 states
+(119% of its time), and is not done.
+
+The check for a
+way out changes none of the sweep's states. Where a halving takes a point out it
 usually leaves too little wall at another, and is taken back for that; it
-takes a rounding several times the wall to do otherwise. Among 9,000 more
-states with walls from 0.4 mm, Rounding up to 5 mm, Smooth and Spike, 19
+takes a rounding several times the wall to do otherwise. Among the 9,000
+extreme states, 19
 have a halving that only this check takes back, and 17 of them are built
 differently for it. On 7 of them fewer inner points are left outside the
 outer surface (177, from 6,874), on 6 fewer crossings, on none more, and

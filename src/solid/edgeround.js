@@ -102,31 +102,6 @@ const norm = (a) => {
 };
 
 /**
- * Build strips, corner fans, and per-face inset boundary rings.
- *
- * @param {{ positions: Float64Array, faces: number[][], macroFaceId?: number[] }} skeleton
- * @param {{ normal: number[] }[]} frames
- * @param {{
- *   radiusForEdge: (key: string) => number,
- *   allowForEdge?: (key: string) => number,
- *   segments: number,
- *   lengthwise: number[],
- *   pushVert: (x: number, y: number, z: number, host: number[][]) => number,
- *   getVert: (i: number) => number[],
- *   getHost?: (i: number) => number[][]|undefined,
- * }} opts
- *   `host` lists the skeleton vertices a new vertex moves with on the inner
- *   shell, as [vertex, weight], optionally followed by the xyz place of
- *   that vertex's own point on the rounding relative to the vertex.
- * @returns {{
- *   faceRings: Map<number, number[]>,
- *   quads: number[][],
- *   tris: number[][],
- *   radiusMin: number,
- *   radiusMax: number,
- * }}
- */
-/**
  * Straight knees. Without subdivision tags, two macro edges meet at a
  * vertex that touches only two macros where the face across was split
  * into nearly coplanar parts (Distort and Truncate leave such pairs), so
@@ -189,6 +164,31 @@ export function trimCaps(verts, P) {
   return { start, end };
 }
 
+/**
+ * Build strips, corner fans, and per-face inset boundary rings.
+ *
+ * @param {{ positions: Float64Array, faces: number[][], macroFaceId?: number[] }} skeleton
+ * @param {{ normal: number[] }[]} frames
+ * @param {{
+ *   radiusForEdge: (key: string) => number,
+ *   allowForEdge?: (key: string) => number,
+ *   segments: number,
+ *   lengthwise: number[],
+ *   pushVert: (x: number, y: number, z: number, host: number[][]) => number,
+ *   getVert: (i: number) => number[],
+ *   getHost?: (i: number) => number[][]|undefined,
+ * }} opts
+ *   `host` lists the skeleton vertices a new vertex moves with on the inner
+ *   shell, as [vertex, weight], optionally followed by the xyz place of
+ *   that vertex's own point on the rounding relative to the vertex.
+ * @returns {{
+ *   faceRings: Map<number, number[]>,
+ *   quads: number[][],
+ *   tris: number[][],
+ *   radiusMin: number,
+ *   radiusMax: number,
+ * }}
+ */
 export function buildEdgeRounding(skeleton, frames, opts) {
   const { positions, faces } = skeleton;
   const {

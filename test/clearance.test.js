@@ -75,6 +75,11 @@ const turnedCube = cubeOf(([x, y, z]) => {
   [x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)];
   return [x, y, z];
 });
+/** A point turned as the cube is, and moved to where a shell's wall is. */
+const awayAndTurned = (p) => {
+  const [x, y, z] = turnedCube.turn(p);
+  return [x + 41.3, y - 17.9, z + 23.7];
+};
 
 /** A sphere of 1,280 triangles with noise, some of them slivers. */
 function noisyBall() {
@@ -309,6 +314,53 @@ describe("outerSurface: distance", () => {
     // All three in one place.
     const point = outerSurface(ends, { quads: [], tris: [[1, 1, 1, 0]], faceRings: new Map() }, []);
     near(point.distance([10, 3, 4], 20), 5);
+  });
+
+  it("measures to a triangle far longer than it is high, by its sides and its plane", () => {
+    // The parts of a triangle a point lies over are told apart by sums
+    // that cancel to the triangle's area. On one 20 mm long and a
+    // millionth of a millimetre high or less, with numbers that are not
+    // round, they are rounding alone, and a point was measured to a place
+    // on the triangle that is not its nearest: too far, by up to the
+    // triangle's length.
+    const within = (a, b, by) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b} to within ${by}`);
+    for (const height of [1e-4, 1e-6, 1e-7, 1e-8, 1e-10]) {
+      for (const over of [10, 0.4, 2e-5]) {
+        const corners = [[0, 0, 0], [20, 0, 0], [over, height, 0]].map(awayAndTurned);
+        for (const tri of [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2]]) {
+          const { distance } = outerSurface(corners, { quads: [], tris: [[...tri, 0]], faceRings: new Map() }, []);
+          const wall = (p, limit = 30) => distance(awayAndTurned(p), limit);
+          // Over the long side and under it, beside it in the triangle's
+          // plane on either side, and past each end.
+          within(wall([13, 0, 0.2]), 0.2, 1e-6);
+          within(wall([17.5, 0, -0.3]), 0.3, 1e-6);
+          within(wall([3, 0, 0.7]), 0.7, 1e-6);
+          within(wall([6, -1, 0]), 1, 1e-6);
+          within(wall([over, 0.5, 0]), 0.5 - height, 1e-6);
+          within(wall([23, 0, 4]), 5, 1e-6);
+          within(wall([-3, -4, 0]), 5, 1e-6);
+          // Off the plane and beside the triangle at once.
+          within(wall([15, -0.3, 0.4]), 0.5, 1e-6);
+          assert.equal(wall([13, 0, 0.2], 0.1), 0.1);
+        }
+      }
+    }
+  });
+
+  it("measures alike to triangles a little lower and a little higher than the thin ones", () => {
+    // A thousandth of the longest side is where the measure changes. On
+    // either side of that, both agree with the nearest of plane and sides.
+    for (const height of [0.0199, 0.0201]) {
+      const corners = [[0, 0, 0], [20, 0, 0], [7, height, 0]].map(awayAndTurned);
+      const { distance } = outerSurface(corners, { quads: [], tris: [[0, 1, 2, 0]], faceRings: new Map() }, []);
+      for (const local of [
+        [10, 0.01, 0.2], [7, 0.015, -0.1], [1, 0.001, 0.05], [19, 0.0005, 0.3], [10, -0.1, 0.2], [7, 0.3, 0.1],
+        [13, 0.012, 0.02], [-1, 0.2, 0.5], [21, -0.2, -0.4], [7, height, 0.4], [5, 0.5, 0], [16, -0.5, 0],
+      ]) {
+        const p = awayAndTurned(local);
+        near(distance(p, 30), triangleDistance(p, ...corners));
+      }
+    }
   });
 
   for (const [name, face] of [["", opened], [", its ring the other way round", openedOf((points) => [...points].reverse())]]) {

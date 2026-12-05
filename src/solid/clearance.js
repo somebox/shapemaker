@@ -33,6 +33,13 @@ const FLAT = 1e-9;
 /** A triangle whose sides are within this angle of one line has no area for a way to pass through. */
 const SLIVER = 1e-12;
 
+/**
+ * A triangle lower than this share of its longest side is thin: the
+ * distance to it is taken from its sides and its plane, not from the
+ * regions around it, whose sums cancel on a triangle that thin.
+ */
+const THIN = 1e-3;
+
 /** passage()'s answer where a way passes through a triangle's rim or runs in its plane. */
 const UNSURE = 2;
 
@@ -130,6 +137,33 @@ function lineDistance2(px, py, pz, T, o) {
     sideDistance2(px, py, pz, T, o + 3, o + 6),
     sideDistance2(px, py, pz, T, o + 6, o),
   );
+}
+
+/**
+ * Squared distance from p to a thin triangle: to the nearest of its three
+ * sides, or to its plane where p lies over its inside. `N[n]` holds its
+ * normal and that normal's length squared.
+ *
+ * triangleDistance2() sorts p into a region by sums of products that
+ * cancel to the triangle's area squared. On a triangle a ten-millionth as
+ * high as it is long they are rounding alone, and the point it measures
+ * to can be anywhere in the triangle: a distance up to the triangle's
+ * length too long, never too short. Here a wrong sign only chooses
+ * between the plane and a side that is as near, to within the triangle's
+ * height.
+ */
+function thinDistance2(px, py, pz, T, o, N, n) {
+  const best = lineDistance2(px, py, pz, T, o);
+  const nx = N[n], ny = N[n + 1], nz = N[n + 2];
+  for (let k = 0; k < 3; k++) {
+    const i = o + 3 * k, j = o + 3 * ((k + 1) % 3);
+    const ex = T[j] - T[i], ey = T[j + 1] - T[i + 1], ez = T[j + 2] - T[i + 2];
+    const qx = px - T[i], qy = py - T[i + 1], qz = pz - T[i + 2];
+    // Beside this side, not over the triangle's inside.
+    if ((ey * qz - ez * qy) * nx + (ez * qx - ex * qz) * ny + (ex * qy - ey * qx) * nz < 0) return best;
+  }
+  const height = (px - T[o]) * nx + (py - T[o + 1]) * ny + (pz - T[o + 2]) * nz;
+  return Math.min(best, height * height / N[n + 3]);
 }
 
 /**
@@ -305,13 +339,14 @@ function eachAlong(tree, a, d, meet) {
 
 /**
  * Triangles, each nine numbers of T, ready to be asked about: a tree of
- * their boxes, and each one's normal and its length squared (0 where the
- * triangle has no area).
+ * their boxes, each one's normal and its length squared (0 where the
+ * triangle has no area), and whether it is thin.
  */
 function triangleSet(T) {
   const n = T.length / 9;
   const box = new Float64Array(n * 6);
   const N = new Float64Array(n * 4);
+  const thin = new Uint8Array(n);
   for (let t = 0; t < n; t++) {
     const o = t * 9, b = t * 6;
     for (let c = 0; c < 3; c++) {
@@ -327,8 +362,12 @@ function triangleSet(T) {
     N[t * 4 + 1] = ny;
     N[t * 4 + 2] = nz;
     N[t * 4 + 3] = n2 > SLIVER * SLIVER * sides2 ? n2 : 0;
+    // The normal's length is the longest side times the height over it.
+    const bcx = acx - abx, bcy = acy - aby, bcz = acz - abz;
+    const long2 = Math.max(abx * abx + aby * aby + abz * abz, acx * acx + acy * acy + acz * acz, bcx * bcx + bcy * bcy + bcz * bcz);
+    thin[t] = n2 < THIN * THIN * long2 * long2 ? 1 : 0;
   }
-  return { T, N, tree: boxTree(box, n) };
+  return { T, N, thin, tree: boxTree(box, n) };
 }
 
 /**
@@ -399,8 +438,10 @@ export function outerSurface(verts, rounding, frames, built = (fi) => ({ from: f
   const sets = [triangleSet(new Float64Array(strips)), triangleSet(new Float64Array(faces))];
 
   let px = 0, py = 0, pz = 0;
-  const toTriangle = sets.map(({ T, N }) => (t) =>
-    N[t * 4 + 3] === 0 ? lineDistance2(px, py, pz, T, t * 9) : triangleDistance2(px, py, pz, T, t * 9));
+  const toTriangle = sets.map(({ T, N, thin }) => (t) =>
+    N[t * 4 + 3] === 0 ? lineDistance2(px, py, pz, T, t * 9)
+      : thin[t] ? thinDistance2(px, py, pz, T, t * 9, N, t * 4)
+        : triangleDistance2(px, py, pz, T, t * 9));
   const distance = (p, limit) => {
     [px, py, pz] = p;
     const reach = limit * limit;
