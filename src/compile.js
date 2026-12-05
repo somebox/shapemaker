@@ -12,7 +12,8 @@
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeOrientation, defaultRestingFace } from "./orient.js";
-import { computeMetrics } from "./metrics.js";
+import { toMesh } from "./mesh.js";
+import { computeMetrics, shapeMeasures } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning } from "./limits.js";
 import { validateState } from "./validate.js";
 import { csgLoadError, csgReady, needsCsg } from "./solid/csg.js";
@@ -161,6 +162,30 @@ export function compileShape(partial = {}) {
     return { skeleton: null, validation, state };
   }
   return { skeleton, validation, state: { ...state, faceIndex: resolveFace(skeleton, state.faceIndex, validation) } };
+}
+
+/**
+ * The shape alone, ready to show: compileShape() plus its faces as a flat
+ * mesh (one fan per face, faceId per triangle, so a face click still finds
+ * its face), the resting orientation, its edge lengths, extents and limits. Cut and Fold
+ * draw their own parts, so this is all the app builds for them.
+ * @param {Partial<typeof DEFAULT_STATE>} [partial]
+ */
+export function compileShapeView(partial = {}) {
+  const shape = compileShape(partial);
+  if (!shape.validation.ok) return { ...shape, mesh: null, metrics: null, orientation: null, limits: null };
+  const { skeleton, state } = shape;
+  const indices = [], faceId = [];
+  skeleton.faces.forEach((f, fi) => {
+    for (let k = 1; k < f.length - 1; k++) {
+      indices.push(f[0], f[k], f[k + 1]);
+      faceId.push(fi);
+    }
+  });
+  const mesh = toMesh(Float64Array.from(skeleton.positions), Uint32Array.from(indices), Uint32Array.from(faceId));
+  const orientation = computeOrientation(skeleton, state.faceIndex);
+  const { edgeMm, extentsMm } = shapeMeasures(skeleton, orientation.matrix);
+  return { ...shape, mesh, orientation, metrics: null, edgeMm, extentsMm, limits: limitsFor(skeleton, state) };
 }
 
 /**
