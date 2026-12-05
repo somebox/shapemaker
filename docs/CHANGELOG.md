@@ -199,11 +199,11 @@ onward every release gets a full entry here, and breaking changes to the
   its other diagonal, which changes no shape. Where neither diagonal works,
   that face's rim rounding is halved until one does, or the rim stays sharp.
   In a sweep of 200 random states with Straight sides, Rounding, Truncate,
-  Distort and Subdivide, 5 had such a fold and all 5 crossed; none do now.
-  Two of them keep their rounding. In each of the other three, one face's
-  rim rounding is a half or a quarter of what it was (0.29 mm became
-  0.14 mm on one). The other 152 states that build are unchanged byte for
-  byte.
+  Distort and Subdivide, 7 had such a fold and 6 of them crossed; none do
+  now. Four of them keep their rounding. In each of the other three, one
+  face's rim rounding is a half or a quarter of what it was (0.29 mm
+  became 0.14 mm on one). The other 170 states that build are unchanged
+  byte for byte.
 - **The smallest opening is measured on the opening as it is built**: the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
