@@ -83,11 +83,11 @@ onward every release gets a full entry here, and breaking changes to the
     outside, or leave a triangle too thin for the file to hold. Behind a
     rounded corner that keeps its inner copy the wall is not measured, as
     before, and can be thinner than the readout says: by over 5% of the
-    wall on 54 of 671 shapes in a sweep, more often with Smooth.
+    wall on 54 of 672 shapes in a sweep, more often with Smooth.
   - A sliver face's inner opening could lie across its own border, even
     with Rounding off. It is now laid out along the inner outline where
-    that fits, and the face is counted in the warning below where it does
-    not.
+    that fits, and a face that keeps its opening is counted in the warning
+    below where it does not.
   - A thick Even wall could turn a sliver face inside out on the inner
     surface. Its corners now move together, as the ends of a very short
     edge already did, where one move clears every face around it and the
@@ -142,23 +142,25 @@ onward every release gets a full entry here, and breaking changes to the
   counts them and says why (too thin, or no room inside their rounded
   edges): openings under 0.2 mm across on the outer face under every Sides
   setting (Through had its own, looser measure; an ellipse is measured
-  across its own narrowest), and
+  across its own narrowest), under Even walls with Tapered sides also
+  openings under 0.2 mm across where they meet the inner surface (a thick
+  wall leans the two sides of a small opening together, and a thinner one
+  opens the face again), and
   with Rounding or Smooth, faces whose outline the rounding moves off their
   centre, dents so that the centre no longer sees all of it, or moves in
   past their opening. Their walls could cross before.
 
-  The 0.2 mm is held on the outer face only. Where an opening meets the
-  inner surface it can be narrower: 262 of the 141,219 openings in the
-  sweep below, on 33 of its states, down to 0.05 mm. Under Even walls a
-  shell can still cross on such a face. It does on two of those states,
-  and both carry the warning of faces that could not be fitted.
+  Under Scaled walls and under Straight sides the 0.2 mm is held on the
+  outer face only, and an opening can be narrower where it meets the inner
+  surface: 221 of the 141,178 openings in the sweep below, on 16 of its
+  states, down to 0.05 mm. No shell in the sweep crosses on such a face.
 
   In a sweep of 800 random states, 128 crossed in the exported STL before
-  these changes and 14 do now. Thirteen of those crossed before. The other
+  these changes and 13 do now. Twelve of those crossed before. The other
   failed to build before, and now builds with one crossing. With Smooth on
   (400 more states) 93 crossed before and 47 do now, and 12 still fail to
-  build (23 before). The new warning marks 27 of the 61 that still cross,
-  and 24 states in which the scan finds no crossing. On 82 of the 1,200
+  build (23 before). The new warning marks 26 of the 60 that still cross,
+  and 23 states in which the scan finds no crossing. On 82 of the 1,200
   states the wall measured behind a corner whose inner rounding is drawn
   in is over 1% thinner than the one asked for, and on 70 of them the
   wall readout, which rounds to 0.1 mm, shows it: on 14 under three
