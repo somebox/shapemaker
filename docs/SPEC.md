@@ -615,18 +615,30 @@ Drawing a corner's inner rounding in also moves it towards the outer
 surface, which keeps its rounding, so the wall behind that corner is
 thinner than the one asked for (behind a square ridge rounded by 3 mm, a
 1.4 mm wall is 0.76 mm once the rounding is drawn in all the way). Each
-halving is therefore measured: the
-distance from every inner point that moved to the outer surface, that is
-to its strips and caps and to each face inside its ring
-(`solid/clearance.js`). A halving that brings a point within half the wall
-of the outer surface is taken back, and the corner keeps the size it had
-from then on; a point that was already that close may stay, not come
-closer. The faces it leaves folded go on to the second layout and the
-warning below. The thinnest wall measured at the corners that stay drawn
+halving is therefore checked at every inner point that moved
+(`solid/clearance.js`). One check is the point's distance to the outer
+surface: to its strips and caps and to each face up to its ring, the sharp
+edge of a valley that is not rounded included. The other is whether the
+straight way the point moved leaves the shell through that surface,
+because a point that has come out on the far side is as far from it as one
+that kept its wall. A halving that brings a point within half the wall of
+the outer surface, or out through it, is taken back, and the corner keeps
+the size it had from then on. A point that was already that close may
+stay, not come closer, and one that already stood outside may stay there.
+The faces it leaves folded go on to the second layout and the warning
+below. The thinnest wall measured at the corners that stay drawn
 in is the lower end of the reported wall range, which is otherwise the
 range the corners' moves give: the wall behind a rounding is measured
 only there. In a sweep of 1,200 random states it is thinner than the wall
-asked for on 81, and under three quarters of it on 13.
+asked for on 81, and under three quarters of it on 13. The check for a
+way out changes none of those states. Where a halving takes a point out it
+usually leaves too little wall at another, and is taken back for that; it
+takes a rounding several times the wall to do otherwise. Among 9,000 more
+states with walls from 0.4 mm, Rounding up to 5 mm, Smooth and Spike, 30
+have a halving that only this check takes back. On 7 of them fewer inner
+points are left outside the outer surface (190 on the 29 that built
+before, from 6,888), on 5 fewer crossings, on 10 more faces in the
+warning, and one that failed to build now does.
 
 A band that still folds, which a sliver face's
 can without any Rounding, has its inner opening laid out along the inner

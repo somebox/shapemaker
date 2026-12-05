@@ -25,7 +25,7 @@ import {
 import { faceFrames } from "../faceframe.js";
 import { assertMeshInvariants, collapseFloat32Edges, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
-import { outerClearance } from "./clearance.js";
+import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { subtractAll } from "./csg.js";
 import { polysNear, surfacePolys, throughCutter, throughDepth } from "./through.js";
@@ -80,11 +80,11 @@ const INNER_FIT_HALVINGS = 6;
  * stays where it is: the wall behind a rounded ridge thins with every
  * halving, and where the radius is several times the wall the copy comes
  * out through the outside. A halving that brings an inner point closer to
- * the outer surface than this share of the wall is taken back, and the
- * corner keeps the size it had. In a sweep of 1,200 random states a half
- * leaves two that the repair had cleared of crossings crossing again, with
- * the warning; three quarters leaves one more, and one that no longer
- * builds.
+ * the outer surface than this share of the wall, or out through it, is
+ * taken back, and the corner keeps the size it had. In a sweep of 1,200
+ * random states a half leaves two that the repair had cleared of crossings
+ * crossing again, with the warning; three quarters leaves one more, and
+ * one that no longer builds.
  */
 const INNER_FIT_WALL_KEPT = 0.5;
 
@@ -766,10 +766,11 @@ export function buildShell(skeleton, opts) {
   // stretch moves with halves, towards the sharp inner corner a shape
   // without Rounding has. That is also towards the outer surface, so a
   // halving that leaves less than INNER_FIT_WALL_KEPT of the wall at one
-  // of the corner's points is taken back and the corner is held where it
-  // was. A last check follows the last halving; what still fails is
-  // reported. The outer surface does not move, and shapes whose inner
-  // faces all hold are untouched.
+  // of the corner's points, or takes one out through the outer surface,
+  // is taken back and the corner is held where it was. A last check
+  // follows the last halving; what still fails is reported. The outer
+  // surface does not move, and shapes whose inner faces all hold are
+  // untouched.
   /** Thinnest wall measured at the corners drawn in, mm. */
   let drawnInWallMm = Infinity;
   if (stage2 && even && !sharpInner) {
@@ -781,8 +782,8 @@ export function buildShell(skeleton, opts) {
      */
     const held = new Set();
     // Built at the first halving: most shapes never need one.
-    /** @type {((p: number[], limit: number) => number)|null} wall at an inner point */
-    let wallAt = null;
+    /** @type {ReturnType<typeof outerSurface>|null} the outer surface, which the wall is measured to */
+    let outer = null;
     /** @type {number[][]} the rounding vertices that move with each corner */
     let moving = [];
     /** @type {Uint8Array} which of them the mesh uses: stage 2 leaves the sharp corners it replaced among the vertices */
@@ -795,16 +796,38 @@ export function buildShell(skeleton, opts) {
     const wallNow = (i) => {
       if (stamp[i] !== round) {
         stamp[i] = round;
-        wallNowOf[i] = wallAt(verts[baseI + i], floorMm);
+        wallNowOf[i] = outer.distance(verts[baseI + i], floorMm);
       }
       return wallNowOf[i];
+    };
+    /** @type {number[][]} where each inner copy stood before the halving under way */
+    let before = [];
+    // Whether each has come out through the outer surface since, for the
+    // points checked in the round its stamp names.
+    let outOf = new Uint8Array(0), outStamp = new Uint32Array(0);
+    /**
+     * Has the halving under way taken vertex i's inner copy out of the
+     * shell? The distance to the outer surface does not tell: it is as
+     * large outside. (A copy that stood outside before and stays there
+     * is no worse, and one the halving brings in is better.) Call it after
+     * wallNow(i), which gives the space around the point with no surface
+     * in it: a shorter way there has met none.
+     */
+    const cameOut = (i) => {
+      if (outStamp[i] !== round) {
+        outStamp[i] = round;
+        const a = before[i], b = verts[baseI + i];
+        const moved = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        outOf[i] = moved > wallNowOf[i] && outer.leftBy(a, b) ? 1 : 0;
+      }
+      return outOf[i] === 1;
     };
     /** The wall at vertex i's inner copy before the halving under way. */
     const wallBefore = (i) => {
       if (wallOf[i] < 0) {
         // Not moved yet: measured where the plain copy put it.
         const d = offsetOf(hosts[i]);
-        wallOf[i] = wallAt([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]], floorMm);
+        wallOf[i] = outer.distance([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]], floorMm);
       }
       return wallOf[i];
     };
@@ -919,8 +942,8 @@ export function buildShell(skeleton, opts) {
         }
         break;
       }
-      if (!wallAt) {
-        wallAt = outerClearance(verts, stage2, frames);
+      if (!outer) {
+        outer = outerSurface(verts, stage2, frames);
         inMesh = new Uint8Array(nOuter);
         for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
         for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;
@@ -932,25 +955,29 @@ export function buildShell(skeleton, opts) {
         wallOf = new Float64Array(nOuter).fill(-1);
         wallNowOf = new Float64Array(nOuter);
         stamp = new Uint32Array(nOuter);
+        outOf = new Uint8Array(nOuter);
+        outStamp = new Uint32Array(nOuter);
       }
+      before = verts.slice(baseI, baseI + nOuter);
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
-      // Take back the halvings that leave too little wall. A point that was
-      // already closer than the floor may stay as close, not come closer.
-      // A point between two corners moves with both, so taking one corner's
-      // halving back moves the other's points: those are measured again.
+      // Take back the halvings that leave too little wall, or that take a
+      // point out through the outer surface. A point that was already
+      // closer than the floor may stay as close, not come closer. A point
+      // between two corners moves with both, so taking one corner's
+      // halving back moves the other's points: those are checked again.
       // Then take back those that leave the inner rounding a triangle too
-      // small to hold, and measure again what that moved. Those corners
-      // keep the size they had, and their faces are reported with the rest
-      // if they still do not fit.
+      // small to hold, and check again what that moved. Those corners keep
+      // the size they had, and their faces are reported with the rest if
+      // they still do not fit.
       let halved = [...tight];
       for (;;) {
         round++;
         const thin = halved.filter((corner) => moving[corner].some((i) => {
           if (!inMesh[i]) return false;
           const wall = wallNow(i);
-          return wall < floorMm && wall < wallBefore(i) - 1e-9;
+          return (wall < floorMm && wall < wallBefore(i) - 1e-9) || cameOut(i);
         }));
         const back = thin.length ? thin : [...collapsedBy(new Set(halved))];
         if (back.length === 0) break;
@@ -980,7 +1007,7 @@ export function buildShell(skeleton, opts) {
         for (const i of moving[corner]) {
           if (!inMesh[i] || stamp[i] === round) continue;
           stamp[i] = round;
-          drawnInWallMm = wallAt(verts[baseI + i], Math.min(drawnInWallMm, wallMm));
+          drawnInWallMm = outer.distance(verts[baseI + i], Math.min(drawnInWallMm, wallMm));
         }
       }
     }

@@ -845,6 +845,35 @@ describe("wallMode", () => {
     assert.ok(selfIntersections(held.mesh, 50).length < 50);
   });
 
+  it("does not draw the inner rounding out through the outside", () => {
+    // Where the rounding is several times the wall, one halving can carry
+    // an inner point right through the outer surface and leave it more
+    // than half the wall outside, which is as far from the surface as a
+    // point that kept its wall. On this spiked shape with Smooth 100 and a
+    // 0.8 mm wall that put 1,873 of 18,974 inner points outside, up to
+    // 1.3 mm, and the shell crossed itself in over 400 places. Those
+    // halvings are taken back as well: six more faces are named in the
+    // warning, and nothing crosses.
+    const r = compile({
+      base: "octahedron", seed: 467, dual: true, spike: 1, jitter: 8, jitterMode: "both", points: 12,
+      wallMm: 0.8, roundingMm: 1.5, borderFraction: 0.36, edgeDiv: 4, soften: 100, wallMode: "even",
+    });
+    assert.equal(r.validation.ok, true);
+    const note = r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
+    assert.match(note?.message ?? "", /^22 of 36 faces could not be fitted/);
+    assert.deepEqual(selfIntersections(r.mesh, 5), []);
+    assert.deepEqual(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 5), []);
+    // A random shape with Smooth 100 and a 1 mm wall, where no face is
+    // left unfitted either way: 79 of its 6,963 inner points stood up to
+    // 2.1 mm outside and it crossed in 194 places. It crosses in 12.
+    const other = compile({
+      base: "random", seed: 4022, points: 12, wallMm: 1, roundingMm: 0, borderFraction: 0.36,
+      edgeDiv: 4, soften: 100, wallMode: "even",
+    });
+    assert.ok(!other.validation.warnings.some((w) => /could not be fitted/.test(w.message)));
+    assert.ok(selfIntersections(other.mesh, 50).length < 20);
+  });
+
   it("reports the wall that drawing the inner rounding in leaves", () => {
     // Truncate leaves this cube small faces whose inner rounding is drawn
     // in. The outer rounding stays, so the wall behind those corners is
