@@ -382,7 +382,10 @@ hexagon cells a Dual produces, and as a perforated ball on triangles.
 a radius in millimetres; a face whose opening cannot fit the requested radius
 clamps it locally, and the applied range is reported. The slider's ceiling
 is the room of the face with the least, among the faces wide enough for an
-opening. On a sliver face a
+opening: on the outer face, which the skeleton and the border tell, and
+at the inner end, where the built shell says which faces it closed
+(further down). Where no shell is built, as for a state that is refused,
+a face too narrow at its inner end still counts. On a sliver face a
 fillet near the largest that fits pulls the opening off the face centroid
 the opening is laid out around. Where that would put the centroid outside
 the opening, or within 0.1 mm of its rim, the face keeps its unfilleted
@@ -410,9 +413,11 @@ A face with no room for its opening stays closed, reported as a warning
 with the count, split by cause where both occur: too thin for an opening
 (under Through sides, too small to cut through), or no room for one
 inside its rounded edges (less rounding opens those again). The first is
-a face whose opening would be under 0.2 mm across
+a face whose opening would be under 0.2 mm across on the outer face
 (twice the centroid's distance to its nearest edge, scaled by 1 − border;
 for an ellipse also its own minor axis, which can be shorter).
+Under Even walls with Tapered sides the opening is held to the floor
+where it meets the inner surface too (further down).
 Through sides are held to the same measure, and also to the opening they
 cut, sampled at a few angles (which alone can read a narrow opening a few
 percent wide).
@@ -454,11 +459,56 @@ the inner outline's own mean point, or from the middle of that outline's
 own such part, by the same tests. Where none of these serves, the fan
 starts at the first of them all the same, and the face is counted in the
 warning below. In the 1,200 states of the sweeps below, the third point
-changes 19: each names fewer faces in the warning (450 in all, from 611),
-nine cross in fewer places, two of them nowhere, and none in more. Among
-the 9,000 further states it changes 342: 341 name fewer faces, 100 cross
+changes 23: each names fewer faces in the warning (444 in all, from 611),
+ten cross in fewer places, three of them nowhere, and none in more. Among
+the 9,000 further states it changes 361: 360 name fewer faces, 106 cross
 in fewer places, five of them nowhere, and six that already crossed in
 five places or more cross in one to nine more.
+
+Under Even walls with Tapered sides the 0.2 mm floor is held at both ends
+of an opening. Each point of the rim is carried to the inner face by its
+own blend of the corners' moves, so under a thick wall the two sides of a
+small opening lean towards each other, and one that passes the floor on
+the outer face can meet the inner surface a few hundredths of a millimetre
+wide: the slot described above. The inner rim is measured as it is built,
+across its own centroid (twice the centroid's least distance to the rim,
+segment by segment), because the inner face has moved off the point the
+outer rim is laid out around. A face under the floor there stays closed
+and is counted with the faces too thin for an opening; under a thinner
+wall it can open again. A face under Straight sides that keeps Tapered
+ones (below) is held to it as well. The inner rim is known only once the
+inner faces are fitted, and the fit has taken the face as open by then:
+what it found of the face's band is dropped with the band, and the closed
+face is fanned and reported as any other.
+
+In the 1,200 states of the sweeps below, none of which has Through sides,
+this closes 41 faces on 17 of the states that build, and among the 9,000
+further states 214 on 84. Their openings were down to 0.05 and 0.04 mm
+across at the inner end and at most 0.8 and 1.3 mm at the outer, both
+across the rim's own centroid. Of the 531 thousand inner rims held
+against the floor in those states, the nearest is 0.00005 mm from it.
+With those faces open, 74 of the 101 states crossed somewhere and 35 on
+such a face, each of the 35 with the warning below. Closed, 29 of the 35
+cross in fewer places, one of them nowhere, and none of the 101 in more;
+the warning names fewer faces on 40 of them, on five of those none. The
+Fillet slider's ceiling leaves these faces out, as it leaves out a face
+too thin on the outer face. On 37 of the 101 states one of them had the
+least room, and the ceiling now goes by the faces left: it is 1.3 times
+as high at the median and 4.3 times at most, was at most 0.29 mm on those
+states and is at most 0.43 mm. No mesh, warning or other limit changes
+with it.
+
+Elsewhere the floor is held on the outer face only, and an opening can be
+narrower where it meets the inner surface: under Scaled walls the inner
+rim is the outer one scaled by `s`, and Straight sides clip it to an inset
+of the inner face. (A Through cutter is as wide at the inner end as at the
+outer.) Of the 141,178 openings on the sweep's 1,037 states built with
+openings, 221 are under 0.2 mm across at the inner end, on 16 states, down
+to 0.05 mm: 127 under Scaled walls with Tapered sides (13 states) and 94
+with Straight sides (3). Their outer ends are up to 1.4 mm across. Two of
+those 16 states cross, neither on such a face. No outer rim is under the
+floor on any state: the narrowest, measured as the floor measures it, is
+0.20004 mm.
 
 **Sides** (`openingAxis`) sets the direction of the opening wall through the
 shell. Under **Tapered** (`center`, default) each inner opening point is its
@@ -688,11 +738,38 @@ the surfaces in the states below, 3,557 are held as lines. The 34 of them
 on states that build are 0.00000000000006 mm high at most, which is the
 rounding of their corners' places, and the rest are on states that fail
 to build. No way asked about passes within a billionth of the length of
-one, so no state is built differently.) A way that still
-cannot be counted has an end within a billionth of a triangle's size of
-the shared side itself, and counts as leaving: of the 40 million ways
-asked about in the states below, 28 pass through a rim and none is left
-uncounted. A halving that brings a point within half the wall of the
+one, so no state is built differently.)
+On which hand a way passes each of a triangle's three sides is told by a
+sum of its own for each side, which does not need the triangle's normal,
+and whether the way reaches the triangle's plane between its ends by the
+heights of its ends over it. Each sum's rounding is bounded by the sizes
+it is summed from, and a way with a sum within that bound of the value
+that decides is gone round, like one through a rim. (The sides used to be
+told from the place where the way meets the plane, worked out from the
+normal, and a thin triangle's normal is a difference of products that
+nearly cancel. Tried against arithmetic without rounding on 589,522 ways
+at triangles turned and moved off the axes, that test put a way through a
+triangle's middle beside it, or one beside it through it, from a triangle
+a ten-millionth as high as it is long on: of the ways that pass clear of
+the sides and of their own ends by a hundredth, and not along the plane,
+0.5% down to a hundred-millionth, 11% down to a billionth, and a third to
+nearly half below that. The sums answer none of the ways wrongly. They go
+round 1% of those clear ways on triangles down to a hundred-millionth as
+high as long, 4% down to a billionth, 7% down to a ten-billionth and up to
+a fifth below, where a sum's rounding is as large as what it has to tell,
+and 0.2% or fewer on fatter ones. Of the 186 million triangles of the
+surfaces in the states below, 105 are under a ten-millionth as high as
+they are long without being held as lines, on 16 states, 12 of which fail
+to build. On the 78 million pairs of a way and a triangle asked about
+there, the two tests answer the same but for three, on two states: a way
+along a triangle's plane, which the old test could not tell from one
+through the triangle, passes beside it. No state is built differently.)
+A way that still cannot be counted has an end within a billionth of a
+triangle's size of the shared side itself, or on a triangle as near its
+plane as the sums can tell, and counts as leaving: of the 40 million ways
+asked about in the states below, 26 are gone round and none is left
+uncounted.
+A halving that brings a point within half the wall of the
 outer surface, or out through it, is taken back, and the corner keeps the
 size it had from then on. A point that was already that close may stay,
 not come closer, and one that already stood outside may stay there.
@@ -704,8 +781,9 @@ back leaves folded go on to the second layout and the warning below. The
 thinnest wall measured at the corners that stay drawn in is the lower end
 of the reported wall range, which is otherwise the range the corners'
 moves give: the wall behind a rounding is measured only there. In a sweep
-of 1,200 random states it is thinner than the wall
-asked for on 82, and under three quarters of it on 14.
+of 1,200 random states it is over 1% thinner than the wall asked for on
+82, and under three quarters of it on 14. The status line rounds the
+range to 0.1 mm, and shows a thinner wall on 70.
 
 Neither the half nor the reported range is a floor on the wall. The half
 is what a halving must leave at the points it moves, and the range is
@@ -716,7 +794,7 @@ measured for this: from every point of the inner rounding to the outer
 surface and of the outer rounding to the inner, and from the middle of
 every side and triangle of each surface to the other, an opening counted
 as closed. Of the sweep's 715 states with Even walls, a rounded outline and
-no Through sides, 671 do not pass through themselves. On those the wall is
+no Through sides, 672 do not pass through themselves. On those the wall is
 thinner than the reported one by over 5% of the wall on 54 (13 with a
 corner drawn in), by over 20% on 20, and under half the wall asked on 5,
 all five with Smooth, none with a corner drawn in, and at worst 0.2 mm of
@@ -728,7 +806,7 @@ the wall on 2,774 and by over 20% on 1,806, and under half the wall asked
 on 1,117, of which 314 have a corner drawn in and 14 report less than
 half. Without Smooth it is under half on 9 of 184 with Rounding up to
 twice the wall, and on 121 of 610 with over four times. The points of the
-inner rounding are where the wall is thinnest. On the sweep's 671, none of
+inner rounding are where the wall is thinnest. On the sweep's 672, none of
 the other three measures finds it over 0.02 mm thinner; among the 5,876,
 they find it thinner by over 5% of the wall on 56, by 0.2 mm at most.
 Measuring
@@ -775,15 +853,15 @@ named, Smooth first. Where no strip is built at all (under Subdivide,
 Smooth shapes the form and only Rounding sets strips) it names what is
 on, Rounding before Smooth, and neither when neither is on.
 
-In that sweep and the 9,000 states, 1,271 carry the warning. Halving the
-wall lowered the count on 875 of the 1,108 where a thinner wall is
-advised, and on none of the 157 Even-wall states whose faces all failed on
-their outer outline. Halving Smooth lowered it on 361 of the 480 where
+In that sweep and the 9,000 states, 1,266 carry the warning. Halving the
+wall lowered the count on 869 of the 1,102 where a thinner wall is
+advised, and on none of the 158 Even-wall states whose faces all failed on
+their outer outline. Halving Smooth lowered it on 362 of the 480 where
 Smooth alone is named; 291 of those have Rounding on as well, and neither
 halving it nor turning it off lowered the count on any of them. Where
-both are named (442), halving Smooth lowered it on 321 and halving
+both are named (440), halving Smooth lowered it on 319 and halving
 Rounding on 68. Where Rounding alone is named, halving it lowered the
-count on 178 of 348, and turning it off on 345.
+count on 178 of 345, and turning it off on 342.
 
 A corner cap is a fan of rings swept from the cap's loop toward an apex
 along directions out of the corner sphere's centre X, so the apex must lie

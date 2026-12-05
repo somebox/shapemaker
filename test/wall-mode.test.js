@@ -18,6 +18,7 @@ import { radialSample } from "../src/geom/annulus.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import {
   bandFaults, buildShell, fanPoint, filletSegmentsFor, insetFillet, kernelPoint, rimClearance,
+  ringWidth,
 } from "../src/solid/shell.js";
 import { selfIntersections } from "./self-intersect.js";
 
@@ -455,6 +456,42 @@ describe("wallMode", () => {
     const plain = compile({ wallMode: "even" });
     assert.ok(plain.metrics.faceMetrics.every((f) => f.openingMinDiameterMm > 0));
     assert.ok(!plain.validation.warnings.some((w) => /stay closed/.test(w.message)));
+  });
+
+  it("keeps an opening closed that would be too narrow at its inner end", () => {
+    // Face 190 of this shape is a sliver whose opening is 0.42 mm across
+    // on the outer face, over the floor. Under a 1.4 mm Even wall its two
+    // sides lean towards each other and met the inner surface 0.05 mm
+    // apart: the shell crossed there in four places.
+    const state = {
+      base: "rhombicenneaconta", seed: 2611, jitter: 20, jitterMode: "radial", spike: 1,
+      wallMm: 1.4, roundingMm: 1.5, borderFraction: 0.36, filletMm: 4.5, edgeDiv: 4,
+      wallMode: "even",
+    };
+    const closed = (r) =>
+      r.metrics.faceMetrics.filter((f) => f.openingMinDiameterMm === 0).map((f) => f.faceIndex);
+    const warning = (r, re) => r.validation.warnings.find((w) => re.test(w.message))?.message;
+    const r = compile(state);
+    assert.equal(r.validation.ok, true);
+    // Faces 74 and 76 are under the floor on the outer face.
+    assert.deepEqual(closed(r), [74, 76, 190]);
+    assert.deepEqual(selfIntersections(r.mesh, 5), []);
+    assert.equal(
+      warning(r, /stay closed/), "3 of 462 faces are too thin for an opening and stay closed",
+    );
+    // No layout held the face's inner opening, and it was counted among
+    // the faces that could not be fitted: 17 with it. Closed, it has no
+    // inner opening to fit.
+    assert.match(warning(r, /could not be fitted/), /^16 of 462 faces /);
+    // Half the wall leaves the inner end 0.26 mm across, and the face opens.
+    const thin = compile({ ...state, wallMm: 0.7 });
+    assert.deepEqual(closed(thin), [74, 76]);
+    // Scaled walls carry both sides in along rays from the origin, which
+    // do not meet: the inner end is 0.44 mm across, and stays open.
+    assert.deepEqual(closed(compile({ ...state, wallMode: "scaled" })), [74, 76]);
+    // Under Straight sides this face keeps Tapered ones (no straight hole
+    // fits its inner face), and is held to the floor as they are.
+    assert.deepEqual(closed(compile({ ...state, openingAxis: "normal" })), [74, 76, 190]);
   });
 
   it("says why faces stay closed: too thin, or no room inside their rounded edges", () => {
@@ -1137,6 +1174,45 @@ describe("bandFaults", () => {
   it("checks a fan from one point", () => {
     assert.deepEqual(bandFaults(square(2), [0, 0], true), []);
     assert.deepEqual(bandFaults(square(2), [5, 0], true), [1]);
+  });
+});
+
+describe("ringWidth", () => {
+  // A ring in a tilted plane, away from the origin: the measure is of the
+  // ring itself, wherever it lies.
+  const u = unit([1, 2, 2]), w = unit([2, 1, -2]);
+  const at = ([x, y]) => [0, 1, 2].map((a) => [30, -20, 10][a] + x * u[a] + y * w[a]);
+  const close = (got, want) => assert.ok(Math.abs(got - want) < 1e-9, `${got} for ${want}`);
+
+  it("is a slot's width, not its length", () => {
+    close(ringWidth([[-5, -0.05], [5, -0.05], [5, 0.05], [-5, 0.05]].map(at)), 0.1);
+    // Whichever way the ring winds, and wherever it starts.
+    close(ringWidth([[5, 0.05], [5, -0.05], [-5, -0.05], [-5, 0.05]].map(at)), 0.1);
+  });
+
+  it("is measured to the segments between the points, not to the points", () => {
+    // The same slot with points along its long sides only at the ends: the
+    // nearest point is 5 mm from the middle, the nearest side 0.05.
+    const ring = [[-5, -0.05], [5, -0.05], [5, 0.05], [-5, 0.05]].map(at);
+    assert.ok(Math.min(...ring.map((p) => Math.hypot(...p.map((x, a) => x - at([0, 0])[a])))) > 5);
+    close(ringWidth(ring), 0.1);
+  });
+
+  it("is measured across the ring's centroid, not its mean point", () => {
+    // A triangle's centroid is a third of the way up from each side: here
+    // 3 mm from the two short sides and 3 / √2 from the long one. Points
+    // crowded at one end pull the mean point there, not the centroid.
+    const tri = [[0, 0], [9, 0], [0, 9]];
+    close(ringWidth(tri.map(at)), 3 * Math.SQRT2);
+    const crowded = [[0, 0], [3, 0], [6, 0], [8, 0], [8.5, 0], [9, 0], [0, 9]];
+    close(ringWidth(crowded.map(at)), 3 * Math.SQRT2);
+  });
+
+  it("is 0 for a ring with no area", () => {
+    assert.equal(ringWidth([[0, 0, 0], [4, 0, 0], [9, 0, 0]]), 0);
+    assert.equal(ringWidth([at([1, 1]), at([1, 1]), at([1, 1])]), 0);
+    // Points on a line across the axes are on it to rounding only.
+    assert.ok(ringWidth([[0, 0], [4, 0], [9, 0]].map(at)) < 1e-12);
   });
 });
 

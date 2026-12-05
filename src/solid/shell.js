@@ -1095,6 +1095,12 @@ export function buildShell(skeleton, opts) {
   let closedFaces = 0;
   /** Those of them the rounded outline, not a narrow opening, keeps closed. */
   let closedByRounding = 0;
+  /**
+   * Those of them closed for an opening under the floor at its inner end,
+   * by face index. No limit worked out before the build knows of them.
+   * @type {number[]}
+   */
+  const closedAtInnerEnd = [];
   let throughBreakOutFaces = 0;
   let innerPolys = null, outerPolys = null;
 
@@ -1215,6 +1221,18 @@ export function buildShell(skeleton, opts) {
       closeFace();
       continue;
     }
+    /** What is reported of a face that stays closed. */
+    const closedMetrics = () => ({
+      faceIndex: fi,
+      sides: ring.length,
+      borderMinMm,
+      borderMaxMm,
+      filletUsedMm: 0,
+      roundingUsedMm: 0,
+      openingMinDiameterMm: 0,
+      axisTiltDeg: 0,
+      axisCentre: false,
+    });
 
     const lay = layouts[fi] ?? layoutFace(fi, BOr);
     layouts[fi] = undefined;
@@ -1227,17 +1245,7 @@ export function buildShell(skeleton, opts) {
         closedFaces++;
         if (lay.closed === "rounding") closedByRounding++;
       }
-      faceMetrics.push({
-        faceIndex: fi,
-        sides: ring.length,
-        borderMinMm,
-        borderMaxMm,
-        filletUsedMm: 0,
-        roundingUsedMm: 0,
-        openingMinDiameterMm: 0,
-        axisTiltDeg: 0,
-        axisCentre: false,
-      });
+      faceMetrics.push(closedMetrics());
       continue;
     }
     const { B2x, B2y, ang, rad, ooPts } = lay;
@@ -1513,11 +1521,36 @@ export function buildShell(skeleton, opts) {
         return [dx * ux + dy * uy + dz * uz, dx * wx + dy * wy + dz * wz];
       };
       const B = BOr.map((v) => proj(verts[v + baseI]));
+      let held = true;
       if (bandFaults(B, oiPts.map(proj), false, lay.turn).length) {
         const radial = alongInnerRays(fi, BOr, skel2d, lay);
         if (bandFaults(B, radial.map(proj), false, lay.turn).length === 0) oiPts = radial;
-        else unfit.add(fi);
+        else held = false;
       }
+      // The floor again, on the rim built at the inner end. Each point of
+      // the opening is carried in by its own blend of the corner offsets,
+      // so under a thick wall the two sides of a small opening lean
+      // towards each other: one that passed the floor on the outer face
+      // can end a few hundredths of a millimetre wide, and its walls then
+      // cross. It is measured across the rim's own centroid, since the
+      // inner face has moved off the point the outer rim is laid out
+      // around. Such a face stays closed, like one under the floor on the
+      // outer face. The rim is known only here, with the inner faces
+      // fitted: the fit took the face as open, and what it reported of
+      // the band is dropped with the band (`closeFace` reports its own
+      // fans). Straight sides and Scaled walls are not held to it. A
+      // straight rim is clipped to an inset of the inner face, and Scaled
+      // sides follow rays from the origin, which do not meet: in the
+      // sweeps no shell crosses on such a face.
+      if (ringWidth(oiPts) < OPENING_MIN_MM) {
+        unfit.delete(fi);
+        closeFace();
+        closedFaces++;
+        closedAtInnerEnd.push(fi);
+        faceMetrics.push(closedMetrics());
+        continue;
+      }
+      if (!held) unfit.add(fi);
     } else if (folded.has(fi)) {
       // Straight sides have their own layout, which is not checked again:
       // a band that folded against the Centre opening stays reported.
@@ -1871,6 +1904,9 @@ export function buildShell(skeleton, opts) {
       closedFaces: openings && !through ? closedFaces : null,
       // Those of them closed by their rounded outline, not a narrow opening.
       closedByRoundingFaces: openings && !through ? closedByRounding : null,
+      // Those of them closed for an opening under the floor at its inner
+      // end, by face index: the Fillet ceiling leaves them out.
+      closedAtInnerEnd,
       // Faces a repair could not fit; they may pass through their neighbours.
       unfitFaces: unfit.size,
       // Those of them that failed on their outer outline, and which of
@@ -2080,6 +2116,43 @@ export function rimClearance(rad, ang) {
     ay = by;
   }
   return least;
+}
+
+/**
+ * How wide a ring of points in space is across its own centroid: twice the
+ * least distance from there to the ring as it is emitted, straight
+ * segments between its points. The centroid is that of the fan from the
+ * ring's mean point, each triangle weighed by its area whichever way it
+ * winds. 0 for a ring with no area. Exported for tests.
+ * @param {number[][]} P
+ * @returns {number}
+ */
+export function ringWidth(P) {
+  const n = P.length;
+  const mean = [0, 0, 0];
+  for (const p of P) for (let a = 0; a < 3; a++) mean[a] += p[a] / n;
+  let area2 = 0;
+  const c = [0, 0, 0];
+  for (let k = 0; k < n; k++) {
+    const p = P[k], q = P[(k + 1) % n];
+    const ux = p[0] - mean[0], uy = p[1] - mean[1], uz = p[2] - mean[2];
+    const vx = q[0] - mean[0], vy = q[1] - mean[1], vz = q[2] - mean[2];
+    const w = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    area2 += w;
+    for (let a = 0; a < 3; a++) c[a] += (w * (mean[a] + p[a] + q[a])) / 3;
+  }
+  if (!(area2 > 0)) return 0;
+  for (let a = 0; a < 3; a++) c[a] /= area2;
+  let least = Infinity;
+  for (let k = 0; k < n; k++) {
+    const p = P[k], q = P[(k + 1) % n];
+    const ex = q[0] - p[0], ey = q[1] - p[1], ez = q[2] - p[2];
+    const rx = c[0] - p[0], ry = c[1] - p[1], rz = c[2] - p[2];
+    const len2 = ex * ex + ey * ey + ez * ez;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (rx * ex + ry * ey + rz * ez) / len2)) : 0;
+    least = Math.min(least, Math.hypot(rx - t * ex, ry - t * ey, rz - t * ez));
+  }
+  return 2 * least;
 }
 
 /** Twice the signed area of a flat ring of [x, y] points. */
