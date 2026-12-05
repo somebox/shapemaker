@@ -681,6 +681,86 @@ describe("outerSurface: leftBy", () => {
     });
   }
 
+  for (const [name, turn] of [["", (p) => p], [", turned off the axes", turnedCube.turn], [", turned and moved away", awayAndTurned]]) {
+    it(`is a way out through a triangle too thin for its normal to say where${name}`, () => {
+      // One triangle 20 mm long, facing up, on its own. At a ten-billionth
+      // of a millimetre high its normal is a sum of products that nearly
+      // cancel, and points the right way to a hundred-thousandth of a
+      // radian only: the place where a way meets its plane, worked out
+      // from that normal, can lie anywhere. Which side of each of its
+      // sides the way passes does not need the normal.
+      for (const h of [1e-6, 1e-8, 1e-9, 1e-10, 3e-11]) {
+        const corners = [[0, 0, 0], [20, 0, 0], [7, h, 0]].map(turn);
+        const { leftBy } = outerSurface(corners, { quads: [], tris: [[0, 1, 2, 0]], faceRings: new Map() }, []);
+        for (const [x, share] of [[10, 0.2], [10, 0.5], [3, 0.2], [7, 0.5], [15, 0.1], [15, 0.9]]) {
+          // Through the triangle at x, at that share of its height there.
+          const y = share * (x <= 7 ? (h * x) / 7 : (h * (20 - x)) / 13);
+          for (const reach of [0.01, 1]) {
+            const under = turn([x, y, -reach]), over = turn([x, y, reach]);
+            assert.equal(leftBy(under, over), true, `h ${h}, up at ${x}, ${share} of the height, by ${reach}`);
+            assert.equal(leftBy(over, under), false, `h ${h}, down at ${x}, ${share} of the height, by ${reach}`);
+          }
+          // At a slant, along the triangle's length and across it.
+          assert.equal(leftBy(turn([x - 1, y, -0.5]), turn([x + 1, y, 0.5])), true, `h ${h}, slanted along at ${x}`);
+          assert.equal(leftBy(turn([x, y - 0.5, -0.5]), turn([x, y + 0.5, 0.5])), true, `h ${h}, slanted across at ${x}`);
+          assert.equal(leftBy(turn([x, y + 0.5, 0.5]), turn([x, y - 0.5, -0.5])), false, `h ${h}, slanted back at ${x}`);
+        }
+        // Past it: beside its long side, over its top, and beyond its ends.
+        for (const [x, y] of [[10, -1e-3], [10, h + 1e-3], [-1e-3, 0], [20.001, 0]]) {
+          assert.equal(leftBy(turn([x, y, -0.01]), turn([x, y, 0.01])), false, `h ${h}, past it at ${x}, ${y}`);
+        }
+      }
+    });
+
+    it(`tells in from out of a closed shell with such a triangle in its lid${name}`, () => {
+      // A pyramid on its point: a lid 20 mm square in the plane z = 0, the
+      // shell under it. Across the lid's middle lies a triangle 20 mm long
+      // and h high. A way through it whose sums cannot tell is gone round,
+      // through the triangles beside it.
+      for (const h of [1e-8, 1e-10, 3e-11, 5e-12]) {
+        const points = [
+          [0, 0, 0], [20, 0, 0], [20, 10, 0], [20, 20, 0], [0, 20, 0], [0, 10, 0], // the lid's outline
+          [7, 10 + h, 0], // the thin triangle's third corner
+          [10, 10, -10], // the point the pyramid stands on
+        ].map(turn);
+        const lid = [[0, 1, 2], [0, 2, 5], [5, 2, 6], [5, 6, 4], [6, 2, 3], [6, 3, 4]];
+        const sides = [0, 1, 2, 3, 4, 5].map((k) => [(k + 1) % 6, k, 7]);
+        const { leftBy } = outerSurface(points, { quads: [], tris: [...lid, ...sides].map((t) => [...t, 0]), faceRings: new Map() }, []);
+        const top = (x) => h * (x <= 7 ? x / 7 : (20 - x) / 13);
+        const places = [];
+        // In the thin triangle, on its two long sides, and just beside them.
+        for (const x of [3, 7, 10, 16]) for (const share of [0.2, 0.5, 0.8, 0, 1]) places.push([x, 10 + share * top(x)]);
+        places.push([10, 10 - 1e-6], [10, 10 + h + 1e-6], [5, 5], [12, 17]);
+        for (const [x, y] of places) {
+          for (const reach of [1, 0.01, 1e-4]) {
+            const inside = turn([x, y, -reach]), outside = turn([x, y, reach]);
+            const at = `h ${h}, at ${x}, ${y - 10} from the lid's middle, by ${reach}`;
+            assert.equal(leftBy(inside, outside), true, `out: ${at}`);
+            assert.equal(leftBy(outside, inside), false, `in: ${at}`);
+            // Short of the lid, and from over it to further over it.
+            assert.equal(leftBy(inside, turn([x, y, -reach / 10])), false, `short: ${at}`);
+            assert.equal(leftBy(outside, turn([x, y, 2 * reach])), false, `over: ${at}`);
+          }
+          // At a slant along the thin triangle, and nearly along the lid.
+          assert.equal(leftBy(turn([x - 1, y, -0.5]), turn([x + 1, y, 0.5])), true, `h ${h}, slanted at ${x}, ${y}`);
+          assert.equal(leftBy(turn([x - 2, y, -1e-5]), turn([x + 2, y, 1e-5])), true, `h ${h}, nearly along the lid at ${x}, ${y}`);
+          assert.equal(leftBy(turn([x + 2, y, 1e-5]), turn([x - 2, y, -1e-5])), false, `h ${h}, nearly along the lid and in at ${x}, ${y}`);
+        }
+      }
+    });
+  }
+
+  it("is a way out where it cannot be told, with its end on a face itself", () => {
+    const { leftBy } = outerSurface(verts, rounding, frames);
+    // On which side of the face the way ends is within the sums' rounding.
+    for (const from of [[5, 4, -1], [5, 4, 1], [3, 2, -1], [3, 2, 1]]) assert.equal(leftBy(from, [5, 4, 0]), true, `from ${from}`);
+    // Clear of the face by a billionth of a millimetre it is told.
+    assert.equal(leftBy([5, 4, -1], [5, 4, -1e-9]), false);
+    assert.equal(leftBy([5, 4, -1], [5, 4, 1e-9]), true);
+    assert.equal(leftBy([5, 4, 1], [5, 4, 1e-9]), false);
+    assert.equal(leftBy([5, 4, 1], [5, 4, -1e-9]), false);
+  });
+
   it("agrees with a search of every triangle on a large surface", () => {
     const { ball, quads, point } = noisyBall();
     const surface = outerSurface(ball, { quads, tris: [], faceRings: new Map() }, []);

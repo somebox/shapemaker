@@ -672,11 +672,38 @@ the surfaces in the states below, 3,557 are held as lines. The 34 of them
 on states that build are 0.00000000000006 mm high at most, which is the
 rounding of their corners' places, and the rest are on states that fail
 to build. No way asked about passes within a billionth of the length of
-one, so no state is built differently.) A way that still
-cannot be counted has an end within a billionth of a triangle's size of
-the shared side itself, and counts as leaving: of the 40 million ways
-asked about in the states below, 28 pass through a rim and none is left
-uncounted. A halving that brings a point within half the wall of the
+one, so no state is built differently.)
+On which hand a way passes each of a triangle's three sides is told by a
+sum of its own for each side, which does not need the triangle's normal,
+and whether the way reaches the triangle's plane between its ends by the
+heights of its ends over it. Each sum's rounding is bounded by the sizes
+it is summed from, and a way with a sum within that bound of the value
+that decides is gone round, like one through a rim. (The sides used to be
+told from the place where the way meets the plane, worked out from the
+normal, and a thin triangle's normal is a difference of products that
+nearly cancel. Tried against arithmetic without rounding on 589,522 ways
+at triangles turned and moved off the axes, that test put a way through a
+triangle's middle beside it, or one beside it through it, from a triangle
+a ten-millionth as high as it is long on: of the ways that pass clear of
+the sides and of their own ends by a hundredth, and not along the plane,
+0.5% down to a hundred-millionth, 11% down to a billionth, and a third to
+nearly half below that. The sums answer none of the ways wrongly. They go
+round 1% of those clear ways on triangles down to a hundred-millionth as
+high as long, 4% down to a billionth, 7% down to a ten-billionth and up to
+a fifth below, where a sum's rounding is as large as what it has to tell,
+and 0.2% or fewer on fatter ones. Of the 186 million triangles of the
+surfaces in the states below, 105 are under a ten-millionth as high as
+they are long without being held as lines, on 16 states, 12 of which fail
+to build. On the 78 million pairs of a way and a triangle asked about
+there, the two tests answer the same but for three, on two states: a way
+along a triangle's plane, which the old test could not tell from one
+through the triangle, passes beside it. No state is built differently.)
+A way that still cannot be counted has an end within a billionth of a
+triangle's size of the shared side itself, or on a triangle as near its
+plane as the sums can tell, and counts as leaving: of the 40 million ways
+asked about in the states below, 26 are gone round and none is left
+uncounted.
+A halving that brings a point within half the wall of the
 outer surface, or out through it, is taken back, and the corner keeps the
 size it had from then on. A point that was already that close may stay,
 not come closer, and one that already stood outside may stay there.

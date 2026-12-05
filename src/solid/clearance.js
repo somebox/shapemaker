@@ -45,8 +45,21 @@ const SLIVER = 1e-12;
  */
 const THIN = 1e-3;
 
-/** passage()'s answer where a way passes through a triangle's rim or runs in its plane. */
+/**
+ * passage()'s answer where a way passes through a triangle's rim, runs in
+ * its plane, or the sums cannot tell.
+ */
 const UNSURE = 2;
+
+/**
+ * A sum of three products of three numbers each (a way, a side of a
+ * triangle, a point's place from a corner: differences of positions) is
+ * right to under this share of the same sum taken over the products'
+ * sizes. Each number is rounded once, and seven roundings follow one
+ * another on the way to the sum, each by one part in 2^53:
+ * 0.00000000000000078.
+ */
+const ROUNDING = 1e-15;
 
 /**
  * A way that passes through a rim is gone round: from its start this
@@ -225,13 +238,30 @@ function passesLine(a, d, d2, T, o) {
  * How the way from a by d passes the triangle whose corners are the nine
  * numbers at T[o]: 1 out through it, the way its normal points (off the
  * side its corners run counter-clockwise on), -1 in through it, 0 not at
- * all, or UNSURE. `N[n]` holds the normal and its length squared, which
- * is 0 for a triangle held as a line. That one is all rim: it can still
- * have some height, which the rims of the triangles beside it need not
- * reach across. A way within RIM of its length of it is UNSURE, and no
- * other passes through it.
+ * all, or UNSURE. `N[n]` holds the normal, its length squared, which is 0
+ * for a triangle held as a line, and the sizes its three numbers were
+ * summed from. A triangle held as a line is all rim: it can still have
+ * some height, which the rims of the triangles beside it need not reach
+ * across. A way within RIM of its length of it is UNSURE, and no other
+ * passes through it.
  * `jointA` and `jointB` say that the way's start and its end are joints
  * of a way round, where it is UNSURE which leg a passage belongs to.
+ *
+ * On which hand the way passes each of the triangle's sides is the sign
+ * of one sum: the way, times that side crossed with the start's place
+ * from a corner on it. Each is right to ROUNDING of the sizes it is summed
+ * from, however thin the triangle. (The place where the way meets the
+ * plane, worked out from the normal, is not: a thin triangle's normal is
+ * a difference of products that nearly cancel. On one a hundred-millionth
+ * as high as it is long or thinner, that place can come out beside the
+ * triangle for a way through its middle.) Whether the way reaches the
+ * plane between its ends is the sign of the start's height over the plane
+ * and of the end's. That height's rounding grows with the start's
+ * distance from the triangle over the triangle's height: under a triangle
+ * 20 mm long and a ten-billionth of a millimetre high it is some
+ * thousandths of a millimetre. A sum within its rounding of the value
+ * that decides is UNSURE, as a way through the rim is: so is a way with an
+ * end on the triangle, where that end's height has any rounding at all.
  */
 function passage(a, d, d2, T, o, N, n, jointA, jointB) {
   const nx = N[n], ny = N[n + 1], nz = N[n + 2], n2 = N[n + 3];
@@ -239,23 +269,66 @@ function passage(a, d, d2, T, o, N, n, jointA, jointB) {
   const sx = a[0] - T[o], sy = a[1] - T[o + 1], sz = a[2] - T[o + 2];
   const climb = d[0] * nx + d[1] * ny + d[2] * nz; // over the plane, by the way's end
   const height = sx * nx + sy * ny + sz * nz; // over the plane, at its start
+  const mx = N[n + 4], my = N[n + 5], mz = N[n + 6];
+  const climbOff = ROUNDING * (Math.abs(d[0]) * mx + Math.abs(d[1]) * my + Math.abs(d[2]) * mz);
+  const heightOff = ROUNDING * (Math.abs(sx) * mx + Math.abs(sy) * my + Math.abs(sz) * mz);
   const abx = T[o + 3] - T[o], aby = T[o + 4] - T[o + 1], abz = T[o + 5] - T[o + 2];
   const acx = T[o + 6] - T[o], acy = T[o + 7] - T[o + 1], acz = T[o + 8] - T[o + 2];
-  if (climb * climb <= FLAT * FLAT * d2 * n2) {
-    // Along the plane: beside it, or in it.
+  // What of the climb is not rounding.
+  const steep = Math.abs(climb) - climbOff;
+  const along = steep <= 0 || steep * steep <= FLAT * FLAT * d2 * n2;
+  let t = 0, tOff = 0;
+  if (along) {
+    // Along the plane, as far as can be told: beside it, or in it. Too
+    // far from it to reach it, a joint's reach past its ends included?
     const size2 = abx * abx + aby * aby + abz * abz + acx * acx + acy * acy + acz * acz;
-    return height * height <= FLAT * FLAT * n2 * (d2 + size2) ? UNSURE : 0;
+    if (Math.abs(height) > FLAT * Math.sqrt(n2 * ((1 + 4 * JOINT) * d2 + size2)) + heightOff + 3 * climbOff) return 0;
+  } else {
+    // The way meets the plane at the share t of its length, give or take tOff.
+    t = -height / climb;
+    tOff = (heightOff + Math.abs(t) * climbOff) / steep;
+    if (!(t >= (jointA ? -JOINT : 0) - tOff && t <= (jointB ? 1 + JOINT : 1) + tOff)) return 0;
   }
-  const t = -height / climb;
-  if (!(t >= (jointA ? -JOINT : 0) && t <= (jointB ? 1 + JOINT : 1))) return 0;
-  // The way meets the plane at corner a + v ab + w ac.
-  const qx = sx + t * d[0], qy = sy + t * d[1], qz = sz + t * d[2];
-  const v = ((qy * acz - qz * acy) * nx + (qz * acx - qx * acz) * ny + (qx * acy - qy * acx) * nz) / n2;
-  const w = ((aby * qz - abz * qy) * nx + (abz * qx - abx * qz) * ny + (abx * qy - aby * qx) * nz) / n2;
-  if (!(v >= -RIM && w >= -RIM && v + w <= 1 + RIM)) return 0;
-  if (v <= RIM || w <= RIM || v + w >= 1 - RIM) return UNSURE;
-  if ((jointA && t < JOINT) || (jointB && t > 1 - JOINT)) return UNSURE;
-  return climb > 0 ? 1 : -1;
+  // It meets it at corner a + v ab + w ac: v, w and u = 1 - v - w, each
+  // times the climb, are the sums for the sides ac, ab and bc.
+  const dx = d[0], dy = d[1], dz = d[2];
+  let px = sy * acz - sz * acy, py = sz * acx - sx * acz, pz = sx * acy - sy * acx;
+  const v = dx * px + dy * py + dz * pz;
+  const vOff = ROUNDING * (Math.abs(dx) * (Math.abs(sy * acz) + Math.abs(sz * acy))
+    + Math.abs(dy) * (Math.abs(sz * acx) + Math.abs(sx * acz))
+    + Math.abs(dz) * (Math.abs(sx * acy) + Math.abs(sy * acx)));
+  px = aby * sz - abz * sy;
+  py = abz * sx - abx * sz;
+  pz = abx * sy - aby * sx;
+  const w = dx * px + dy * py + dz * pz;
+  const wOff = ROUNDING * (Math.abs(dx) * (Math.abs(aby * sz) + Math.abs(abz * sy))
+    + Math.abs(dy) * (Math.abs(abz * sx) + Math.abs(abx * sz))
+    + Math.abs(dz) * (Math.abs(abx * sy) + Math.abs(aby * sx)));
+  // From corner b, for the side bc. (Each from the positions, not from
+  // the differences above, which would be rounded twice.)
+  const bx = a[0] - T[o + 3], by = a[1] - T[o + 4], bz = a[2] - T[o + 5];
+  const ex = T[o + 6] - T[o + 3], ey = T[o + 7] - T[o + 4], ez = T[o + 8] - T[o + 5];
+  px = ey * bz - ez * by;
+  py = ez * bx - ex * bz;
+  pz = ex * by - ey * bx;
+  const u = dx * px + dy * py + dz * pz;
+  const uOff = ROUNDING * (Math.abs(dx) * (Math.abs(ey * bz) + Math.abs(ez * by))
+    + Math.abs(dy) * (Math.abs(ez * bx) + Math.abs(ex * bz))
+    + Math.abs(dz) * (Math.abs(ex * by) + Math.abs(ey * bx)));
+  if (along) {
+    // Which way it passes the plane cannot be told. But a way whose line
+    // passes two of the sides on different hands passes beside the
+    // triangle, wherever it meets the plane.
+    const over = u > uOff || v > vOff || w > wOff, under = u < -uOff || v < -vOff || w < -wOff;
+    return over && under ? 0 : UNSURE;
+  }
+  const out = climb > 0 ? 1 : -1;
+  const rim = RIM * Math.abs(climb);
+  if (out * u < -rim - uOff || out * v < -rim - vOff || out * w < -rim - wOff) return 0;
+  if (out * u <= rim + uOff || out * v <= rim + vOff || out * w <= rim + wOff) return UNSURE;
+  // Through the triangle's inside: within the way, for all the sums can tell?
+  if (t < (jointA ? JOINT : 0) + tOff || t > (jointB ? 1 - JOINT : 1) - tOff) return UNSURE;
+  return out;
 }
 
 /**
@@ -397,13 +470,14 @@ function eachAlong(tree, a, d, meet) {
 
 /**
  * Triangles, each nine numbers of T, ready to be asked about: a tree of
- * their boxes, each one's normal and its length squared (0 where the
- * triangle is held as a line), and whether it is thin.
+ * their boxes, each one's normal, its length squared (0 where the
+ * triangle is held as a line) and the sizes the normal's three numbers
+ * were summed from, and whether it is thin.
  */
 function triangleSet(T) {
   const n = T.length / 9;
   const box = new Float64Array(n * 6);
-  const N = new Float64Array(n * 4);
+  const N = new Float64Array(n * 7);
   const thin = new Uint8Array(n);
   for (let t = 0; t < n; t++) {
     const o = t * 9, b = t * 6;
@@ -416,10 +490,13 @@ function triangleSet(T) {
     const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
     const n2 = nx * nx + ny * ny + nz * nz;
     const sides2 = (abx * abx + aby * aby + abz * abz) * (acx * acx + acy * acy + acz * acz);
-    N[t * 4] = nx;
-    N[t * 4 + 1] = ny;
-    N[t * 4 + 2] = nz;
-    N[t * 4 + 3] = n2 > SLIVER * SLIVER * sides2 ? n2 : 0;
+    N[t * 7] = nx;
+    N[t * 7 + 1] = ny;
+    N[t * 7 + 2] = nz;
+    N[t * 7 + 3] = n2 > SLIVER * SLIVER * sides2 ? n2 : 0;
+    N[t * 7 + 4] = Math.abs(aby * acz) + Math.abs(abz * acy);
+    N[t * 7 + 5] = Math.abs(abz * acx) + Math.abs(abx * acz);
+    N[t * 7 + 6] = Math.abs(abx * acy) + Math.abs(aby * acx);
     // The normal's length is the longest side times the height over it.
     const bcx = acx - abx, bcy = acy - aby, bcz = acz - abz;
     const long2 = Math.max(abx * abx + aby * aby + abz * abz, acx * acx + acy * acy + acz * acz, bcx * bcx + bcy * bcy + bcz * bcz);
@@ -497,8 +574,8 @@ export function outerSurface(verts, rounding, frames, built = (fi) => ({ from: f
 
   let px = 0, py = 0, pz = 0;
   const toTriangle = sets.map(({ T, N, thin }) => (t) =>
-    N[t * 4 + 3] === 0 ? lineDistance2(px, py, pz, T, t * 9)
-      : thin[t] ? thinDistance2(px, py, pz, T, t * 9, N, t * 4)
+    N[t * 7 + 3] === 0 ? lineDistance2(px, py, pz, T, t * 9)
+      : thin[t] ? thinDistance2(px, py, pz, T, t * 9, N, t * 7)
         : triangleDistance2(px, py, pz, T, t * 9));
   const distance = (p, limit) => {
     [px, py, pz] = p;
@@ -519,7 +596,7 @@ export function outerSurface(verts, rounding, frames, built = (fi) => ({ from: f
   const a = [0, 0, 0], d = [0, 0, 0];
   let d2 = 0, jointA = false, jointB = false, out = 0, unsure = false;
   const through = sets.map(({ T, N }) => (t) => {
-    const pass = passage(a, d, d2, T, t * 9, N, t * 4, jointA, jointB);
+    const pass = passage(a, d, d2, T, t * 9, N, t * 7, jointA, jointB);
     if (pass === UNSURE) unsure = true;
     else out += pass;
   });
@@ -549,7 +626,9 @@ export function outerSurface(verts, rounding, frames, built = (fi) => ({ from: f
     // Should every way round pass through a rim too, the way counts as
     // leaving. That is so where one of its ends lies within a rim itself,
     // a billionth of a triangle's size from a side that triangles share:
-    // no way from it passes them anywhere else. The builder takes a
+    // no way from it passes them anywhere else. It is so as well where an
+    // end lies on a triangle, as near its plane as the sums can tell:
+    // every way from it meets that plane there. The builder takes a
     // halving back for it, where the other answer could leave a point
     // outside the shell.
     for (let k = 0; unsure && k < ASIDES.length; k++) {
