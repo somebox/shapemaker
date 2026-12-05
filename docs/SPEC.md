@@ -391,7 +391,7 @@ A face with no room for its opening stays closed, reported as a warning
 with the count, split by cause where both occur: too thin for an opening
 (under Through sides, too small to cut through), or no room for one
 inside its rounded edges (less rounding opens those again). The first is
-a face whose opening would be under 0.2 mm across
+a face whose opening would be under 0.2 mm across on the outer face
 (twice the centroid's distance to its nearest edge, scaled by 1 − border;
 for an ellipse also its own minor axis, which can be shorter).
 Through sides are held to the same measure, and also to the opening they
@@ -440,6 +440,31 @@ nine cross in fewer places, two of them nowhere, and none in more. Among
 the 9,000 further states it changes 342: 341 name fewer faces, 100 cross
 in fewer places, five of them nowhere, and six that already crossed in
 five places or more cross in one to nine more.
+
+The 0.2 mm floor is held on the outer face only. Where an opening meets
+the inner surface it is not held to it, and can be narrower: Tapered sides
+carry the rim in with the inner face, which is smaller than the outer one
+(by `s` under Scaled walls, by the corners' moves under Even), and
+Straight sides clip it to an inset of the inner face. (A Through cutter is
+as wide at the inner end as at the outer.) Measured on the rims as built,
+across each rim's own centroid (twice the centroid's least distance to the
+rim), 262 of the 141,219 openings in the 1,200 states of the sweeps below,
+none of which has Through sides, are under 0.2 mm across at the inner end,
+on 33 of the 1,037 states built with openings, down to 0.05 mm: 127 under
+Scaled walls with Tapered sides (13 states), 41 under Even walls with
+Tapered sides (17), and 94 with Straight sides (3). Their outer ends are
+up to 1.4 mm across. Among the 9,000 further states, all Even and Tapered,
+it is 214 of 424,502 openings, on 84 of 6,786 states, down to 0.04 mm. No
+outer rim is under the floor on any of them: the narrowest, measured as
+the floor measures it, is 0.20004 mm. Under Scaled walls and under
+Straight sides the narrow end is a scaled copy or a clipping of a rim that
+holds. Under Even walls with Tapered sides it is the slot described above,
+and the shell can cross there: of those 101 states, 74 cross somewhere and
+35 on a face with such an opening, each of the 35 with the warning below.
+Closing those 255 faces as well was tried on a copy of the build: 29 of
+the 35 cross in fewer places, one of them nowhere (one of the 14 of the
+sweep's first 800 states that still cross), six in as many, and none of
+the 101 in more.
 
 **Sides** (`openingAxis`) sets the direction of the opening wall through the
 shell. Under **Tapered** (`center`, default) each inner opening point is its
@@ -663,8 +688,9 @@ back leaves folded go on to the second layout and the warning below. The
 thinnest wall measured at the corners that stay drawn in is the lower end
 of the reported wall range, which is otherwise the range the corners'
 moves give: the wall behind a rounding is measured only there. In a sweep
-of 1,200 random states it is thinner than the wall
-asked for on 82, and under three quarters of it on 14.
+of 1,200 random states it is over 1% thinner than the wall asked for on
+82, and under three quarters of it on 14. The status line rounds the
+range to 0.1 mm, and shows a thinner wall on 70.
 
 Neither the half nor the reported range is a floor on the wall. The half
 is what a halving must leave at the points it moves, and the range is

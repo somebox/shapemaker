@@ -85,7 +85,9 @@ onward every release gets a full entry here, and breaking changes to the
     before, and can be thinner than the readout says: by over 5% of the
     wall on 54 of 671 shapes in a sweep, more often with Smooth.
   - A sliver face's inner opening could lie across its own border, even
-    with Rounding off. It is now laid out along the inner outline.
+    with Rounding off. It is now laid out along the inner outline where
+    that fits, and the face is counted in the warning below where it does
+    not.
   - A thick Even wall could turn a sliver face inside out on the inner
     surface. Its corners now move together, as the ends of a very short
     edge already did, where one move clears every face around it and the
@@ -97,9 +99,10 @@ onward every release gets a full entry here, and breaking changes to the
     once the STL rounded positions. Those caps are filled flat.
   - A wall could turn a face inside out on the inner surface while every
     edge still pointed its own way, which is all the wall limit watched.
-    Such a wall is now refused, with one that fits offered, and the Wall
-    slider stops at that same wall, checked with the corner moves it is
-    built with. The message names the wall from which walls are refused.
+    Such a wall is now refused, with one that fits offered where the
+    slider has one, and the Wall slider stops at that same wall, checked
+    with the corner moves it is built with. The message names the wall
+    from which walls are refused.
     On about one shape in ten the slider ended too late,
     typically by 11% and at worst by half; a plain rhombic
     enneacontahedron went to 35 mm, and a face of it flips at 32.
@@ -107,19 +110,22 @@ onward every release gets a full entry here, and breaking changes to the
     the unmitred position on the inner surface once the rounding there was
     drawn in, up to 0.5 mm off.
   - A closed face is fanned from a point that sees its whole outline,
-    inside and out. Being inside the outline was not enough. Where neither
-    the centroid nor the outline's mean point sees all of it, the fan
-    starts at the middle of the part of the outline's inside that does, if
-    that has a micron of room.
+    inside and out, where there is one. Being inside the outline was not
+    enough. Where neither the centroid nor the outline's mean point sees
+    all of it, the fan starts at the middle of the part of the outline's
+    inside that does, if that has a micron of room. A face with no such
+    point is fanned from its centroid, as before, and counted in the
+    warning below.
   - Edges that meet at a bend of more than 5° no longer share one rounding
     width as if they were one straight run.
 - **A warning says when a face could not be fitted**, with the count.
   Those faces are built as they are and may pass through their neighbours.
   A face that a second layout of its inner opening fits is not counted.
-  Under Even walls a thinner wall usually helps, unless the faces failed
-  on their outer outline; there, under Scaled walls and on solid shapes,
-  only less rounding or less Smooth can. Of those two the warning names
-  the one that set the rounding along the faces. Before, nothing said so.
+  Under Even walls a thinner wall usually helps, unless every one of the
+  faces failed on its outer outline; there, under Scaled walls and on
+  solid shapes, only less rounding or less Smooth can. Of those two the
+  warning names the one that set the rounding along the faces, or both
+  where each did. Before, nothing said so.
 - The smallest-opening figure no longer reads 0 mm because one face stays
   closed, and the border and fillet ranges leave closed faces out. A shape
   whose faces all stay closed gets no thin-border warning.
@@ -134,12 +140,18 @@ onward every release gets a full entry here, and breaking changes to the
   closed where that does not fit.
 - **Faces with no room for an opening stay closed**, with a warning that
   counts them and says why (too thin, or no room inside their rounded
-  edges): openings under 0.2 mm across under every Sides setting
-  (Through had its own, looser measure; an ellipse is measured across its
-  own narrowest), and
+  edges): openings under 0.2 mm across on the outer face under every Sides
+  setting (Through had its own, looser measure; an ellipse is measured
+  across its own narrowest), and
   with Rounding or Smooth, faces whose outline the rounding moves off their
   centre, dents so that the centre no longer sees all of it, or moves in
-  past their opening. Their walls crossed before.
+  past their opening. Their walls could cross before.
+
+  The 0.2 mm is held on the outer face only. Where an opening meets the
+  inner surface it can be narrower: 262 of the 141,219 openings in the
+  sweep below, on 33 of its states, down to 0.05 mm. Under Even walls a
+  shell can still cross on such a face. It does on two of those states,
+  and both carry the warning of faces that could not be fitted.
 
   In a sweep of 800 random states, 128 crossed in the exported STL before
   these changes and 14 do now. Thirteen of those crossed before. The other
@@ -147,9 +159,10 @@ onward every release gets a full entry here, and breaking changes to the
   (400 more states) 93 crossed before and 47 do now, and 12 still fail to
   build (23 before). The new warning marks 27 of the 61 that still cross,
   and 24 states in which the scan finds no crossing. On 82 of the 1,200
-  states the wall readout shows a wall thinner than the one asked for,
-  behind a corner whose inner rounding is drawn in: on 14 of them under
-  three quarters of it, on none under half.
+  states the wall measured behind a corner whose inner rounding is drawn
+  in is over 1% thinner than the one asked for, and on 70 of them the
+  wall readout, which rounds to 0.1 mm, shows it: on 14 under three
+  quarters of the wall asked, on none under half.
 
 ## [0.16.1] — 2026-10-11
 
