@@ -573,10 +573,17 @@ thinner than the one asked for (behind a square ridge rounded by 3 mm, a
 halving is therefore checked at every inner point that moved
 (`solid/clearance.js`). One check is the point's distance to the outer
 surface: to its strips and caps and to each face up to its ring, the sharp
-edge of a valley that is not rounded included. The other is whether the
-straight way the point moved leaves the shell through that surface,
-because a point that has come out on the far side is as far from it as one
-that kept its wall. A halving that brings a point within half the wall of
+edge of a valley that is not rounded included. A face is measured as the
+fan to its ring that a closed face is built as, from the same point: with
+Smooth the mitre of two rounded edges can leave a ring a few tenths of a
+millimetre off its face's plane, and the fan follows it. The other check
+is whether the straight way the point moved leaves the shell through that
+surface, because a point that has come out on the far side is as far from
+it as one that kept its wall. The way leaves if it passes out through more
+of the surface's triangles than in. Through a side or a corner that
+triangles share it could be counted at some of them, at all or at none, so
+such a way is tried again a little to one side, by a ten-millionth of the
+surface's size. A halving that brings a point within half the wall of
 the outer surface, or out through it, is taken back, and the corner keeps
 the size it had from then on. A point that was already that close may
 stay, not come closer, and one that already stood outside may stay there.

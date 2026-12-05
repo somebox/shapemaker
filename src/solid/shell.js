@@ -696,6 +696,30 @@ export function buildShell(skeleton, opts) {
   };
 
   /**
+   * A closed face's outer fan, for the ring `BOr` the rounding left the
+   * face. It starts at the centroid, or at the outline's own mean point
+   * where the centroid cannot see all of the outline (the corner rounding
+   * can move a needle face's outline off it). `mid` is that point in the
+   * face's frame, null where neither sees all of the outline: the fan then
+   * starts at the centroid all the same. `at` is the point in space,
+   * `turn` the way the ring winds.
+   */
+  const outerFan = (fi, BOr) => {
+    const flat = flatOf(fi);
+    const Bo = BOr.map((v) => flat(verts[v]));
+    const turn = ringArea2(Bo) < 0 ? -1 : 1;
+    const mid = fanPoint(Bo, turn);
+    const [mx, my] = mid ?? FRAME_ORIGIN;
+    const [cx, cy, cz] = frames[fi].origin;
+    const [ux, uy, uz] = frames[fi].u;
+    const [wx, wy, wz] = frames[fi].w;
+    const at = mx !== 0 || my !== 0
+      ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
+      : [cx, cy, cz];
+    return { turn, mid, at };
+  };
+
+  /**
    * Faces a repair could not fit: an inner band that still folds or stands
    * off its face after the last halving, an inner opening neither layout
    * holds, or a closed face no point can be fanned from. They are built as
@@ -890,7 +914,7 @@ export function buildShell(skeleton, opts) {
         break;
       }
       if (!outer) {
-        outer = outerSurface(verts, stage2, frames);
+        outer = outerSurface(verts, stage2, frames, (fi, BOr) => outerFan(fi, BOr).at);
         inMesh = new Uint8Array(nOuter);
         for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
         for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;
@@ -1028,18 +1052,10 @@ export function buildShell(skeleton, opts) {
       // Fan from a dedicated face-centre vertex, never from a corner: two
       // faces sharing a corner would emit the same directed diagonal from it,
       // which is a manifold violation (caught by assertMeshInvariants).
-      // The vertex sits at the centroid, or at the outline's own mean point
-      // where the centroid cannot see all of the outline (the corner
-      // rounding can move a needle face's outline off it).
       const flat = flatOf(fi);
-      const Bo = BOr.map((v) => flat(verts[v]));
-      const turn = ringArea2(Bo) < 0 ? -1 : 1;
-      const mid = fanPoint(Bo, turn);
+      const { turn, mid, at } = outerFan(fi, BOr);
       if (!mid) unfit.add(fi);
       const [mx, my] = mid ?? [0, 0];
-      const at = mx !== 0 || my !== 0
-        ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
-        : [cx, cy, cz];
       const cOuter = verts.length;
       verts.push(at);
       for (let k = 0; k < m; k++) {
