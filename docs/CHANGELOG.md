@@ -54,6 +54,16 @@ onward every release gets a full entry here, and breaking changes to the
 
 ### Fixed
 
+- Changing the shape no longer sets the Wall to 0 mm. Where the new shape
+  has room for less than a 0.1 mm wall, the Wall was rounded down to 0 and
+  the build stopped at "Wall thickness must be greater than 0 mm", with no
+  fix to click. That is 104 of the first 400 seeds of an icosahedron with
+  Truncate 15 and Jitter 8. The Wall now keeps its value there: the build
+  says it is too thick for this shape and offers the wall that fits, and
+  the next shape with room for the Wall builds with it again. Where the
+  wall that fits is under 0.01 mm nothing is offered, as when such a design
+  is opened. A Wall that fits at 0.1 mm or more is reduced to fit, as
+  before.
 - Smooth on a dense globe no longer freezes the app. Even inner walls tried
   every set of three planes at each corner, and Smooth can gather a pole
   into one corner of hundreds of planes: a Globe at density 36 with

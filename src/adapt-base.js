@@ -2,6 +2,9 @@
  * Pure base-change adaptation: one patch, optional one-line warning.
  * Clamps only values that make validation fail (wall, constant-mm border) —
  * never fillet, and never relative border (fraction always fits).
+ * The wall is reduced only to a wall the Wall control can set, 0.1 mm or
+ * more. Where less than that fits it is left as it is, for the build to
+ * refuse by name.
  * Printability guidance lives in limits.js (borderPrintabilityWarning),
  * where every entry path passes through — not here on the edit path.
  */
@@ -36,8 +39,18 @@ export function adaptStateForBase({ currentState, nextBase, nextLimits }) {
     Number.isFinite(currentState.wallMm) &&
     currentState.wallMm > wallMax
   ) {
-    patch.wallMm = floor1(wallMax);
-    reduced.push("wallMm");
+    // Under a ceiling of 0.1 mm the one-decimal floor is 0, which validation
+    // refuses with nothing to offer. Clamping finer, as the border does
+    // below, is no better here: it leaves a wall of hundredths of a
+    // millimetre that stays through later edits, and many such shapes then
+    // fail in the mesh, where no message names the Wall. So the wall keeps
+    // its value. The build refuses it by name and offers the wall that
+    // fits, and the next shape with room for it builds with it again.
+    const fit = floor1(wallMax);
+    if (fit > 0) {
+      patch.wallMm = fit;
+      reduced.push("wallMm");
+    }
   }
 
   // Relative border always fits; only constant-mm mode can exceed a ceiling.
