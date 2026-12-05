@@ -743,7 +743,14 @@ sub-faces); on-axis and Straight lips are the quarter circle. On a Straight
 face whose wall tilts, both lips run along the ray from `o`, so a lip stays
 on the same ray as its opening point and neighbouring lips cannot cross; if
 the inner lip's outer ring would cut a corner of the inner face, its radius
-halves until it fits, or the rim stays sharp. An internal invariant failure during rounding
+halves until it fits, or the rim stays sharp. The band from the outer
+boundary to the outer lip's first ring is paired index for index, but the
+boundary samples lie on rays from the centroid and the lip's on rays from
+`o`: on a needle face a lip point can come so close to the boundary edge
+that a triangle of its quad turns over. That quad is split on its other
+diagonal (`bandSplits`; both rings lie in the face plane, so the rim keeps
+its shape and radius). Where neither diagonal holds, the radius halves
+with the inner lip's, or the rim stays sharp. An internal invariant failure during rounding
 does not emit a corrupt mesh — the last valid preview stays on screen.
 Before the mesh is checked, an edge whose two ends are one point in float32
 (the STL's precision) becomes one point, and the triangles on it go: on a

@@ -218,6 +218,20 @@ onward every release gets a full entry here, and breaking changes to the
   built with its wall changes, nor does its Wall slider. 6 that built with
   almost no wall and 4 that failed are now refused with a message. The 5
   that still fail all have Smooth on, and none is this fault.
+- **Straight sides with Rounding no longer fold the flat beside a rim on
+  needle faces.** On such a face the straight opening is laid out around a
+  point off the face's centre, and the rim's rounding runs out along rays
+  from that point, but the flat band from the face's edge to the rounding
+  was cut as if it did not. One of its triangles could turn over and cross
+  the rounding in the exported STL. Such a stretch of band is now cut along
+  its other diagonal, which changes no shape. Where neither diagonal works,
+  that face's rim rounding is halved until one does, or the rim stays sharp.
+  In a sweep of 200 random states with Straight sides, Rounding, Truncate,
+  Distort and Subdivide, 5 had such a fold and all 5 crossed; none do now.
+  Two of them keep their rounding. In each of the other three, one face's
+  rim rounding is a half or a quarter of what it was (0.29 mm became
+  0.14 mm on one). The other 152 states that build are unchanged byte for
+  byte.
 - **The smallest opening is measured on the opening as it is built**: the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
