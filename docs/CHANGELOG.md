@@ -81,12 +81,14 @@ onward every release gets a full entry here, and breaking changes to the
   again. A quick refusal still leaves the measured time alone. The trial's
   shell is not kept: applying the offer builds it again and is timed as
   the build it is, and the last two models stay cached.
-- An edit still waiting behind the busy badge no longer lands on the next
-  design. On a slow design an edit waits a frame for the badge to paint.
-  Opening a project, picking a start or stepping through history within
-  that frame left the edit's change on the design that replaced the one
-  it was made on: a Quality set on the old design, say, on a fresh Cube.
-  Such an edit is now dropped.
+- An edit that has not run yet no longer lands on the next design. On a
+  slow design an edit waits a frame for the busy badge to paint, and a
+  slider step waits for its frame, or for the pointer to pause. Opening a
+  project, picking a start or stepping through history meanwhile left the
+  edit's change on the design that replaced the one it was made on: a
+  Quality set on the old design, say, on a fresh Cube. Such an edit is now
+  dropped. So is one made while a step in history waits for the mesh
+  library that Through sides need.
 - Smooth on a dense globe no longer freezes the app. Even inner walls tried
   every set of three planes at each corner, and Smooth can gather a pole
   into one corner of hundreds of planes: a Globe at density 36 with

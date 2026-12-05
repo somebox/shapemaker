@@ -478,10 +478,8 @@ function openParsed(parsed) {
   refreshHistoryPayload();
 
   const prevOpenId = openId;
-  // An edit still waiting, for the library or behind the busy badge, was
-  // the old design's.
-  csgWaiting = null;
-  badgeQueue.drop();
+  // An edit still waiting was the old design's.
+  dropWaitingEdits();
   projectName = parsed.project.name || "Untitled";
   openId = ++openCount;
   openedProduction = parsed.project.production ?? null;
@@ -536,12 +534,13 @@ window.addEventListener("popstate", () => {
   const process = restored.openId !== undefined && restored.openId !== openId
     ? restored.job?.process ?? "print"
     : currentProcess();
-  // An edit still waiting, for the library or behind the busy badge,
-  // belongs to the entry being left.
-  csgWaiting = null;
-  badgeQueue.drop();
+  // An edit still waiting belongs to the entry being left.
+  dropWaitingEdits();
   whenCsgReady(restored.draft, () => {
     liveHistoryEdit = false;
+    // The old draft stayed editable if this waited for the library, and an
+    // edit made meanwhile may still be waiting too.
+    dropWaitingEdits();
     draft = restored.draft;
     if (restored.projectName != null) {
       projectName = restored.projectName;
@@ -592,6 +591,18 @@ const SKELETON_KEYS = [
 let csgWaiting = null;
 /** The latest Open; an older one still loading is dropped. */
 let openRequest = 0;
+
+/**
+ * Drop every edit that has not run yet: one waiting for the library, the
+ * ones behind the busy badge, and what the panel still holds of a drag. For
+ * when an Open, a start or a step in history replaces the design they were
+ * made on; they would otherwise land on the new one.
+ */
+function dropWaitingEdits() {
+  csgWaiting = null;
+  badgeQueue.drop();
+  ui.dropPendingEdits();
+}
 
 /** Run edits that wait for the library now, and drop the wait: for leaving Print. */
 function drainCsgWaiting() {
