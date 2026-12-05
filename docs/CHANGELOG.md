@@ -64,6 +64,13 @@ onward every release gets a full entry here, and breaking changes to the
   wall that fits is under 0.01 mm nothing is offered, as when such a design
   is opened. A Wall that fits at 0.1 mm or more is reduced to fit, as
   before.
+- A Wall offered under 0.1 mm ("Use 0.04 mm") is built before it is
+  offered, and left out if it does not build. Of 55 designs in the test
+  sweeps that were offered such a wall, 38 failed in the mesh when it was
+  applied, nearly all with Rounding or Smooth on, and the error then named
+  another setting or none. Those now get the Wall refusal with no button.
+  Offers of 0.1 mm and more are not checked, as before: in the same sweeps
+  38 of 377 of those fail the same way.
 - Smooth on a dense globe no longer freezes the app. Even inner walls tried
   every set of three planes at each corner, and Smooth can gather a pole
   into one corner of hundreds of planes: a Globe at density 36 with

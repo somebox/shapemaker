@@ -3,7 +3,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { compile, limitsForState } from "../src/compile.js";
+import { compile, limitsForState, checkedWallOffer } from "../src/compile.js";
 import { adaptStateForBase } from "../src/adapt-base.js";
 import { fixPatch } from "../src/controls.js";
 import { CONTROL_DEFS } from "../src/schema.js";
@@ -79,4 +79,60 @@ describe("Size edits adapt the wall", () => {
     assert.ok(patch.wallMm < 12 && warnings.length === 1);
     assert.equal(compile({ ...small, ...patch }).validation.ok, true);
   });
+});
+
+describe("a Wall offered under 0.1 mm is built before it is offered", () => {
+  const refused = { stage: "solid", key: "wallMm", message: "Wall 1.4 mm is too thick", clampTo: 0.0483 };
+  const state = { base: "cube", wallMm: 1.4 };
+
+  it("builds the wall the fix would set, and withdraws the offer if that fails", () => {
+    const tried = [];
+    const entry = checkedWallOffer(state, refused, (s) => { tried.push(s.wallMm); return false; });
+    assert.deepEqual(tried, [fixPatch(refused, CONTROL_DEFS).patch.wallMm]);
+    assert.equal(entry.clampTo, undefined);
+    assert.equal(entry.message, refused.message);
+    assert.equal(fixPatch(entry, CONTROL_DEFS), null);
+  });
+
+  it("keeps the offer if that wall builds", () => {
+    assert.equal(checkedWallOffer(state, refused, () => true), refused);
+  });
+
+  it("leaves other offers unchecked: 0.1 mm and more, under 0.01 mm, other settings", () => {
+    const never = () => assert.fail("built an offer that is not checked");
+    for (const entry of [
+      { key: "wallMm", clampTo: 0.1 },
+      { key: "wallMm", clampTo: 1.26 },
+      { key: "wallMm", clampTo: 0.004 },
+      { key: "wallMm" },
+      { key: "borderMm", clampTo: 0.04 },
+      { key: "wallMode", clampTo: "even" },
+    ]) {
+      assert.equal(checkedWallOffer(state, entry, never), entry);
+    }
+  });
+
+  // An icosahedron with Truncate 15 and Jitter 8 leaves room for a wall of
+  // hundredths of a millimetre on about a quarter of its seeds. At such a
+  // wall the first of these builds, and the other two fail in the mesh as
+  // this is written, which later fixes to rounding may change. Whichever
+  // it is, a wall on offer has to build.
+  for (const shape of [
+    { seed: 8 },
+    { seed: 35, roundingMm: 3 },
+    { seed: 3333, roundingMm: 5, soften: 80, borderFraction: 0.2, edgeDiv: 4 },
+  ]) {
+    it(`a wall offered for a real shape builds: ${JSON.stringify(shape)}`, () => {
+      const design = { base: "icosahedron", truncate: 15, jitter: 8, ...shape };
+      const ceiling = limitsForState(design).wallMmMax;
+      assert.ok(ceiling > 0.01 && ceiling < 0.1, `this test needs a wall ceiling between 0.01 and 0.1 mm; this shape's is now ${ceiling}`);
+      const r = compile(design);
+      assert.equal(r.validation.ok, false);
+      assert.deepEqual(r.validation.errors.map((e) => e.key), ["wallMm"]);
+      const fix = fixPatch(r.validation.errors[0], CONTROL_DEFS);
+      if (!fix) return;
+      const fixed = compile({ ...design, ...fix.patch });
+      assert.equal(fixed.validation.ok, true, fixed.validation.errors[0]?.message);
+    });
+  }
 });

@@ -44,8 +44,9 @@ export function adaptStateForBase({ currentState, nextBase, nextLimits }) {
     // below, is no better here: it leaves a wall of hundredths of a
     // millimetre that stays through later edits, and many such shapes then
     // fail in the mesh, where no message names the Wall. So the wall keeps
-    // its value. The build refuses it by name and offers the wall that
-    // fits, and the next shape with room for it builds with it again.
+    // its value. The build refuses it by name, offers the wall that fits
+    // if that wall builds (checkedWallOffer in compile.js), and the next
+    // shape with room for the wall builds with it again.
     const fit = floor1(wallMax);
     if (fit > 0) {
       patch.wallMm = fit;

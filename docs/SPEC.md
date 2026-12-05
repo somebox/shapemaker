@@ -735,9 +735,12 @@ Additional principles:
 - An edit that changes the shape reduces a Wall, or a border set in
   millimetres, that no longer fits, and the status line says so. The Wall is
   reduced only to 0.1 mm or more, the control's step. Where less than that
-  fits it keeps its value and the build refuses it, with the wall that fits
-  on offer: reducing it further would leave a paper-thin wall behind on
-  every later shape.
+  fits it keeps its value and the build refuses it: reducing it further
+  would leave a paper-thin wall behind on every later shape.
+- A refused Wall is offered the wall that fits. Where that is under 0.1 mm
+  the offer is built first (`checkedWallOffer` in `compile.js`) and made
+  only if it builds, since at such walls the mesh often fails. Offers of
+  0.1 mm and more are not checked.
 - Printing overlays are optional tools, not the default appearance, and never
   communicate only through colour.
 - Status separates dimensional/fabrication information from mesh diagnostics.

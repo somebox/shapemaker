@@ -222,7 +222,7 @@ export function compile(partial = {}) {
   } catch (err) {
     if (!err?.validation) throw err; // internal invariant — a bug, not bad input
     validation.ok = false;
-    validation.errors.push(asValidationEntry(err, "pipeline"));
+    validation.errors.push(checkedWallOffer(state, asValidationEntry(err, "pipeline")));
     return emptyResult(state, validation);
   }
   // 3. Resting face.
@@ -281,6 +281,42 @@ export function compile(partial = {}) {
     orientation,
     state: { ...state, faceIndex },
   };
+}
+
+/** The Wall control's step. A wall offered under it is hundredths of a millimetre. */
+const WALL_STEP_MM = 0.1;
+
+/**
+ * A refused wall comes with the wall that fits (`clampTo`), which the app
+ * offers as a one-click fix. That value is where the inner surface stops
+ * folding, not a wall that was built. Under 0.1 mm the difference shows: on
+ * shapes with so little room the mesh often cannot be built at the wall on
+ * offer, and the fix turned a refusal that names the Wall into an internal
+ * failure. So an offer that thin is built first, at the whole hundredths
+ * the app would set (`fixPatch` in controls.js), and withdrawn if it does
+ * not build. Offers of 0.1 mm and more are passed on unchecked, and so is
+ * one under 0.01 mm, which the app has no wall to offer for.
+ * Exported for tests, which pass their own `builds`.
+ * @param {object} state  the refused state, defaults filled in
+ * @param {{ key?: string, clampTo?: unknown }} entry
+ * @param {(state: object) => boolean} [builds]
+ */
+export function checkedWallOffer(state, entry, builds = shellBuilds) {
+  if (entry.key !== "wallMm" || typeof entry.clampTo !== "number") return entry;
+  if (!(entry.clampTo < WALL_STEP_MM)) return entry;
+  const wallMm = Math.floor(entry.clampTo * 100) / 100;
+  if (!(wallMm > 0) || builds({ ...state, wallMm })) return entry;
+  return { ...entry, clampTo: undefined };
+}
+
+/** Whether the shell of a state builds: neither refused nor failing in the mesh. */
+function shellBuilds(state) {
+  try {
+    runPipeline(state);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Unwrap a thrown Error into the structured validation entry shape. */
