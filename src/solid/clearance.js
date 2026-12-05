@@ -60,7 +60,7 @@ function triangleDistance2(px, py, pz, T, o) {
   return x * x + y * y + z * z;
 }
 
-/** How far outside a triangle, as a share of its size, a way may pass and still meet it. */
+/** How far outside a triangle or a face's ring, as a share of its size, a way may pass and still meet it. */
 const RIM = 1e-9;
 
 /** Two meetings this close, as shares of the way, are one. */
@@ -101,6 +101,30 @@ function insideOutline(outline, x, y) {
   for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
     const xi = outline[i], yi = outline[i + 1], xj = outline[j], yj = outline[j + 1];
     if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Is (x, y) inside the outline, or no further than `rim` from it? The
+ * even-odd test gives a point on the outline to either side, and a way out
+ * through the side or the corner that two faces share lies on the outline
+ * of both.
+ */
+function onOrInsideOutline(outline, x, y, rim) {
+  let inside = false;
+  const n = outline.length;
+  for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+    const xi = outline[i], yi = outline[i + 1], xj = outline[j], yj = outline[j + 1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    // The nearest point of this side is its share s of the way from i to j.
+    const ex = xj - xi, ey = yj - yi;
+    const len2 = ex * ex + ey * ey;
+    let s = len2 > 0 ? ((x - xi) * ex + (y - yi) * ey) / len2 : 0;
+    if (s < 0) s = 0;
+    else if (s > 1) s = 1;
+    const qx = x - xi - s * ex, qy = y - yi - s * ey;
+    if (qx * qx + qy * qy <= rim * rim) return true;
   }
   return inside;
 }
@@ -324,7 +348,11 @@ export function outerSurface(verts, rounding, frames) {
       outline[k * 2 + 1] = dx * w[0] + dy * w[1] + dz * w[2];
     });
     flatBox.set(boxesOf(verts, ring, ring.length), flats.length * 6);
-    flats.push({ origin, u, w, normal, outline });
+    // The ring's size (how far it reaches from its first point along
+    // either axis), for the rim a way through its outline may pass in.
+    let size = 0;
+    for (let k = 0; k < outline.length; k++) size = Math.max(size, Math.abs(outline[k] - outline[k % 2]));
+    flats.push({ origin, u, w, normal, outline, rim: RIM * size });
   }
   const faces = boxTree(flatBox, flats.length);
 
@@ -357,7 +385,7 @@ export function outerSurface(verts, rounding, frames) {
     if (at >= 0) passages.push(at, direction[0]);
   };
   const throughFace = (f) => {
-    const { origin, u, w, normal, outline } = flats[f];
+    const { origin, u, w, normal, outline, rim } = flats[f];
     const ox = a[0] - origin[0], oy = a[1] - origin[1], oz = a[2] - origin[2];
     const height = ox * normal[0] + oy * normal[1] + oz * normal[2];
     const climb = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
@@ -365,7 +393,7 @@ export function outerSurface(verts, rounding, frames) {
     const at = -height / climb;
     if (!(at >= 0 && at <= 1)) return;
     const x = ox + at * d[0], y = oy + at * d[1], z = oz + at * d[2];
-    if (insideOutline(outline, x * u[0] + y * u[1] + z * u[2], x * w[0] + y * w[1] + z * w[2])) {
+    if (onOrInsideOutline(outline, x * u[0] + y * u[1] + z * u[2], x * w[0] + y * w[1] + z * w[2], rim)) {
       passages.push(at, climb > 0 ? 1 : -1);
     }
   };
@@ -377,7 +405,8 @@ export function outerSurface(verts, rounding, frames) {
     passages.length = 0;
     eachAlong(triangles, a, d, throughTriangle);
     eachAlong(faces, a, d, throughFace);
-    // A way through the side two pieces share is found at both: once.
+    // A way through the side or the corner that pieces share is found at
+    // each of them: once.
     let out = 0;
     for (let k = 0; k < passages.length; k += 2) {
       let found = false;

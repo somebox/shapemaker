@@ -36,6 +36,34 @@ const valley = {
   ],
 };
 
+/**
+ * A 2 mm cube about the origin: six faces with nothing between them, so
+ * every side and corner is one that faces share as it is.
+ */
+const cube = (() => {
+  const corners = [];
+  for (let k = 0; k < 8; k++) corners.push([k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1]);
+  const faces = [
+    [[1, 3, 7, 5], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 4, 6, 2], [-1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    [[2, 6, 7, 3], [0, 1, 0], [1, 0, 0], [0, 0, 1]], [[0, 1, 5, 4], [0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    [[4, 5, 7, 6], [0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 2, 3, 1], [0, 0, -1], [1, 0, 0], [0, 1, 0]],
+  ];
+  return {
+    corners,
+    // The middle of each of the 12 sides: one coordinate 0, the others ±1.
+    sides: [0, 1, 2].flatMap((axis) => [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([p, q]) => {
+      const m = [p, q];
+      m.splice(axis, 0, 0);
+      return m;
+    })),
+    outer: outerSurface(
+      corners,
+      { quads: [], tris: [], faceRings: new Map(faces.map(([ring], fi) => [fi, ring])) },
+      faces.map(([, normal, u, w]) => ({ origin: normal, u, w, normal })),
+    ),
+  };
+})();
+
 /** A sphere of 1,280 triangles with noise, some of them slivers. */
 function noisyBall() {
   let seed = 7;
@@ -112,6 +140,13 @@ describe("outerSurface: distance", () => {
     near(distance([11, -0.2, -0.2], 4), Math.hypot(1, 0.2, 0.2));
     // Behind one face only, to that face.
     near(distance([5, 3, -0.2], 0.7), 0.2);
+  });
+
+  it("measures to the sides and corners of faces with nothing between them", () => {
+    near(cube.outer.distance([0, 0, 0], 5), 1);
+    near(cube.outer.distance([0.5, 0.2, -0.1], 5), 0.5);
+    near(cube.outer.distance([2, 2, 0], 5), Math.SQRT2);
+    near(cube.outer.distance([2, 2, 2], 5), Math.sqrt(3));
   });
 
   it("has no surface to measure to without a rounding", () => {
@@ -211,6 +246,29 @@ describe("outerSurface: leftBy", () => {
     assert.equal(outer.leftBy([5, -1, 3], [5, 1, 3]), true);
     assert.equal(outer.leftBy([5, 3, -1], [5, 3, 1]), true);
     assert.equal(outer.leftBy([5, 1, 3], [5, -1, 3]), false);
+  });
+
+  it("is a way out through the side or the corner that faces share as it is", () => {
+    // The point where such a way leaves lies on the outline of two faces,
+    // or of three, and has to count at one of them at least and once.
+    const { outer, sides, corners } = cube;
+    for (const m of [...sides, ...corners]) {
+      const beyond = m.map((x) => 2 * x);
+      assert.equal(outer.leftBy([0, 0, 0], beyond), true, `out through ${m}`);
+      assert.equal(outer.leftBy(beyond, [0, 0, 0]), false, `in through ${m}`);
+      // In through it and out through the one opposite.
+      assert.equal(outer.leftBy(beyond, beyond.map((x) => -x)), false, `right through from ${m}`);
+      // From a point off the middle, and a little way out only.
+      assert.equal(outer.leftBy([0.1, -0.2, 0.05], m.map((x) => 1.001 * x)), true, `just out through ${m}`);
+    }
+    // Through a side away from its middle.
+    assert.equal(outer.leftBy([0, 0, 0.3], [2, 2, 0.9]), true);
+    assert.equal(outer.leftBy([0.5, 0.5, -0.9], [1.5, 1.5, -0.9]), true);
+    // Past a side from outside, touching it: in at one face and out at the other.
+    assert.equal(outer.leftBy([2, 0, 0], [0, 2, 0]), false);
+    assert.equal(outer.leftBy([0, -2, 0.5], [0, 0, 2.5]), false);
+    // Past a corner from outside, touching it.
+    assert.equal(outer.leftBy([2, 2, 0], [0, 0, 2]), false);
   });
 
   it("tells a rounding halved out through a ridge, which the distance does not", () => {
