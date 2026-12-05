@@ -370,7 +370,10 @@ hexagon cells a Dual produces, and as a perforated ball on triangles.
 a radius in millimetres; a face whose opening cannot fit the requested radius
 clamps it locally, and the applied range is reported. The slider's ceiling
 is the room of the face with the least, among the faces wide enough for an
-opening. On a sliver face a
+opening: on the outer face, which the skeleton and the border tell, and
+at the inner end, where the built shell says which faces it closed
+(further down). Where no shell is built, as for a state that is refused,
+a face too narrow at its inner end still counts. On a sliver face a
 fillet near the largest that fits pulls the opening off the face centroid
 the opening is laid out around. Where that would put the centroid outside
 the opening, or within 0.1 mm of its rim, the face keeps its unfilleted
@@ -468,7 +471,13 @@ against the floor in those states, the nearest is 0.00005 mm from it.
 With those faces open, 74 of the 101 states crossed somewhere and 35 on
 such a face, each of the 35 with the warning below. Closed, 29 of the 35
 cross in fewer places, one of them nowhere, and none of the 101 in more;
-the warning names fewer faces on 40 of them, on five of those none.
+the warning names fewer faces on 40 of them, on five of those none. The
+Fillet slider's ceiling leaves these faces out, as it leaves out a face
+too thin on the outer face. On 37 of the 101 states one of them had the
+least room, and the ceiling now goes by the faces left: it is 1.3 times
+as high at the median and 4.3 times at most, was at most 0.29 mm on those
+states and is at most 0.43 mm. No mesh, warning or other limit changes
+with it.
 
 Elsewhere the floor is held on the outer face only, and an opening can be
 narrower where it meets the inner surface: under Scaled walls the inner

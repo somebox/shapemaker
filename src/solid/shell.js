@@ -1083,6 +1083,12 @@ export function buildShell(skeleton, opts) {
   let closedFaces = 0;
   /** Those of them the rounded outline, not a narrow opening, keeps closed. */
   let closedByRounding = 0;
+  /**
+   * Those of them closed for an opening under the floor at its inner end,
+   * by face index. No limit worked out before the build knows of them.
+   * @type {number[]}
+   */
+  const closedAtInnerEnd = [];
   let throughBreakOutFaces = 0;
   let innerPolys = null, outerPolys = null;
 
@@ -1526,6 +1532,7 @@ export function buildShell(skeleton, opts) {
         unfit.delete(fi);
         closeFace();
         closedFaces++;
+        closedAtInnerEnd.push(fi);
         faceMetrics.push(closedMetrics());
         continue;
       }
@@ -1865,6 +1872,9 @@ export function buildShell(skeleton, opts) {
       closedFaces: openings && !through ? closedFaces : null,
       // Those of them closed by their rounded outline, not a narrow opening.
       closedByRoundingFaces: openings && !through ? closedByRounding : null,
+      // Those of them closed for an opening under the floor at its inner
+      // end, by face index: the Fillet ceiling leaves them out.
+      closedAtInnerEnd,
       // Faces a repair could not fit; they may pass through their neighbours.
       unfitFaces: unfit.size,
       // Those of them that failed on their outer outline, and which of

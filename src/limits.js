@@ -64,15 +64,24 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
 /**
  * The Fillet slider's ceiling: the largest radius every opening can take,
  * so the face with the least room binds. A face too thin for an opening
- * stays closed and has no say.
+ * stays closed and has no say: one too thin on the outer face, which the
+ * skeleton and the border tell, and one too thin at its inner end, which
+ * only the built shell tells (`info.closedAtInnerEnd`). Without a shell
+ * the second kind counts as open, and the ceiling can sit below what the
+ * faces that open can take.
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
  * @param {{ borderMm?: number|null, borderFraction?: number|null }} state
  * @param {object[]} [frames]  `faceFrames(skeleton)`, if at hand
+ * @param {number[]|null} [closedAtInnerEnd]  faces of this skeleton that the
+ *   shell built from it keeps closed for an opening under the floor at its
+ *   inner end
  * @returns {number|null}  null when no face takes an opening
  */
-export function filletCeiling(skeleton, state, frames = faceFrames(skeleton)) {
+export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), closedAtInnerEnd = null) {
+  const closed = closedAtInnerEnd?.length ? new Set(closedAtInnerEnd) : null;
   let least = Infinity;
   for (let fi = 0; fi < frames.length; fi++) {
+    if (closed?.has(fi)) continue;
     const frame = frames[fi];
     const fraction = state.borderMm != null
       ? state.borderMm / frame.edgeDistMin
@@ -141,9 +150,11 @@ function sameSkeleton(a, b) {
  *   borderFraction?: number|null,
  *   wallMm?: number,  // rounding ceiling input; defaults to DEFAULT_STATE.wallMm
  * }} state
+ * @param {number[]|null} [closedAtInnerEnd]  of the shell built from this
+ *   skeleton and state, if there is one: see `filletCeiling`
  * @returns {{ wallMmMax: number|null, borderMmMax: number|null, borderFractionMax: number|null, filletMmMax: number|null, roundingMmMax: number|null, spikeMin: number, spikeMax: number }}
  */
-export function computeLimits(skeleton, state) {
+export function computeLimits(skeleton, state, closedAtInnerEnd = null) {
   const frames = faceFrames(skeleton);
   const inradius = inradiusRange(frames);
   const depth = state.depth ?? "hollow";
@@ -184,7 +195,7 @@ export function computeLimits(skeleton, state) {
     }
     // Constant-mm ceiling (legacy / printability): still the smallest face.
     borderMmMax = minEdgeDist * 0.95;
-    filletMmMax = filletCeiling(skeleton, state, frames);
+    filletMmMax = filletCeiling(skeleton, state, frames, closedAtInnerEnd);
 
     if (depth === "hollow" && Number.isFinite(minBorderFlat)) {
       const wallMm = state.wallMm ?? DEFAULT_STATE.wallMm;

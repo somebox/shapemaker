@@ -86,9 +86,11 @@ export function limitsForState(state) {
  * topology) the shell will actually solidify. Fillet may use the
  * pre-subdivision solid when subdivided: tiny sub-faces would crush that
  * slider to near-zero, and the shell clamps it per-face at solidify time.
+ * With the shell built, the Fillet ceiling also leaves out the faces it
+ * closed at their inner end (`solid.info.closedAtInnerEnd`).
  */
-function limitsFor(skeleton, state) {
-  const limits = computeLimits(skeleton, state);
+function limitsFor(skeleton, state, closedAtInnerEnd = null) {
+  const limits = computeLimits(skeleton, state, closedAtInnerEnd);
   if ((state.subdiv ?? 0) > 0 && state.openings !== false) {
     // Only the Fillet ceiling is wanted of the pre-subdivision solid: its
     // wall and rounding limits are not, and take far longer to work out.
@@ -292,7 +294,7 @@ export function compile(partial = {}) {
   let orientation, metrics;
   try {
     orientation = computeOrientation(skeleton, faceIndex);
-    const limits = limitsFor(skeleton, state);
+    const limits = limitsFor(skeleton, state, solid.info.closedAtInnerEnd);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
     // With every face closed no border was built, and there is none to

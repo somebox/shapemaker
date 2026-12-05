@@ -148,7 +148,8 @@ onward every release gets a full entry here, and breaking changes to the
   opens the face again), and
   with Rounding or Smooth, faces whose outline the rounding moves off their
   centre, dents so that the centre no longer sees all of it, or moves in
-  past their opening. Their walls could cross before.
+  past their opening. Their walls could cross before. A face too thin for
+  an opening no longer holds down the Fillet slider's maximum.
 
   Under Scaled walls and under Straight sides the 0.2 mm is held on the
   outer face only, and an opening can be narrower where it meets the inner
