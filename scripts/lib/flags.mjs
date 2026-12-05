@@ -55,7 +55,7 @@ export function parseArgs(argv) {
 
 /** A flag's text as a job setting's value; validated by normalizeJob. */
 function settingValue(def, text) {
-  if (def.kind === "range") return Number(text);
+  if (def.kind === "range" || def.kind === "face") return Number(text);
   if (def.kind === "choice") {
     const hit = def.options.find(([value]) => String(value) === text);
     return hit ? hit[0] : text;
@@ -106,6 +106,7 @@ export function describeSettings(process) {
       def.kind === "range" ? `${def.min}–${def.max} ${def.unit}`
       : def.kind === "choice" ? def.options.map(([v]) => v).join(" | ")
       : def.kind === "board" ? `${Object.keys(BOARD_PROFILES).join(" | ")} | WxH`
+      : def.kind === "face" ? "a face index; -1 for the face it rests on"
       : "a print bed id";
     lines.push(`  --${kebab(def.key)}=  ${values}  (default ${def.default})`);
   }

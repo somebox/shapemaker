@@ -10,7 +10,7 @@ import { edgeKey } from "./geom/edgesub.js";
 import { DEFAULT_STATE, SPIKE_T_MAX } from "./schema.js";
 import { evenWallCeiling } from "./solid/offset.js";
 import { buildMacroTopology } from "./solid/macro-topo.js";
-import { shareRunWidths } from "./solid/edgeround.js";
+import { shareRunWidths, trimCaps } from "./solid/edgeround.js";
 import { OPENING_MIN_MM } from "./solid/shell.js";
 
 /** Practical FDM floor (≈ 6 lines at 0.4 mm nozzle). */
@@ -64,15 +64,24 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
 /**
  * The Fillet slider's ceiling: the largest radius every opening can take,
  * so the face with the least room binds. A face too thin for an opening
- * stays closed and has no say.
+ * stays closed and has no say: one too thin on the outer face, which the
+ * skeleton and the border tell, and one too thin at its inner end, which
+ * only the built shell tells (`info.closedAtInnerEnd`). Without a shell
+ * the second kind counts as open, and the ceiling can sit below what the
+ * faces that open can take.
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
  * @param {{ borderMm?: number|null, borderFraction?: number|null }} state
  * @param {object[]} [frames]  `faceFrames(skeleton)`, if at hand
+ * @param {number[]|null} [closedAtInnerEnd]  faces of this skeleton that the
+ *   shell built from it keeps closed for an opening under the floor at its
+ *   inner end
  * @returns {number|null}  null when no face takes an opening
  */
-export function filletCeiling(skeleton, state, frames = faceFrames(skeleton)) {
+export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), closedAtInnerEnd = null) {
+  const closed = closedAtInnerEnd?.length ? new Set(closedAtInnerEnd) : null;
   let least = Infinity;
   for (let fi = 0; fi < frames.length; fi++) {
+    if (closed?.has(fi)) continue;
     const frame = frames[fi];
     const fraction = state.borderMm != null
       ? state.borderMm / frame.edgeDistMin
@@ -141,9 +150,11 @@ function sameSkeleton(a, b) {
  *   borderFraction?: number|null,
  *   wallMm?: number,  // rounding ceiling input; defaults to DEFAULT_STATE.wallMm
  * }} state
+ * @param {number[]|null} [closedAtInnerEnd]  of the shell built from this
+ *   skeleton and state, if there is one: see `filletCeiling`
  * @returns {{ wallMmMax: number|null, borderMmMax: number|null, borderFractionMax: number|null, filletMmMax: number|null, roundingMmMax: number|null, spikeMin: number, spikeMax: number }}
  */
-export function computeLimits(skeleton, state) {
+export function computeLimits(skeleton, state, closedAtInnerEnd = null) {
   const frames = faceFrames(skeleton);
   const inradius = inradiusRange(frames);
   const depth = state.depth ?? "hollow";
@@ -184,7 +195,7 @@ export function computeLimits(skeleton, state) {
     }
     // Constant-mm ceiling (legacy / printability): still the smallest face.
     borderMmMax = minEdgeDist * 0.95;
-    filletMmMax = filletCeiling(skeleton, state, frames);
+    filletMmMax = filletCeiling(skeleton, state, frames, closedAtInnerEnd);
 
     if (depth === "hollow" && Number.isFinite(minBorderFlat)) {
       const wallMm = state.wallMm ?? DEFAULT_STATE.wallMm;
@@ -212,8 +223,9 @@ export function computeLimits(skeleton, state) {
 /**
  * Maximum physical ball radius (mm) that Stage-2 dihedral edge rounding can
  * apply across the skeleton's convex macro edges, accounting for per-edge
- * face-band budgets (w = r·cot(ω/2) ≤ allow) and the 0.45·len corner-trim
- * solver in buildEdgeRounding.
+ * face-band budgets (w = r·cot(ω/2) ≤ allow) and the corner-trim solver in
+ * buildEdgeRounding (trims within 0.45·len, and short of an edge's first
+ * subdivision vertex: `trimCaps`).
  */
 function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
   const { positions, faces } = skeleton;
@@ -294,7 +306,7 @@ function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
       if (!(w >= wFloor) || !Number.isFinite(w)) w = 0;
     }
     const r = cotHalf > 1e-9 ? w / cotHalf : w;
-    edges.push({ keys: me.keys, ma: me.ma, mb: me.mb, u, v, d, r, w, cotHalf, len });
+    edges.push({ keys: me.keys, ma: me.ma, mb: me.mb, u, v, d, r, w, cotHalf, len, cap: trimCaps(me.verts, P) });
   }
 
   const edgeByTopo = new Map();
@@ -339,7 +351,7 @@ function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
         if (!cornerVerts.has(vert)) continue;
         for (const m of [e.ma, e.mb]) {
           const l = trimAt(e, vert, m);
-          const cap = 0.45 * e.len;
+          const cap = vert === e.u ? e.cap.start : e.cap.end;
           if (!(l > cap)) continue;
           const other = otherEdgeAtMacro(m, vert, e);
           const k = pass < 11 ? (0.999 * cap) / l : 0;

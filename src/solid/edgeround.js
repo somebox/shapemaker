@@ -83,7 +83,7 @@ const CAP_EDGE_ON = 0.01;
 
 /**
  * Two macro edges meeting at a knee count as one straight boundary when
- * they turn by less than five degrees (this is the cosine).
+ * they turn by less than five degrees there (this is the cosine).
  */
 const KNEE_STRAIGHT_COS = Math.cos((5 * Math.PI) / 180);
 
@@ -100,6 +100,74 @@ const norm = (a) => {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
+
+/**
+ * Straight knees. Without subdivision tags, two macro edges meet at a
+ * vertex that touches only two macros where the face across was split
+ * into nearly coplanar parts (Distort and Truncate leave such pairs), so
+ * both strips lie on one straight boundary. Those that do (a knee can also
+ * be bent, or double back at the tip of a needle face) keep one width, the
+ * narrower. A rounded strip ending against a sharp one steps the face
+ * outline square in, and where that step runs backwards as seen from the
+ * face centre, the opening's rays (and the rim lips on them) cross.
+ *
+ * Each strip of a run gets `run`, the strips of its run, so that later
+ * narrowing can take the whole run along. The Rounding slider's ceiling
+ * (`src/limits.js`) solves the same widths and calls this too.
+ * @param {{ u: number, v: number, d: number[], w: number, run?: object[] }[]} edges
+ *   strips, by index: `d` is the unit direction from vertex `u` to vertex `v`
+ * @param {{ vertEdges: Map<number, number[]>, edges: { keys: string[] }[] }} topo
+ * @param {Set<number>} cornerVerts
+ * @param {Map<string, number>} edgeByTopo  edge key → index in `edges`
+ * @param {(e: object, w: number) => void} setWidth
+ */
+export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
+  for (const [v, eids] of topo.vertEdges) {
+    if (cornerVerts.has(v) || eids.length !== 2) continue;
+    const [a, b] = eids.map((ti) => edges[edgeByTopo.get(topo.edges[ti].keys[0])]);
+    if (!a || !b || a === b) continue;
+    // Seen from the knee, the two edges of a straight boundary leave it
+    // opposite ways. Two that leave it the same way double back on each
+    // other: as parallel, and no run.
+    const between = (a.u === v) === (b.u === v) ? dot(a.d, b.d) : -dot(a.d, b.d);
+    if (between > -KNEE_STRAIGHT_COS) continue;
+    const run = [...new Set([...(a.run ?? [a]), ...(b.run ?? [b])])];
+    for (const e of run) e.run = run;
+  }
+  for (const e of edges) {
+    if (!e.run || e.run[0] !== e) continue;
+    const w = Math.min(...e.run.map((x) => x.w));
+    for (const x of e.run) if (x.w > w) setWidth(x, w);
+  }
+}
+
+/**
+ * How far a strip's trim may reach back from each end of its macro edge:
+ * 0.45 of the edge, so the trims from its two ends leave part of the strip
+ * between them, and short of the edge's first subdivision vertex from that
+ * end. That vertex is a corner of the faces either side of the edge, and
+ * the strip gives it a column for their rings; trimmed past, the face
+ * between it and the corner would have no side on the edge at all (at
+ * Subdivide 2 the first vertex sits at a quarter of the edge, where a
+ * needle corner's trim can reach). The Rounding slider's ceiling
+ * (`src/limits.js`) narrows strips to the same caps.
+ * @param {number[]} verts  the edge's skeleton vertices, end to end
+ * @param {(v: number) => number[]} P  vertex position
+ * @returns {{ start: number, end: number }}  caps at `verts[0]` and at the last vertex
+ */
+export function trimCaps(verts, P) {
+  const U = P(verts[0]), V = P(verts[verts.length - 1]);
+  const len = Math.hypot(V[0] - U[0], V[1] - U[1], V[2] - U[2]);
+  let start = 0.45 * len, end = 0.45 * len;
+  if (!(len > 0)) return { start, end };
+  const d = [(V[0] - U[0]) / len, (V[1] - U[1]) / len, (V[2] - U[2]) / len];
+  for (let i = 1; i < verts.length - 1; i++) {
+    const along = dot(sub(P(verts[i]), U), d);
+    if (along > 0 && along < start) start = along;
+    if (len - along > 0 && len - along < end) end = len - along;
+  }
+  return { start, end };
+}
 
 /**
  * Build strips, corner fans, and per-face inset boundary rings.
@@ -124,43 +192,13 @@ const norm = (a) => {
  *   tris: number[][],
  *   radiusMin: number,
  *   radiusMax: number,
+ *   roundedBy: { rounding: Set<number>, smooth: Set<number> },
  * }}
+ *   `roundedBy`: the skeleton vertices along the strips whose radius
+ *   Rounding set, and along those whose radius Smooth set. An edge takes
+ *   the larger of the two, so along the second kind Rounding is not what
+ *   was built, and turning it down changes nothing.
  */
-/**
- * Straight knees. Without subdivision tags, two macro edges meet at a
- * vertex that touches only two macros where the face across was split
- * into nearly coplanar parts (Distort and Truncate leave such pairs), so
- * both strips lie on one straight boundary. Those that do (a knee can also
- * be bent) keep one width, the narrower. A rounded strip ending against a
- * sharp one steps the face outline square in, and where that step runs
- * backwards as seen from the face centre, the opening's rays (and the rim
- * lips on them) cross.
- *
- * Each strip of a run gets `run`, the strips of its run, so that later
- * narrowing can take the whole run along. The Rounding slider's ceiling
- * (`src/limits.js`) solves the same widths and calls this too.
- * @param {{ d: number[], w: number, run?: object[] }[]} edges  strips, by index
- * @param {{ vertEdges: Map<number, number[]>, edges: { keys: string[] }[] }} topo
- * @param {Set<number>} cornerVerts
- * @param {Map<string, number>} edgeByTopo  edge key → index in `edges`
- * @param {(e: object, w: number) => void} setWidth
- */
-export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
-  for (const [v, eids] of topo.vertEdges) {
-    if (cornerVerts.has(v) || eids.length !== 2) continue;
-    const [a, b] = eids.map((ti) => edges[edgeByTopo.get(topo.edges[ti].keys[0])]);
-    if (!a || !b || a === b) continue;
-    if (Math.abs(dot(a.d, b.d)) < KNEE_STRAIGHT_COS) continue;
-    const run = [...new Set([...(a.run ?? [a]), ...(b.run ?? [b])])];
-    for (const e of run) e.run = run;
-  }
-  for (const e of edges) {
-    if (!e.run || e.run[0] !== e) continue;
-    const w = Math.min(...e.run.map((x) => x.w));
-    for (const x of e.run) if (x.w > w) setWidth(x, w);
-  }
-}
-
 export function buildEdgeRounding(skeleton, frames, opts) {
   const { positions, faces } = skeleton;
   const {
@@ -272,6 +310,8 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       ma: me.ma,
       mb: me.mb,
       u, v, U, V, d, t0, t1, r, rRound, w, cosw, sinw, cotHalf, len, reflex,
+      cap: trimCaps(me.verts, P),
+      bySmooth: rSmooth >= rRound,
     });
   }
 
@@ -295,9 +335,11 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   // Corner trim: how far along e the strip stops so the two strips of
   // macro m meet at the inset corner. It depends on e and its neighbour,
   // so on a short edge (a jittered corner splits into a cluster of them)
-  // two wide strips can demand more than the edge holds. The inset corner
-  // and the strip end must agree, so instead of clipping the trim, both
-  // strips narrow until it fits; one that still cannot goes sharp.
+  // two wide strips can demand more than the edge holds, and at a needle
+  // corner of a subdivided face more than the stretch to the edge's first
+  // subdivision vertex (`trimCaps`). The inset corner and the strip end
+  // must agree, so instead of clipping the trim, both strips narrow until
+  // it fits; one that still cannot goes sharp.
   const trimAt = (e, vert, m) => {
     const gamma = macroAngleAt(m, vert);
     const wOther = otherEdgeAtMacro(m, vert, e)?.w ?? e.w;
@@ -325,7 +367,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
         if (!cornerVerts.has(vert)) continue;
         for (const m of [e.ma, e.mb]) {
           const l = trimAt(e, vert, m);
-          const cap = 0.45 * e.len;
+          const cap = vert === e.u ? e.cap.start : e.cap.end;
           if (!(l > cap)) continue;
           const other = otherEdgeAtMacro(m, vert, e);
           const k = pass < 11 ? (0.999 * cap) / l : 0;
@@ -347,8 +389,9 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       }
       let lMax = 0;
       const perFace = {};
+      const cap = vert === e.u ? e.cap.start : e.cap.end;
       for (const m of [e.ma, e.mb]) {
-        perFace[m] = Math.min(trimAt(e, vert, m), 0.45 * e.len);
+        perFace[m] = Math.min(trimAt(e, vert, m), cap);
         lMax = Math.max(lMax, perFace[m]);
       }
       e.trim[vert] = { lMax, perFace };
@@ -419,6 +462,10 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     // the vertex (the end trim along the edge plus the row's offset), so
     // the shell can draw the inner copy of the strip in towards a corner
     // whose inner faces are too small for it (the inner-fit pass in shell.js).
+    // A vertex inside the strip's chain is taken as standing on the strip's
+    // line, where its column is. Smooth can leave one a fraction of a
+    // micron off it, within what still chains as one straight run; the
+    // inner strip stays straight there.
     const anchors = merged.filter((c) => c.vert >= 0);
     const lastAnchor = anchors[anchors.length - 1];
     const hostAt = (frac, off) => {
@@ -780,6 +827,36 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     return dot(n, g) < -0.5 * Math.hypot(...n) * Math.hypot(...g);
   };
 
+  /**
+   * Whether a strip's quads, as its grid lists them, must be reversed. The
+   * faces beside it say: the ring of `fa` runs along row 0 and that of `fb`
+   * along row J, and the quads must run the other way. The first quad's
+   * normal says the same on an ordinary strip, but Smooth can leave a run a
+   * few microns long whose end column a knee mitre or an end-row merge has
+   * moved past its first sample; that quad is turned over, and the whole
+   * strip came out running with its faces. The normal decides only where
+   * neither ring holds two neighbouring points of the strip.
+   */
+  const stripFlips = (e) => {
+    let vote = 0;
+    const tally = (ring, row, sign) => {
+      if (!ring) return;
+      const at = new Map();
+      ring.forEach((v, i) => at.set(v, i));
+      const n = ring.length;
+      for (let t = 0; t + 1 < row.length; t++) {
+        const a = at.get(row[t]), b = at.get(row[t + 1]);
+        if (a === undefined || b === undefined || row[t] === row[t + 1]) continue;
+        if ((a + 1) % n === b) vote += sign;
+        else if ((b + 1) % n === a) vote -= sign;
+      }
+    };
+    // Unflipped, a quad runs row 0 from column t to t + 1, and row J back.
+    tally(faceRings.get(e.fa), e.grid[0], 1);
+    tally(faceRings.get(e.fb), e.grid[J], -1);
+    return vote !== 0 ? vote > 0 : !outward(e.grid[0][0], e.grid[0][1], e.grid[1][1]);
+  };
+
   let radiusMin = Infinity;
   let radiusMax = 0;
   for (const e of edges) {
@@ -789,7 +866,7 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     }
     if (e.r === 0) continue;
     if (e.cols < 2) continue;
-    const flip = !outward(e.grid[0][0], e.grid[0][1], e.grid[1][1]);
+    const flip = stripFlips(e);
     for (let j = 0; j < J; j++) {
       for (let t = 0; t < e.cols - 1; t++) {
         let q = [e.grid[j][t], e.grid[j][t + 1], e.grid[j + 1][t + 1], e.grid[j + 1][t]];
@@ -866,6 +943,10 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   /**
    * Flat-fill one simple loop (no repeated index) with outward winding
    * in its best-fit plane. Used for the lobes of a pinched corner.
+   * Outward is the way the face rings and strips beside it say, where it
+   * shares an edge with them: a lobe can stand edge-on to the origin (the
+   * end of a rounded strip butting into a sharp corner, its plane square
+   * to the strip), and its normal then says nothing.
    */
   const capLobe = (lobe, fid) => {
     let nx = 0, ny = 0, nz = 0, sx = 0, sy = 0, sz = 0;
@@ -878,8 +959,10 @@ export function buildEdgeRounding(skeleton, frames, opts) {
       sx += a[0]; sy += a[1]; sz += a[2];
     }
     if (!(Math.hypot(nx, ny, nz) > 0)) return;
-    const ordered = nx * sx + ny * sy + nz * sz > 0 ? lobe : [...lobe].reverse();
-    const nrm = norm(nx * sx + ny * sy + nz * sz > 0 ? [nx, ny, nz] : [-nx, -ny, -nz]);
+    const shared = windingBeside(lobe);
+    const keep = shared !== 0 ? shared > 0 : nx * sx + ny * sy + nz * sz > 0;
+    const ordered = keep ? lobe : [...lobe].reverse();
+    const nrm = norm(keep ? [nx, ny, nz] : [-nx, -ny, -nz]);
     const axis = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
     const e1 = norm(cross(nrm, axis));
     const e2 = cross(nrm, e1);
@@ -933,6 +1016,37 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     stripDirected.add(c * 0x100000 + d);
     stripDirected.add(d * 0x100000 + a);
   }
+
+  /**
+   * Directed edges of the face rings and the strips, which the corner caps
+   * close against and must run the other way (keyed a·2²⁶ + b: dense
+   * meshes pass 2²⁰ vertices). Made on first use.
+   */
+  const SIDE_KEY = 2 ** 26;
+  let besideCaps = null;
+  /**
+   * How a cap loop shares edges with the surface beside it: 1 when it runs
+   * against it as given, −1 when it runs with it (it must be reversed), 0
+   * when it shares no edge.
+   */
+  const windingBeside = (loop) => {
+    if (!besideCaps) {
+      besideCaps = new Set();
+      for (const ring of faceRings.values()) {
+        for (let k = 0; k < ring.length; k++) besideCaps.add(ring[k] * SIDE_KEY + ring[(k + 1) % ring.length]);
+      }
+      for (const q of quads) {
+        for (let k = 0; k < 4; k++) besideCaps.add(q[k] * SIDE_KEY + q[(k + 1) % 4]);
+      }
+    }
+    let vote = 0;
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i], b = loop[(i + 1) % loop.length];
+      if (besideCaps.has(a * SIDE_KEY + b)) vote--;
+      else if (besideCaps.has(b * SIDE_KEY + a)) vote++;
+    }
+    return Math.sign(vote);
+  };
 
   /**
    * Mitre between two strips meeting end-on at a vertex: pair their end
@@ -1388,7 +1502,13 @@ export function buildEdgeRounding(skeleton, frames, opts) {
   }
 
   if (!Number.isFinite(radiusMin)) radiusMin = 0;
-  return { faceRings, quads, tris, radiusMin, radiusMax };
+  const roundedBy = { rounding: new Set(), smooth: new Set() };
+  for (const e of edges) {
+    if (e.r === 0) continue;
+    const along = e.bySmooth ? roundedBy.smooth : roundedBy.rounding;
+    for (const vert of e.verts) along.add(vert);
+  }
+  return { faceRings, quads, tris, radiusMin, radiusMax, roundedBy };
 }
 
 /**

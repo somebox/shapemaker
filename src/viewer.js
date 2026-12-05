@@ -746,6 +746,12 @@ export function createViewer(container, opts = {}) {
         }
       }
     }
+    // With parts on show, a click finds the part it lands on: through an
+    // opening that is the panel behind, not the shape's filled face.
+    if (altObj) {
+      const altHit = raycaster.intersectObject(altObj, true).find((h) => h.object.isMesh);
+      return { edge, faceId: altHit?.object.userData.faceId ?? null };
+    }
     const tri = faceHit?.faceIndex;
     const faceId = tri != null && faceIdAttr ? faceIdAttr[tri] : null;
     return { edge, faceId };
@@ -820,7 +826,7 @@ export function createViewer(container, opts = {}) {
    * Draw another model in the mesh's frame in place of the mesh (the sheet
    * mockup's plates and clips); null shows the mesh again. setMesh drops it.
    * Parts with a key can be lit up with highlightAlt.
-   * @param {{ parts: { positions: Float32Array, color: number, opacity?: number, key?: string|null }[], lines?: Float32Array, lineColor?: number } | null} model
+   * @param {{ parts: { positions: Float32Array, color: number, opacity?: number, key?: string|null, faceId?: number|null }[], lines?: Float32Array, lineColor?: number } | null} model
    */
   function setAltModel(model) {
     if (altObj) {
@@ -852,6 +858,7 @@ export function createViewer(container, opts = {}) {
           }),
         );
         mesh.userData.color = part.color;
+        mesh.userData.faceId = part.faceId ?? null;
         altObj.add(mesh);
         if (part.key) altByKey.set(part.key, [...(altByKey.get(part.key) ?? []), mesh]);
       }

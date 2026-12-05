@@ -10,7 +10,7 @@ import { writeBinaryStl } from "../src/export/stl.js";
 import { edgeList } from "../src/skeleton.js";
 import { faceFrames, fromFaceFrame, projectToFrame } from "../src/faceframe.js";
 import { buildMacroTopology } from "../src/solid/macro-topo.js";
-import { buildEdgeRounding } from "../src/solid/edgeround.js";
+import { buildEdgeRounding, shareRunWidths } from "../src/solid/edgeround.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
@@ -258,6 +258,111 @@ describe("edge rounding (Stage 2)", () => {
       const r = compile(state);
       assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
       assertMeshInvariants(r.mesh);
+    });
+  }
+});
+
+describe("strips on one straight boundary share a width", () => {
+  /**
+   * Two strips that meet at vertex 1, a knee: the first comes in along +x
+   * with width 2, the second leaves at `turn` degrees off straight on with
+   * width 1. Each is stored from either end. Returns the widths after.
+   */
+  const widthsAfter = (turn, firstFromKnee, secondFromKnee) => {
+    const t = (turn * Math.PI) / 180;
+    const out = [Math.cos(t), Math.sin(t), 0];
+    const back = out.map((x) => -x);
+    const edges = [
+      firstFromKnee ? { u: 1, v: 0, d: [-1, 0, 0], w: 2 } : { u: 0, v: 1, d: [1, 0, 0], w: 2 },
+      secondFromKnee ? { u: 1, v: 2, d: out, w: 1 } : { u: 2, v: 1, d: back, w: 1 },
+    ];
+    const topo = {
+      vertEdges: new Map([[0, [0]], [1, [0, 1]], [2, [1]]]),
+      edges: [{ keys: ["0,1"] }, { keys: ["1,2"] }],
+    };
+    shareRunWidths(edges, topo, new Set(), new Map([["0,1", 0], ["1,2", 1]]), (e, w) => { e.w = w; });
+    return edges.map((e) => e.w);
+  };
+  const eachWay = (turn, want) => {
+    for (const firstFromKnee of [false, true]) {
+      for (const secondFromKnee of [false, true]) {
+        assert.deepEqual(widthsAfter(turn, firstFromKnee, secondFromKnee), want, `turn ${turn}`);
+      }
+    }
+  };
+
+  it("gives both the narrower width where they turn by less than five degrees", () => {
+    for (const turn of [0, 2, 4.9, -4.9]) eachWay(turn, [1, 1]);
+  });
+
+  it("leaves each its own width at a bend", () => {
+    for (const turn of [5.1, 34, 90, -120, 170]) eachWay(turn, [2, 1]);
+  });
+
+  it("leaves each its own width where the second doubles back on the first", () => {
+    // The tip of a needle face: the two edges are as parallel as on a
+    // straight boundary, and leave the knee the same way.
+    for (const turn of [175.1, 178, 180, -176]) eachWay(turn, [2, 1]);
+  });
+});
+
+describe("a rounding vertex carries its place relative to the vertices it moves with", () => {
+  /**
+   * The rounding of a shape, built on its own. Each new vertex comes with
+   * the skeleton vertices it moves with on the inner shell and where each
+   * one's own point of the rounding sits. Returns how far the vertices
+   * are from the blend of those points, in mm, at worst.
+   */
+  const worstOff = (state) => {
+    clearPipelineCache();
+    const sk = scaleSkeleton(hullSkeletonForBase(state.base, { ...state, circumdiameterMm: 100 }), 50);
+    const P = sk.positions;
+    const verts = [], hosts = [];
+    for (let i = 0; i < P.length / 3; i++) {
+      verts.push([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]);
+      hosts.push([[i, 1]]);
+    }
+    const nCorners = verts.length;
+    buildEdgeRounding(sk, faceFrames(sk), {
+      radiusForEdge: () => 1.5,
+      allowForEdge: () => 4,
+      segments: 4,
+      lengthwise: [0.25, 0.5, 0.75],
+      pushVert: (x, y, z, host) => {
+        verts.push([x, y, z]);
+        hosts.push(host);
+        return verts.length - 1;
+      },
+      getVert: (i) => verts[i],
+      getHost: (i) => hosts[i],
+    });
+    let worst = 0, placed = 0;
+    for (let i = nCorners; i < verts.length; i++) {
+      if (!hosts[i].every((h) => h.length === 5)) continue;
+      placed++;
+      const at = [0, 0, 0];
+      for (const [v, w, x, y, z] of hosts[i]) {
+        at[0] += w * (P[v * 3] + x);
+        at[1] += w * (P[v * 3 + 1] + y);
+        at[2] += w * (P[v * 3 + 2] + z);
+      }
+      worst = Math.max(worst, Math.hypot(verts[i][0] - at[0], verts[i][1] - at[1], verts[i][2] - at[2]));
+    }
+    assert.ok(placed > 100, `${placed} vertices with a place`);
+    return worst;
+  };
+
+  for (const [what, state] of [
+    ["at strip ends trimmed for a corner", { base: "cube" }],
+    ["at the vertices inside a straight chain", { base: "icosidodeca", subdiv: 2 }],
+    // The two strips' end columns are averaged into one there, which
+    // moves it: the place stored for it has to move too.
+    ["at mitred knees", { base: "dodecahedron", subdiv: 1, soften: 50 }],
+    ["at mitred knees between unlike faces", { base: "cuboctahedron", subdiv: 2, soften: 50 }],
+  ]) {
+    it(`${what}: ${JSON.stringify(state)}`, () => {
+      const off = worstOff(state);
+      assert.ok(off < 1e-9, `${off} mm off`);
     });
   }
 });

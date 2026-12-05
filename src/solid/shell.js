@@ -23,8 +23,9 @@ import {
   cornerOffsets, evenWallFit, evenWallLimits, meanValueWeights, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
-import { assertMeshInvariants, toMesh } from "../mesh.js";
+import { assertMeshInvariants, collapseFloat32Edges, DEGENERATE_AREA2, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
+import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { subtractAll } from "./csg.js";
 import { polysNear, surfacePolys, throughCutter, throughDepth } from "./through.js";
@@ -72,6 +73,20 @@ const NORMAL_MIN_FLAT_MM = 0.4;
  * halve to fit its inner faces (down to 1/64 of its size).
  */
 const INNER_FIT_HALVINGS = 6;
+
+/**
+ * Even walls: the share of the wall a halving must leave. Drawing a
+ * corner's inner rounding in moves it towards the outer surface, which
+ * stays where it is: the wall behind a rounded ridge thins with every
+ * halving, and where the radius is several times the wall the copy comes
+ * out through the outside. A halving that brings an inner point closer to
+ * the outer surface than this share of the wall, or out through it, is
+ * taken back, and the corner keeps the size it had. In a sweep of 1,200
+ * random states a half leaves two that the repair had cleared of crossings
+ * crossing again, with the warning; three quarters leaves one more, and
+ * one that no longer builds.
+ */
+const INNER_FIT_WALL_KEPT = 0.5;
 
 /**
  * Even walls: how far the inner boundary ring may stand off the inner
@@ -259,6 +274,15 @@ export function buildShell(skeleton, opts) {
   if (even) {
     const plain = cornerOffsets(skeleton, frames);
     const fit = evenWallFit(skeleton, frames, wallMm, plain);
+    if (fit.cause === "corner") {
+      // No wall at all fits: a corner keeps under half of any wall.
+      throw validationError(
+        "solid",
+        "wallMode",
+        "Even walls don't fit this shape — some corners would keep less than half the wall. Use Scaled walls",
+        { clampTo: "scaled" },
+      );
+    }
     if (!fit.ok) {
       // Offer the wall the Wall slider stops at, and name the wall from
       // which walls are refused, with its cause. The limit this wall ran
@@ -682,12 +706,71 @@ export function buildShell(skeleton, opts) {
   };
 
   /**
+   * Whether the fan from point `c` to the ring of vertices `ring` (offset
+   * by `base` for the inner surface) keeps its area in the mesh: none of
+   * its triangles is one the mesh check refuses.
+   */
+  const fanHasArea = (c, ring, base) => {
+    for (let k = 0, m = ring.length; k < m; k++) {
+      if (storedArea2(c, verts[ring[k] + base], verts[ring[(k + 1) % m] + base]) < DEGENERATE_AREA2) return false;
+    }
+    return true;
+  };
+
+  /**
+   * A closed face's outer fan, for the ring `BOr` the rounding left the
+   * face. It starts at the centroid, or at the outline's own mean point
+   * where the centroid cannot see all of the outline (the corner rounding
+   * can move a needle face's outline off it). Where neither sees all of
+   * it, it starts at the middle of the part of the outline's inside that
+   * does, if there is one and the fan from it keeps its area in the mesh.
+   * That middle can lie close to the ring, so it is put at the ring's own
+   * depth there: Smooth can stand a ring off its face's plane, and a fan
+   * point in the plane beside it would stand the fan on edge.
+   * `mid` is the point in the face's frame, null where none of the three
+   * serves: the fan then starts at the centroid all the same. `at` is the
+   * point in space, `turn` the way the ring winds.
+   */
+  const outerFan = (fi, BOr) => {
+    const flat = flatOf(fi);
+    const Bo = BOr.map((v) => flat(verts[v]));
+    const turn = ringArea2(Bo) < 0 ? -1 : 1;
+    const [cx, cy, cz] = frames[fi].origin;
+    const [ux, uy, uz] = frames[fi].u;
+    const [wx, wy, wz] = frames[fi].w;
+    const inSpace = ([mx, my]) => (mx !== 0 || my !== 0
+      ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
+      : [cx, cy, cz]);
+    let mid = fanPoint(Bo, turn);
+    let at = inSpace(mid ?? FRAME_ORIGIN);
+    if (!mid) {
+      const middle = kernelPoint(Bo, turn);
+      if (middle) {
+        const z = depthAt(Bo, middle);
+        const [nx, ny, nz] = frames[fi].normal;
+        const p = inSpace(middle);
+        const c = [p[0] + z * nx, p[1] + z * ny, p[2] + z * nz];
+        if (fanHasArea(c, BOr, 0)) {
+          mid = middle;
+          at = c;
+        }
+      }
+    }
+    return { turn, mid, at };
+  };
+
+  /**
    * Faces a repair could not fit: an inner band that still folds or stands
    * off its face after the last halving, an inner opening neither layout
    * holds, or a closed face no point can be fanned from. They are built as
    * they are, counted and reported: they may pass through their neighbours.
    */
   const unfit = new Set();
+  /**
+   * Those of them whose outer outline no point can be fanned from. The
+   * wall does not change that outline: a thinner one cannot help them.
+   */
+  const unfitOuter = new Set();
   /**
    * Open faces whose inner band still folds against the Centre opening
    * after the last halving, but sits on its face. The face loop lays their
@@ -740,11 +823,90 @@ export function buildShell(skeleton, opts) {
   // fan of a face that stays closed. Where the band folds, or its ring
   // stands off a tilted inner face, the inner rounding at the corners that
   // stretch moves with halves, towards the sharp inner corner a shape
-  // without Rounding has. A last check follows the last halving; what
-  // still fails is reported. The outer surface is not involved, and shapes
-  // whose inner faces all hold are untouched.
+  // without Rounding has. That is also towards the outer surface, so a
+  // halving that leaves less than INNER_FIT_WALL_KEPT of the wall at one
+  // of the corner's points, or takes one out through the outer surface,
+  // is taken back and the corner is held where it was. A last check
+  // follows the last halving; what still fails is reported. The outer
+  // surface does not move, and shapes whose inner faces all hold are
+  // untouched.
+  /** Thinnest wall measured at the corners drawn in, mm. */
+  let drawnInWallMm = Infinity;
   if (stage2 && even && !sharpInner) {
     const fit = new Float64Array(nCorners).fill(1);
+    const floorMm = INNER_FIT_WALL_KEPT * wallMm;
+    /** Corners a halving was taken back at: they stay as they are. */
+    const held = new Set();
+    // Built at the first halving: most shapes never need one.
+    /** @type {ReturnType<typeof outerSurface>|null} the outer surface, which the wall is measured to */
+    let outer = null;
+    /** @type {number[][]} the rounding vertices that move with each corner */
+    let moving = [];
+    /** @type {Uint8Array} which of them the mesh uses: stage 2 leaves the sharp corners it replaced among the vertices */
+    let inMesh = new Uint8Array(0);
+    /** @type {Float64Array} the wall at each one's inner copy as the last halving left it, up to the floor; -1 until measured */
+    let wallOf = new Float64Array(0);
+    // The wall where each stands now, for the points measured in the
+    // round of checks its stamp names.
+    let wallNowOf = new Float64Array(0), stamp = new Uint32Array(0), round = 0;
+    const wallNow = (i) => {
+      if (stamp[i] !== round) {
+        stamp[i] = round;
+        wallNowOf[i] = outer.distance(verts[baseI + i], floorMm);
+      }
+      return wallNowOf[i];
+    };
+    /** @type {number[][]} where each inner copy stood before the halving under way */
+    let before = [];
+    // Whether each has come out through the outer surface since, for the
+    // points checked in the round its stamp names.
+    let outOf = new Uint8Array(0), outStamp = new Uint32Array(0);
+    /**
+     * Has the halving under way taken vertex i's inner copy out of the
+     * shell? The distance to the outer surface does not tell: it is as
+     * large outside. (A copy that stood outside before and stays there
+     * is no worse, and one the halving brings in is better.) Call it after
+     * wallNow(i), which gives the space around the point with no surface
+     * in it: a shorter way there has met none.
+     */
+    const cameOut = (i) => {
+      if (outStamp[i] !== round) {
+        outStamp[i] = round;
+        const a = before[i], b = verts[baseI + i];
+        const moved = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        outOf[i] = moved > wallNowOf[i] && outer.leftBy(a, b) ? 1 : 0;
+      }
+      return outOf[i] === 1;
+    };
+    /** @type {number[][]} the inner rounding's triangles at each corner, three vertices each, as the mesh has them */
+    let innerTris = [];
+    /**
+     * Has the halving under way left one of the corner's inner triangles
+     * without area? The mesh is stored in single precision: three points
+     * of a rounding drawn in to a fraction of its size, a little off one
+     * line, can come to lie on it there, and a mesh with such a triangle
+     * is refused. (One that had no area before is no worse.)
+     */
+    const flattened = (corner) => {
+      const T = innerTris[corner];
+      for (let k = 0; k < T.length; k += 3) {
+        const a = T[k], b = T[k + 1], c = T[k + 2];
+        if (
+          storedArea2(verts[baseI + a], verts[baseI + b], verts[baseI + c]) < DEGENERATE_AREA2 &&
+          !(storedArea2(before[a], before[b], before[c]) < DEGENERATE_AREA2)
+        ) return true;
+      }
+      return false;
+    };
+    /** The wall at vertex i's inner copy before the halving under way. */
+    const wallBefore = (i) => {
+      if (wallOf[i] < 0) {
+        // Not moved yet: measured where the plain copy put it.
+        const d = offsetOf(hosts[i]);
+        wallOf[i] = outer.distance([verts[i][0] + d[0], verts[i][1] + d[1], verts[i][2] + d[2]], floorMm);
+      }
+      return wallOf[i];
+    };
     for (let pass = 0; ; pass++) {
       const tight = new Set();
       const faulty = [];
@@ -761,9 +923,9 @@ export function buildShell(skeleton, opts) {
         const open = lay && !lay.closed && !through;
         // The inner ring must wind as the outer one does: a ring the
         // strips have turned over would pass a test against itself.
-        const Bo = open ? null : BOr.map((v) => flat(verts[v]));
-        const turn = lay ? lay.turn : ringArea2(Bo) < 0 ? -1 : 1;
-        const [mx, my] = (open ? null : fanPoint(Bo, turn)) ?? FRAME_ORIGIN;
+        const fan = open ? null : outerFan(fi, BOr);
+        const turn = lay ? lay.turn : fan.turn;
+        const [mx, my] = fan?.mid ?? FRAME_ORIGIN;
         const d0 = offsetOf(faceHost(ring, skelFlat(fi), mx, my));
         const c = flat([
           cx + mx * ux + my * wx + d0[0],
@@ -806,6 +968,7 @@ export function buildShell(skeleton, opts) {
       // along the ring's own rays, and is reported if that fails. (A
       // closed face is reported by `closeFace`, which may yet fan it from
       // another point.)
+      for (const corner of held) tight.delete(corner);
       if (tight.size === 0 || pass === INNER_FIT_HALVINGS) {
         for (const { fi, leaning } of faulty) {
           const lay = layouts[fi];
@@ -815,13 +978,105 @@ export function buildShell(skeleton, opts) {
         }
         break;
       }
+      if (!outer) {
+        // Each face as it will be built: a face with an opening as its
+        // border, up to the edge its lip is rounded from, and a closed
+        // one (every face under Through, which cuts later) as its fan.
+        outer = outerSurface(verts, stage2, frames, (fi, BOr) => {
+          const lay = through ? null : layouts[fi];
+          return lay && !lay.closed
+            ? { from: frames[fi].origin, rim: lay.ooPts }
+            : { from: outerFan(fi, BOr).at };
+        });
+        inMesh = new Uint8Array(nOuter);
+        for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
+        for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;
+        for (const ring of stage2.faceRings.values()) for (const v of ring) inMesh[v] = 1;
+        moving = Array.from({ length: nCorners }, () => []);
+        for (let i = 0; i < nOuter; i++) {
+          for (const [corner, wgt] of hosts[i]) if (wgt > 0) moving[corner].push(i);
+        }
+        // Each inner triangle goes to every corner one of its points
+        // moves with, once.
+        innerTris = Array.from({ length: nCorners }, () => []);
+        const lastAt = new Int32Array(nCorners).fill(-1);
+        let count = 0;
+        const note = (a, b, c) => {
+          for (const v of [a, b, c]) {
+            for (const [corner, wgt] of hosts[v]) {
+              if (!(wgt > 0) || lastAt[corner] === count) continue;
+              lastAt[corner] = count;
+              innerTris[corner].push(a, b, c);
+            }
+          }
+          count++;
+        };
+        for (const [a, b, c, d] of stage2.quads) {
+          const t = quadToTris(d, c, b, a);
+          note(t[0], t[1], t[2]);
+          note(t[3], t[4], t[5]);
+        }
+        for (const [a, b, c] of stage2.tris) note(c, b, a);
+        wallOf = new Float64Array(nOuter).fill(-1);
+        wallNowOf = new Float64Array(nOuter);
+        stamp = new Uint32Array(nOuter);
+        outOf = new Uint8Array(nOuter);
+        outStamp = new Uint32Array(nOuter);
+      }
+      before = verts.slice(baseI, baseI + nOuter);
       for (const corner of tight) fit[corner] *= 0.5;
       innerFit = fit;
       for (let i = 0; i < nOuter; i++) verts[baseI + i] = innerCopy(i);
+      // Take back the halvings that leave too little wall, that take a
+      // point out through the outer surface, or that leave a triangle of
+      // the inner rounding without area. A point that was already closer
+      // than the floor may stay as close, not come closer. A point between
+      // two corners moves with both, so taking one corner's halving back
+      // moves the other's points: those are checked again.
+      let halved = [...tight];
+      for (;;) {
+        round++;
+        const thin = halved.filter((corner) => moving[corner].some((i) => {
+          if (!inMesh[i]) return false;
+          const wall = wallNow(i);
+          return (wall < floorMm && wall < wallBefore(i) - 1e-9) || cameOut(i);
+        }) || flattened(corner));
+        if (thin.length === 0) break;
+        for (const corner of thin) {
+          fit[corner] *= 2;
+          held.add(corner);
+        }
+        halved = halved.filter((corner) => !held.has(corner));
+        for (const corner of thin) for (const i of moving[corner]) verts[baseI + i] = innerCopy(i);
+      }
+      // The last round measured every point that still moved.
+      for (const corner of halved) for (const i of moving[corner]) if (inMesh[i]) wallOf[i] = wallNowOf[i];
+    }
+    // The thinnest wall the corners drawn in are left with. Their points
+    // under the floor are known; failing any, the rest are measured, up
+    // to the wall asked.
+    const drawnIn = [];
+    for (let corner = 0; corner < nCorners; corner++) if (fit[corner] < 1) drawnIn.push(corner);
+    for (const corner of drawnIn) {
+      for (const i of moving[corner]) {
+        if (wallOf[i] >= 0 && wallOf[i] < floorMm) drawnInWallMm = Math.min(drawnInWallMm, wallOf[i]);
+      }
+    }
+    if (drawnIn.length && !(drawnInWallMm < floorMm)) {
+      round++;
+      for (const corner of drawnIn) {
+        for (const i of moving[corner]) {
+          if (!inMesh[i] || stamp[i] === round) continue;
+          stamp[i] = round;
+          drawnInWallMm = outer.distance(verts[baseI + i], Math.min(drawnInWallMm, wallMm));
+        }
+      }
     }
   }
 
   const triIdx = [];
+  /** Vertices the face loop adds on the inner surface (rims, closed faces). */
+  const innerExtra = new Set();
   const faceIds = [];
   // Per-face, not keyed by side count: congruent faces only exist on regular
   // solids. On a jittered hull two triangles differ in size and clamp value,
@@ -840,6 +1095,12 @@ export function buildShell(skeleton, opts) {
   let closedFaces = 0;
   /** Those of them the rounded outline, not a narrow opening, keeps closed. */
   let closedByRounding = 0;
+  /**
+   * Those of them closed for an opening under the floor at its inner end,
+   * by face index. No limit worked out before the build knows of them.
+   * @type {number[]}
+   */
+  const closedAtInnerEnd = [];
   let throughBreakOutFaces = 0;
   let innerPolys = null, outerPolys = null;
 
@@ -894,18 +1155,13 @@ export function buildShell(skeleton, opts) {
       // Fan from a dedicated face-centre vertex, never from a corner: two
       // faces sharing a corner would emit the same directed diagonal from it,
       // which is a manifold violation (caught by assertMeshInvariants).
-      // The vertex sits at the centroid, or at the outline's own mean point
-      // where the centroid cannot see all of the outline (the corner
-      // rounding can move a needle face's outline off it).
       const flat = flatOf(fi);
-      const Bo = BOr.map((v) => flat(verts[v]));
-      const turn = ringArea2(Bo) < 0 ? -1 : 1;
-      const mid = fanPoint(Bo, turn);
-      if (!mid) unfit.add(fi);
+      const { turn, mid, at } = outerFan(fi, BOr);
+      if (!mid) {
+        unfit.add(fi);
+        unfitOuter.add(fi);
+      }
       const [mx, my] = mid ?? [0, 0];
-      const at = mx !== 0 || my !== 0
-        ? [cx + mx * ux + my * wx, cy + mx * uy + my * wy, cz + mx * uz + my * wz]
-        : [cx, cy, cz];
       const cOuter = verts.length;
       verts.push(at);
       for (let k = 0; k < m; k++) {
@@ -932,11 +1188,29 @@ export function buildShell(skeleton, opts) {
             mean[0] += p[0]; mean[1] += p[1]; mean[2] += p[2];
           }
           for (let a = 0; a < 3; a++) mean[a] /= inner.length;
-          if (bandFaults(Bi, flat(mean), true, turn).length === 0) ci = mean;
-          else unfit.add(fi);
+          if (bandFaults(Bi, flat(mean), true, turn).length === 0) {
+            ci = mean;
+          } else {
+            // Neither sees all of the inner outline: the middle of the part
+            // of its inside that does, at the outline's own depth there.
+            // (An inner outline is tilted in its face's frame, and that
+            // middle can lie far from the mean point and close to the
+            // outline: at the mean point's depth the fan stood on edge.)
+            const middle = kernelPoint(Bi, turn);
+            const z = middle ? depthAt(Bi, middle) : 0;
+            const [nx, ny, nz] = frame.normal;
+            const cm = middle && [
+              cx + middle[0] * ux + middle[1] * wx + z * nx,
+              cy + middle[0] * uy + middle[1] * wy + z * ny,
+              cz + middle[0] * uz + middle[1] * wz + z * nz,
+            ];
+            if (cm && fanHasArea(cm, inner, baseI)) ci = cm;
+            else unfit.add(fi);
+          }
         }
         const cInner = verts.length;
         verts.push(ci);
+        innerExtra.add(cInner);
         for (let k = 0; k < inner.length; k++) {
           triIdx.push(cInner, inner[(k + 1) % inner.length] + baseI, inner[k] + baseI);
           faceIds.push(fi);
@@ -947,6 +1221,18 @@ export function buildShell(skeleton, opts) {
       closeFace();
       continue;
     }
+    /** What is reported of a face that stays closed. */
+    const closedMetrics = () => ({
+      faceIndex: fi,
+      sides: ring.length,
+      borderMinMm,
+      borderMaxMm,
+      filletUsedMm: 0,
+      roundingUsedMm: 0,
+      openingMinDiameterMm: 0,
+      axisTiltDeg: 0,
+      axisCentre: false,
+    });
 
     const lay = layouts[fi] ?? layoutFace(fi, BOr);
     layouts[fi] = undefined;
@@ -959,17 +1245,7 @@ export function buildShell(skeleton, opts) {
         closedFaces++;
         if (lay.closed === "rounding") closedByRounding++;
       }
-      faceMetrics.push({
-        faceIndex: fi,
-        sides: ring.length,
-        borderMinMm,
-        borderMaxMm,
-        filletUsedMm: 0,
-        roundingUsedMm: 0,
-        openingMinDiameterMm: 0,
-        axisTiltDeg: 0,
-        axisCentre: false,
-      });
+      faceMetrics.push(closedMetrics());
       continue;
     }
     const { B2x, B2y, ang, rad, ooPts } = lay;
@@ -1245,11 +1521,36 @@ export function buildShell(skeleton, opts) {
         return [dx * ux + dy * uy + dz * uz, dx * wx + dy * wy + dz * wz];
       };
       const B = BOr.map((v) => proj(verts[v + baseI]));
+      let held = true;
       if (bandFaults(B, oiPts.map(proj), false, lay.turn).length) {
         const radial = alongInnerRays(fi, BOr, skel2d, lay);
         if (bandFaults(B, radial.map(proj), false, lay.turn).length === 0) oiPts = radial;
-        else unfit.add(fi);
+        else held = false;
       }
+      // The floor again, on the rim built at the inner end. Each point of
+      // the opening is carried in by its own blend of the corner offsets,
+      // so under a thick wall the two sides of a small opening lean
+      // towards each other: one that passed the floor on the outer face
+      // can end a few hundredths of a millimetre wide, and its walls then
+      // cross. It is measured across the rim's own centroid, since the
+      // inner face has moved off the point the outer rim is laid out
+      // around. Such a face stays closed, like one under the floor on the
+      // outer face. The rim is known only here, with the inner faces
+      // fitted: the fit took the face as open, and what it reported of
+      // the band is dropped with the band (`closeFace` reports its own
+      // fans). Straight sides and Scaled walls are not held to it. A
+      // straight rim is clipped to an inset of the inner face, and Scaled
+      // sides follow rays from the origin, which do not meet: in the
+      // sweeps no shell crosses on such a face.
+      if (ringWidth(oiPts) < OPENING_MIN_MM) {
+        unfit.delete(fi);
+        closeFace();
+        closedFaces++;
+        closedAtInnerEnd.push(fi);
+        faceMetrics.push(closedMetrics());
+        continue;
+      }
+      if (!held) unfit.add(fi);
     } else if (folded.has(fi)) {
       // Straight sides have their own layout, which is not checked again:
       // a band that folded against the Centre opening stays reported.
@@ -1428,6 +1729,7 @@ export function buildShell(skeleton, opts) {
           outerRings[j].push(verts.length);
           verts.push(outer[j]);
           innerRings[j].push(verts.length);
+          innerExtra.add(verts.length);
           verts.push(inner[j]);
         }
       }
@@ -1461,6 +1763,7 @@ export function buildShell(skeleton, opts) {
       if (depth === "hollow") {
         for (let k = 0; k < m; k++) {
           OI.push(verts.length);
+          innerExtra.add(verts.length);
           verts.push(oiPts[k]);
         }
       }
@@ -1510,20 +1813,26 @@ export function buildShell(skeleton, opts) {
   // stays untouched for byte identity.
   let outVerts = verts;
   let outTris = triIdx;
+  /** Which vertices of `outVerts` lie on the inner surface. */
+  const onInner = (v) => depth === "hollow" && ((v >= baseI && v < baseI + nOuter) || innerExtra.has(v));
+  let innerOut = null;
   if (stage2) {
     const remap = new Map();
     outVerts = [];
     outTris = new Array(triIdx.length);
+    const inner = [];
     for (let i = 0; i < triIdx.length; i++) {
       const v = triIdx[i];
       let m = remap.get(v);
       if (m === undefined) {
         m = outVerts.length;
         outVerts.push(verts[v]);
+        inner.push(onInner(v) ? 1 : 0);
         remap.set(v, m);
       }
       outTris[i] = m;
     }
+    innerOut = Uint8Array.from(inner);
   }
 
   let positions = new Float64Array(outVerts.length * 3);
@@ -1539,11 +1848,31 @@ export function buildShell(skeleton, opts) {
     ({ positions, indices, faceIds: triFaces, dropped: looseDropped, droppedVolume: looseVolume } =
       subtractAll({ positions, indices, faceIds: triFaces }, cutters, { keepLargest: breakOut }));
   }
+  // A feature finer than float32 holds (two strip ends microns apart, on
+  // nearly one ray of an opening sampled along both) leaves an edge of no
+  // length in the STL: it becomes one point. Only along a surface: an edge
+  // through the wall with no length means a wall that is not there, and
+  // that mesh is still refused. (Through's boolean makes its own mesh.)
+  if (!through) {
+    innerOut ??= Uint8Array.from(verts, (_, v) => (onInner(v) ? 1 : 0));
+    ({ positions, indices, faceIds: triFaces } =
+      collapseFloat32Edges(positions, indices, triFaces, innerOut));
+  }
   const mesh = toMesh(positions, indices, triFaces);
   const inv = assertMeshInvariants(mesh);
   // A face that stays closed keeps its own entry, but its border and fillet
   // were not built: the ranges cover the faces that have an opening.
   const opened = faceMetrics.filter((f) => f.openingMinDiameterMm > 0);
+  // Which of Rounding and Smooth set the radius of the strips along the
+  // faces no repair fitted: on the whole shape, where none runs along them.
+  const unfitRoundedBy = { rounding: false, smooth: false };
+  if (stage2 && unfit.size > 0) {
+    const along = (verts) => [...unfit].some((fi) => faces[fi].some((v) => verts.has(v)));
+    const { rounding, smooth } = stage2.roundedBy;
+    const there = along(rounding) || along(smooth);
+    unfitRoundedBy.rounding = there ? along(rounding) : rounding.size > 0;
+    unfitRoundedBy.smooth = there ? along(smooth) : smooth.size > 0;
+  }
 
   return {
     mesh,
@@ -1592,17 +1921,26 @@ export function buildShell(skeleton, opts) {
       closedFaces: openings && !through ? closedFaces : null,
       // Those of them closed by their rounded outline, not a narrow opening.
       closedByRoundingFaces: openings && !through ? closedByRounding : null,
+      // Those of them closed for an opening under the floor at its inner
+      // end, by face index: the Fillet ceiling leaves them out.
+      closedAtInnerEnd,
       // Faces a repair could not fit; they may pass through their neighbours.
       unfitFaces: unfit.size,
+      // Those of them that failed on their outer outline, and which of
+      // Rounding and Smooth set the strips along them.
+      unfitOuterFaces: unfitOuter.size,
+      unfitRoundedBy,
       // Break out: holes that cut through a neighbour's outside, and loose
       // pieces those cuts freed (dropped from the mesh).
       throughBreakOutFaces: through ? throughBreakOutFaces : null,
       looseDropped: through ? looseDropped : null,
       looseVolumeMm3: through ? looseVolume : null,
+      // Even: the range the corner moves give, and under it what a
+      // corner's inner rounding left of the wall when it was drawn in.
       wall: !(depth === "hollow")
         ? { min: null, max: null }
         : even
-          ? scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm)
+          ? thinnedTo(scaleRange(offsetWallRange(skeleton, frames, dHat), wallMm), drawnInWallMm)
           : { min: inradius.min * (1 - s), max: inradius.max * (1 - s) },
       volume: inv.volume,
       triangleCount: inv.triangleCount,
@@ -1636,6 +1974,11 @@ function scaleRange({ min, max }, k) {
   return { min: min * k, max: max * k };
 }
 
+/** A wall range whose thinnest is no thicker than `wallMm` (Infinity: as it is). */
+function thinnedTo({ min, max }, wallMm) {
+  return { min: Math.min(min, wallMm), max };
+}
+
 /**
  * Where a flat ring of [x, y] points in its face frame can be fanned from:
  * the face's centroid (the frame origin) if every ring edge, seen from it,
@@ -1654,6 +1997,111 @@ export function fanPoint(B, turn = 0) {
   return fansFrom(B, mean, turn) ? mean : null;
 }
 const FRAME_ORIGIN = Object.freeze([0, 0]);
+
+/**
+ * A fan point is not taken closer than this to the line of an edge of its
+ * ring (mm). The mesh is stored in single precision, a few millionths of a
+ * millimetre at this size, and a fan triangle no higher than that above
+ * its edge comes out tilted or turned over.
+ */
+const FAN_ROOM = 1e-3;
+
+/**
+ * The middle of the part of a flat ring's inside that sees the whole ring
+ * (its kernel: what is left of the ring's box once every edge has cut away
+ * the side it faces away from), or null where no point does, where that
+ * middle has less than `FAN_ROOM` to an edge, or where the fan from it
+ * fails `fanPoint`'s test all the same. A ring can have such a part with
+ * neither its centroid nor its mean point in it: an L, whose arms both see
+ * only the corner. Exported for tests.
+ * @param {number[][]} B  [x, y] points in mm
+ * @param {number} [turn]  which way the ring should wind (see `bandFaults`)
+ * @returns {number[]|null}
+ */
+export function kernelPoint(B, turn = 0) {
+  const area2 = ringArea2(B);
+  if (area2 === 0 || (turn !== 0 && !(area2 * turn > 0))) return null;
+  const sign = area2 > 0 ? 1 : -1;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of B) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  let part = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  for (let k = 0, m = B.length; k < m && part.length >= 3; k++) {
+    const a = B[k], b = B[(k + 1) % m];
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    if (ex === 0 && ey === 0) continue;
+    // Over 0 on the side the edge faces towards the ring's inside.
+    const side = (p) => sign * (ex * (p[1] - a[1]) - ey * (p[0] - a[0]));
+    const kept = [];
+    for (let i = 0; i < part.length; i++) {
+      const p = part[i], q = part[(i + 1) % part.length];
+      const sp = side(p), sq = side(q);
+      if (sp >= 0) kept.push(p);
+      if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
+        const t = sp / (sp - sq);
+        kept.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
+    }
+    part = kept;
+  }
+  if (part.length < 3) return null;
+  let partArea2 = 0, mx = 0, my = 0;
+  for (let i = 0; i < part.length; i++) {
+    const p = part[i], q = part[(i + 1) % part.length];
+    const cross = p[0] * q[1] - q[0] * p[1];
+    partArea2 += cross;
+    mx += (p[0] + q[0]) * cross;
+    my += (p[1] + q[1]) * cross;
+  }
+  if (!(partArea2 > 0)) return null;
+  const middle = [mx / (3 * partArea2), my / (3 * partArea2)];
+  for (let k = 0, m = B.length; k < m; k++) {
+    const a = B[k], b = B[(k + 1) % m];
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    const height = sign * (ex * (middle[1] - a[1]) - ey * (middle[0] - a[0]));
+    if (height < FAN_ROOM * Math.hypot(ex, ey)) return null;
+  }
+  return fansFrom(B, middle, turn) ? middle : null;
+}
+
+/**
+ * The depth of a flat ring's surface at a point [x, y] that sees the whole
+ * ring: the depths of the ring's points (their third coordinate), by mean
+ * value weights, which are all positive from such a point. For a ring in
+ * one plane that is the plane's depth there, however it is tilted; close
+ * to the ring it is the ring's own.
+ * @param {number[][]} B  [x, y, depth] points
+ * @param {number[]} at
+ * @returns {number}
+ */
+function depthAt(B, [x, y]) {
+  const m = B.length;
+  const xy = new Float64Array(m * 2);
+  for (let k = 0; k < m; k++) {
+    xy[k * 2] = B[k][0];
+    xy[k * 2 + 1] = B[k][1];
+  }
+  const w = meanValueWeights(xy, x, y);
+  let z = 0;
+  for (let k = 0; k < m; k++) z += w[k] * B[k][2];
+  return z;
+}
+
+/**
+ * Twice the area of a triangle as the mesh stores it, in single precision:
+ * what `assertMeshInvariants` measures.
+ */
+function storedArea2(a, b, c) {
+  const f = Math.fround;
+  const ax = f(a[0]), ay = f(a[1]), az = f(a[2]);
+  const e1x = f(b[0]) - ax, e1y = f(b[1]) - ay, e1z = f(b[2]) - az;
+  const e2x = f(c[0]) - ax, e2y = f(c[1]) - ay, e2z = f(c[2]) - az;
+  return Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+}
 
 /** Whether every edge of ring B, seen from point c, runs the way B does. */
 function fansFrom(B, c, turn = 0) {
@@ -1685,6 +2133,43 @@ export function rimClearance(rad, ang) {
     ay = by;
   }
   return least;
+}
+
+/**
+ * How wide a ring of points in space is across its own centroid: twice the
+ * least distance from there to the ring as it is emitted, straight
+ * segments between its points. The centroid is that of the fan from the
+ * ring's mean point, each triangle weighed by its area whichever way it
+ * winds. 0 for a ring with no area. Exported for tests.
+ * @param {number[][]} P
+ * @returns {number}
+ */
+export function ringWidth(P) {
+  const n = P.length;
+  const mean = [0, 0, 0];
+  for (const p of P) for (let a = 0; a < 3; a++) mean[a] += p[a] / n;
+  let area2 = 0;
+  const c = [0, 0, 0];
+  for (let k = 0; k < n; k++) {
+    const p = P[k], q = P[(k + 1) % n];
+    const ux = p[0] - mean[0], uy = p[1] - mean[1], uz = p[2] - mean[2];
+    const vx = q[0] - mean[0], vy = q[1] - mean[1], vz = q[2] - mean[2];
+    const w = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    area2 += w;
+    for (let a = 0; a < 3; a++) c[a] += (w * (mean[a] + p[a] + q[a])) / 3;
+  }
+  if (!(area2 > 0)) return 0;
+  for (let a = 0; a < 3; a++) c[a] /= area2;
+  let least = Infinity;
+  for (let k = 0; k < n; k++) {
+    const p = P[k], q = P[(k + 1) % n];
+    const ex = q[0] - p[0], ey = q[1] - p[1], ez = q[2] - p[2];
+    const rx = c[0] - p[0], ry = c[1] - p[1], rz = c[2] - p[2];
+    const len2 = ex * ex + ey * ey + ez * ez;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (rx * ex + ry * ey + rz * ez) / len2)) : 0;
+    least = Math.min(least, Math.hypot(rx - t * ex, ry - t * ey, rz - t * ez));
+  }
+  return 2 * least;
 }
 
 /** Twice the signed area of a flat ring of [x, y] points. */

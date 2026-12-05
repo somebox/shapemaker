@@ -8,6 +8,13 @@
  */
 
 /**
+ * Twice the area, in mm², under which a triangle counts as having none. It
+ * is measured on the single-precision positions the mesh stores, where
+ * three points a little off one line can come to lie on it.
+ */
+export const DEGENERATE_AREA2 = 1e-18;
+
+/**
  * Validate mesh invariants. Throws on hard failures.
  * @param {Mesh} mesh
  * @returns {{ ok: true, volume: number, triangleCount: number }}
@@ -92,7 +99,7 @@ export function assertMeshInvariants(mesh) {
     const ny = e1z * e2x - e1x * e2z;
     const nz = e1x * e2y - e1y * e2x;
     const area2 = Math.hypot(nx, ny, nz);
-    if (area2 < 1e-18) throw new Error(`degenerate triangle ${t}`);
+    if (area2 < DEGENERATE_AREA2) throw new Error(`degenerate triangle ${t}`);
     // tet volume contribution: a · (b × c) / 6, but using origin:
     // V = (1/6) sum det(a,b,c)
     volume6 += ax * (by * cz - bz * cy)
@@ -105,6 +112,73 @@ export function assertMeshInvariants(mesh) {
   }
 
   return { ok: true, volume, triangleCount: nTris };
+}
+
+/**
+ * Collapse the edges whose two ends are one point in float32, where the
+ * mesh is checked and the STL holds it. Every triangle on such an edge has
+ * no area there, so {@link assertMeshInvariants} refuses the mesh: the ends
+ * become one vertex (the first, at its own position), the triangles on the
+ * edge go, and the vertices nothing uses any more are dropped. A mesh
+ * without such an edge comes back as it is.
+ * @param {Float64Array} positions64
+ * @param {Uint32Array} indices
+ * @param {Uint32Array} faceId
+ * @param {ArrayLike<number>} [group]  per vertex: an edge between two
+ *   groups is never collapsed (a shell's outer and inner surfaces)
+ * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array, collapsed: number }}
+ */
+export function collapseFloat32Edges(positions64, indices, faceId, group = null) {
+  const F = new Float32Array(positions64);
+  const same = (a, b) =>
+    F[a * 3] === F[b * 3] && F[a * 3 + 1] === F[b * 3 + 1] && F[a * 3 + 2] === F[b * 3 + 2];
+  /** @type {Int32Array|null} */
+  let root = null;
+  const find = (v) => {
+    while (root[v] !== v) v = root[v] = root[root[v]];
+    return v;
+  };
+  let collapsed = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = indices[i + k], b = indices[i + (k + 1) % 3];
+      if (a === b || !same(a, b) || (group && group[a] !== group[b])) continue;
+      if (!root) root = Int32Array.from({ length: F.length / 3 }, (_, v) => v);
+      const ra = find(a), rb = find(b);
+      if (ra === rb) continue;
+      // The lower index stands for both, whichever order they come in.
+      if (ra < rb) root[rb] = ra;
+      else root[ra] = rb;
+      collapsed++;
+    }
+  }
+  if (!root) return { positions: positions64, indices, faceIds: faceId, collapsed: 0 };
+  const keep = [];
+  const keepFace = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = find(indices[i]), b = find(indices[i + 1]), c = find(indices[i + 2]);
+    if (a === b || b === c || a === c) continue;
+    keep.push(a, b, c);
+    keepFace.push(faceId[i / 3]);
+  }
+  const remap = new Int32Array(F.length / 3).fill(-1);
+  for (const v of keep) remap[v] = 0;
+  let n = 0;
+  for (let v = 0; v < remap.length; v++) if (remap[v] === 0) remap[v] = n++;
+  const positions = new Float64Array(n * 3);
+  for (let v = 0; v < remap.length; v++) {
+    const m = remap[v];
+    if (m < 0) continue;
+    positions[m * 3] = positions64[v * 3];
+    positions[m * 3 + 1] = positions64[v * 3 + 1];
+    positions[m * 3 + 2] = positions64[v * 3 + 2];
+  }
+  return {
+    positions,
+    indices: Uint32Array.from(keep, (v) => remap[v]),
+    faceIds: Uint32Array.from(keepFace),
+    collapsed,
+  };
 }
 
 /**
