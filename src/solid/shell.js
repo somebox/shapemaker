@@ -23,7 +23,7 @@ import {
   cornerOffsets, evenWallFit, evenWallLimits, meanValueWeights, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
-import { assertMeshInvariants, DEGENERATE_AREA2, toMesh } from "../mesh.js";
+import { assertMeshInvariants, collapseFloat32Edges, DEGENERATE_AREA2, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
 import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
@@ -274,6 +274,15 @@ export function buildShell(skeleton, opts) {
   if (even) {
     const plain = cornerOffsets(skeleton, frames);
     const fit = evenWallFit(skeleton, frames, wallMm, plain);
+    if (fit.cause === "corner") {
+      // No wall at all fits: a corner keeps under half of any wall.
+      throw validationError(
+        "solid",
+        "wallMode",
+        "Even walls don't fit this shape — some corners would keep less than half the wall. Use Scaled walls",
+        { clampTo: "scaled" },
+      );
+    }
     if (!fit.ok) {
       // Offer the wall the Wall slider stops at, and name the wall from
       // which walls are refused, with its cause. The limit this wall ran
@@ -657,15 +666,16 @@ export function buildShell(skeleton, opts) {
     }
     // The floor, last, on the rim that is built: the measures further up
     // are of the exact outline, and even the bare inset's samples can cut
-    // across a corner the rays miss.
-    if (!through && 2 * rimClearance(rad, ang) < OPENING_MIN_MM) {
+    // across a corner the rays miss. The smallest opening is read off the
+    // same rim: its nearest sample overstates it wherever the rim's nearest
+    // point lies between two.
+    const minR = rimClearance(rad, ang);
+    if (!through && 2 * minR < OPENING_MIN_MM) {
       return { B2x, B2y, ang, turn, closed: "narrow" };
     }
-    let minR = Infinity;
     /** @type {number[][]} virtual outer-lip corners (not always pushed) */
     const ooPts = [];
     for (let k = 0; k < m; k++) {
-      minR = Math.min(minR, rad[k]);
       const ox = rad[k] * Math.cos(ang[k]);
       const oy = rad[k] * Math.sin(ang[k]);
       ooPts.push([
@@ -1065,6 +1075,8 @@ export function buildShell(skeleton, opts) {
   }
 
   const triIdx = [];
+  /** Vertices the face loop adds on the inner surface (rims, closed faces). */
+  const innerExtra = new Set();
   const faceIds = [];
   // Per-face, not keyed by side count: congruent faces only exist on regular
   // solids. On a jittered hull two triangles differ in size and clamp value,
@@ -1192,6 +1204,7 @@ export function buildShell(skeleton, opts) {
         }
         const cInner = verts.length;
         verts.push(ci);
+        innerExtra.add(cInner);
         for (let k = 0; k < inner.length; k++) {
           triIdx.push(cInner, inner[(k + 1) % inner.length] + baseI, inner[k] + baseI);
           faceIds.push(fi);
@@ -1255,12 +1268,13 @@ export function buildShell(skeleton, opts) {
         Px[k] = radT[k] * Math.cos(angT[k]);
         Py[k] = radT[k] * Math.sin(angT[k]);
       }
-      minR = Math.min(...radT);
+      // The cutter's edges are the rim here, and the smallest opening is
+      // measured on them, as the other Sides settings measure theirs.
+      minR = rimClearance(radT, angT);
       // Microscopic faces (heavy Truncate leaves ~0.1 mm squares) stay
       // closed: a cutter that small cannot print and only leaves contacts
-      // the boolean resolves into zero-area triangles. Measured on the
-      // cutter's edges, as the other Sides settings measure their rim.
-      if (2 * rimClearance(radT, angT) < OPENING_MIN_MM) {
+      // the boolean resolves into zero-area triangles.
+      if (2 * minR < OPENING_MIN_MM) {
         throughClosedFaces++;
         faceMetrics.push({
           faceIndex: fi,
@@ -1668,6 +1682,7 @@ export function buildShell(skeleton, opts) {
           outerRings[j].push(verts.length);
           verts.push(outer[j]);
           innerRings[j].push(verts.length);
+          innerExtra.add(verts.length);
           verts.push(inner[j]);
         }
       }
@@ -1698,6 +1713,7 @@ export function buildShell(skeleton, opts) {
       if (depth === "hollow") {
         for (let k = 0; k < m; k++) {
           OI.push(verts.length);
+          innerExtra.add(verts.length);
           verts.push(oiPts[k]);
         }
       }
@@ -1747,20 +1763,26 @@ export function buildShell(skeleton, opts) {
   // stays untouched for byte identity.
   let outVerts = verts;
   let outTris = triIdx;
+  /** Which vertices of `outVerts` lie on the inner surface. */
+  const onInner = (v) => depth === "hollow" && ((v >= baseI && v < baseI + nOuter) || innerExtra.has(v));
+  let innerOut = null;
   if (stage2) {
     const remap = new Map();
     outVerts = [];
     outTris = new Array(triIdx.length);
+    const inner = [];
     for (let i = 0; i < triIdx.length; i++) {
       const v = triIdx[i];
       let m = remap.get(v);
       if (m === undefined) {
         m = outVerts.length;
         outVerts.push(verts[v]);
+        inner.push(onInner(v) ? 1 : 0);
         remap.set(v, m);
       }
       outTris[i] = m;
     }
+    innerOut = Uint8Array.from(inner);
   }
 
   let positions = new Float64Array(outVerts.length * 3);
@@ -1775,6 +1797,16 @@ export function buildShell(skeleton, opts) {
   if (through) {
     ({ positions, indices, faceIds: triFaces, dropped: looseDropped, droppedVolume: looseVolume } =
       subtractAll({ positions, indices, faceIds: triFaces }, cutters, { keepLargest: breakOut }));
+  }
+  // A feature finer than float32 holds (two strip ends microns apart, on
+  // nearly one ray of an opening sampled along both) leaves an edge of no
+  // length in the STL: it becomes one point. Only along a surface: an edge
+  // through the wall with no length means a wall that is not there, and
+  // that mesh is still refused. (Through's boolean makes its own mesh.)
+  if (!through) {
+    innerOut ??= Uint8Array.from(verts, (_, v) => (onInner(v) ? 1 : 0));
+    ({ positions, indices, faceIds: triFaces } =
+      collapseFloat32Edges(positions, indices, triFaces, innerOut));
   }
   const mesh = toMesh(positions, indices, triFaces);
   const inv = assertMeshInvariants(mesh);
