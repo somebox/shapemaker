@@ -934,7 +934,15 @@ export function buildShell(skeleton, opts) {
         break;
       }
       if (!outer) {
-        outer = outerSurface(verts, stage2, frames, (fi, BOr) => outerFan(fi, BOr).at);
+        // Each face as it will be built: a face with an opening as its
+        // border, up to the edge its lip is rounded from, and a closed
+        // one (every face under Through, which cuts later) as its fan.
+        outer = outerSurface(verts, stage2, frames, (fi, BOr) => {
+          const lay = through ? null : layouts[fi];
+          return lay && !lay.closed
+            ? { from: frames[fi].origin, rim: lay.ooPts }
+            : { from: outerFan(fi, BOr).at };
+        });
         inMesh = new Uint8Array(nOuter);
         for (const [a, b, c, d] of stage2.quads) inMesh[a] = inMesh[b] = inMesh[c] = inMesh[d] = 1;
         for (const [a, b, c] of stage2.tris) inMesh[a] = inMesh[b] = inMesh[c] = 1;

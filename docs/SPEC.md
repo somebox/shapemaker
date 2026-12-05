@@ -573,20 +573,34 @@ thinner than the one asked for (behind a square ridge rounded by 3 mm, a
 halving is therefore checked at every inner point that moved
 (`solid/clearance.js`). One check is the point's distance to the outer
 surface: to its strips and caps and to each face up to its ring, the sharp
-edge of a valley that is not rounded included. A face is measured as the
-fan to its ring that a closed face is built as, from the same point: with
-Smooth the mitre of two rounded edges can leave a ring a few tenths of a
-millimetre off its face's plane, and the fan follows it. The other check
-is whether the straight way the point moved leaves the shell through that
+edge of a valley that is not rounded included. A face is measured as it
+is built. A closed face is the fan to its ring, from the same point. A
+face with an opening is its border, from the ring to the edge of the
+opening, and a fan that closes the opening: the face counts as whole, so
+that the distance is the wall and not the width of the border. With Smooth
+the mitre of two rounded edges can leave a ring a few tenths of a
+millimetre off its face's plane, and the fan or the border follows it. The
+rounding of an opening's lip is not followed. Its radius is fitted to the
+inner surface once that is placed, and its arc lies within the border's
+own depth. The border is taken flat to the edge the lip is rounded from,
+where the built one ends at the start of the lip: with a ring off its
+plane that is up to 0.03 mm further from an inner point in the sweep
+below, and 0.07 mm among the 9,000 states. (A triangle of the surface
+without area is measured as the line it is.) The other check is whether
+the straight way the point moved leaves the shell through that
 surface, because a point that has come out on the far side is as far from
 it as one that kept its wall. The way leaves if it passes out through more
 of the surface's triangles than in. Through a side or a corner that
 triangles share it could be counted at some of them, at all or at none, so
-such a way is tried again a little to one side, by a ten-millionth of the
-surface's size. A halving that brings a point within half the wall of
-the outer surface, or out through it, is taken back, and the corner keeps
-the size it had from then on. A point that was already that close may
-stay, not come closer, and one that already stood outside may stay there.
+such a way is gone round instead: a millionth of the surface's size to one
+side, along, and back, with both its ends where they are. A way that still
+cannot be counted has an end within a billionth of a triangle's size of
+the shared side itself, and counts as leaving: of the 40 million ways
+asked about in the states below, 28 pass through a rim and none is left
+uncounted. A halving that brings a point within half the wall of the
+outer surface, or out through it, is taken back, and the corner keeps the
+size it had from then on. A point that was already that close may stay,
+not come closer, and one that already stood outside may stay there.
 A halving is taken back as well where it leaves a triangle of the inner
 rounding without area. The mesh is stored in single precision, where three
 points of a small rounding, a little off one line, can come to lie on it,
@@ -596,14 +610,15 @@ thinnest wall measured at the corners that stay drawn in is the lower end
 of the reported wall range, which is otherwise the range the corners'
 moves give: the wall behind a rounding is measured only there. In a sweep
 of 1,200 random states it is thinner than the wall
-asked for on 81, and under three quarters of it on 14. The check for a
+asked for on 82, and under three quarters of it on 14. The check for a
 way out changes none of those states. Where a halving takes a point out it
 usually leaves too little wall at another, and is taken back for that; it
 takes a rounding several times the wall to do otherwise. Among 9,000 more
 states with walls from 0.4 mm, Rounding up to 5 mm, Smooth and Spike, 19
-have a halving that only this check takes back. On 7 of them fewer inner
-points are left outside the outer surface (177, from 6,874), on 6 fewer
-crossings, on none more, and on 9 more faces in the warning. The check for
+have a halving that only this check takes back, and 17 of them are built
+differently for it. On 7 of them fewer inner points are left outside the
+outer surface (177, from 6,874), on 6 fewer crossings, on none more, and
+on 9 more faces in the warning. The check for
 triangles lets four states of the sweep build, all with Smooth, three of
 them without a crossing. Among the 9,000 it alone takes a halving back on
 66, and 63 of those fail to build without it.

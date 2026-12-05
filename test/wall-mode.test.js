@@ -873,6 +873,23 @@ describe("wallMode", () => {
     assert.ok(smooth.metrics.wallMm.min >= 1.2 && smooth.metrics.wallMm.min < 1.25, `reports ${smooth.metrics.wallMm.min}`);
   });
 
+  it("measures the wall behind a face with an opening to the border the face is built with", () => {
+    // Smooth leaves the rings of this shape's faces up to 0.35 mm off
+    // their planes. A face with an opening is built as a border from its
+    // ring to the opening's edge, and a fan from the face's middle to its
+    // ring lies off that border by up to as much. Measured to such fans,
+    // two halvings were taken back here that leave half of the 0.4 mm wall
+    // behind them, and the thinnest wall reported was 0.211 mm. Measured
+    // to the borders they are kept, and it is 0.200 mm.
+    const r = compile({
+      base: "random", seed: 1702, subdiv: 1, soften: 100, wallMm: 0.4, roundingMm: 5,
+      borderFraction: 0.6, wallMode: "even",
+    });
+    assert.equal(r.validation.ok, true);
+    const { min } = r.metrics.wallMm;
+    assert.ok(min >= 0.2 && min < 0.205, `reports ${min}`);
+  });
+
   it("does not count a face whose inner opening was laid out again", () => {
     // Two inner bands of this shape still fold against the Centre opening
     // after the last halving. Laid out along the inner ring's own rays

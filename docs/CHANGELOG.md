@@ -138,7 +138,7 @@ onward every release gets a full entry here, and breaking changes to the
   failed to build before, and now builds with one crossing. With Smooth on
   (400 more states) 93 crossed before and 48 do now, and 12 still fail to
   build (23 before). The new warning marks 29 of the 63 that still cross,
-  and 26 states in which the scan finds no crossing. On 81 of the 1,200
+  and 26 states in which the scan finds no crossing. On 82 of the 1,200
   states the wall readout shows a wall thinner than the one asked for,
   behind a corner whose inner rounding is drawn in: on 14 of them under
   three quarters of it, on none under half.
