@@ -244,6 +244,27 @@ describe("edges float32 cannot hold", () => {
     assert.equal(out.indices, thin.idx);
     assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
   });
+
+  it("stay where collapsing them would leave a triangle wound both ways", () => {
+    // The tetrahedron above, with a tetrahedral cavity whose edge 4–5 is
+    // a nanometre long. The edge meets the link condition (its ends share
+    // only 6 and 7), but collapsed it left the cavity's other two
+    // triangles on the same three corners, facing opposite ways: a sheet
+    // with no thickness, which the mesh check passed.
+    const pos = Float64Array.from([
+      ...positions.slice(0, 12),
+      2, 2, 2, 2, 2, 2 + 1e-9, 3, 2, 2, 2, 3, 2,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
+    ]);
+    const ids = new Uint32Array(8);
+    const out = collapseFloat32Edges(pos, idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to

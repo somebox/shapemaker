@@ -123,11 +123,13 @@ export function assertMeshInvariants(mesh) {
  * mesh without such an edge comes back as it is.
  *
  * An edge is collapsed only where its two ends share no neighbour but the
- * corners opposite it, as in `collapseCoincident` (csg.js). Elsewhere the
- * collapse would fuse two other edges into one, or pinch the surface to
- * one vertex that two sheets meet at (a waist of three such edges round a
- * tube), which every edge check passes. Such an edge stays, and the mesh
- * check refuses its triangles.
+ * corners opposite it, as in `collapseCoincident` (csg.js), and where no
+ * two triangles are left on the same three corners. Elsewhere the collapse
+ * would fuse two other edges into one, pinch the surface to one vertex
+ * that two sheets meet at (a waist of three such edges round a tube), or
+ * leave a triangle wound both ways (an edge of a tetrahedral cavity), all
+ * of which every edge check passes. Such an edge stays, and the mesh check
+ * refuses its triangles.
  * @param {Float64Array} positions64
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
@@ -178,6 +180,7 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
       for (const v of ring(a)) if (nb.has(v)) common++;
       if (common !== 2) continue;
       const keep = Math.min(a, b), drop = Math.max(a, b);
+      if (leavesTwice(T, alive, vt, keep, drop, has)) continue;
       for (const s of vt[drop]) {
         if (!alive[s] || !has(s, drop)) continue;
         if (has(s, keep)) {
@@ -216,6 +219,34 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
     faceIds: Uint32Array.from(keepFace),
     collapsed,
   };
+}
+
+/**
+ * Whether moving `drop` onto `keep` leaves two triangles on the same three
+ * corners. An edge of a closed piece of four triangles (a tetrahedral
+ * cavity) meets the link condition, and its collapse leaves the other two
+ * as one triangle wound both ways: a sheet with no thickness, which every
+ * edge check passes.
+ * @returns {boolean}
+ */
+function leavesTwice(T, alive, vt, keep, drop, has) {
+  const corners = (s, from, to) => {
+    const c = [T[s * 3], T[s * 3 + 1], T[s * 3 + 2]].map((v) => (v === from ? to : v));
+    return c.sort((x, y) => x - y).join();
+  };
+  const sets = new Set();
+  for (const s of vt[keep]) {
+    if (alive[s] && has(s, keep) && !has(s, drop)) sets.add(corners(s, -1, -1));
+  }
+  const seen = new Set();
+  for (const s of vt[drop]) {
+    if (seen.has(s) || !alive[s] || !has(s, drop) || has(s, keep)) continue;
+    seen.add(s);
+    const c = corners(s, drop, keep);
+    if (sets.has(c)) return true;
+    sets.add(c);
+  }
+  return false;
 }
 
 /**
