@@ -398,8 +398,8 @@ ellipse, and the face takes the bare inset polygon, whose straight edges
 are built exactly. A face whose built rim would still come within 0.1 mm
 of the centroid stays closed. The smallest opening reported, per face and
 for the shape, is this same measure: twice the built rim's distance from the
-centroid (under Through sides, the cutter's), not twice its nearest
-sample's. It is never over the opening as designed, and falls short of it
+centroid (under Through sides, the cutter's, less the most the nudge on its
+points, below, can bring an edge in), not twice its nearest sample's. It is never over the opening as designed, and falls short of it
 by what the rim's straight segments cut off a curved outline. Where the
 opening is round at the middle of a side (an ellipse, or a small triangle
 whose fillet fills it) that is about 3% at Normal quality, 10% at Draft
@@ -585,8 +585,12 @@ surface one wall inside a ridge rounded by r ≤ wall — rather than a copy of
 the rounded outside. A copy would round the cavity's ridges and spike tips
 with the full radius, leaving material along them that the cutters trim into
 thin rods or loose pieces. Larger radii keep the copied cavity. Cutter
-vertices get a fixed nudge of 1e-4 × the largest inradius so cutter features
-never coincide exactly with shell planes. The boolean output then has edges
+vertices get a fixed nudge of up to 1e-4 × the largest inradius along each
+axis so cutter features never coincide exactly with shell planes. That can
+bring a cutter edge up to √2 nudges nearer the face centroid (5.7 µm on a
+shape whose largest inradius is 40 mm), and the cutter's clearance from the
+centroid is taken that much less, for the 0.2 mm floor and for the opening
+reported. The boolean output then has edges
 shorter than 1e-5 × the part size collapsed (only where the collapse fuses no
 other edges and turns no triangle by more than 60°), and flat triangles — a
 corner within that distance of the opposite edge — removed (`collapseCoincident`,
@@ -647,7 +651,12 @@ parent face Smooth has bent, two strips' ends at a corner can stay microns
 apart on nearly one ray from the face centre, and the opening's points on
 those two rays then coincide. Only along one surface: an edge through the
 wall with no length means a wall that is not there, and that mesh is still
-refused. Through's boolean makes its own mesh and is not touched.
+refused. And only where the edge's two ends share no neighbour but the
+corners opposite it, as in the boolean's own collapse below: elsewhere it
+would fuse two other edges, or pinch the surface to one point that two
+sheets meet at, which the edge checks do not see. Such an edge stays, and
+the mesh is refused. Through's boolean makes its own mesh and is not
+touched.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the

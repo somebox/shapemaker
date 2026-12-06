@@ -1015,21 +1015,26 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     }
   };
 
+  /**
+   * Directed edges between two of the shell's vertices are keyed
+   * a·2²⁶ + b: dense meshes pass 2²⁰ vertices, where a·2²⁰ + b would give
+   * two edges one key.
+   */
+  const SIDE_KEY = 2 ** 26;
+
   /** Directed boundary edges of the strip quads (a→b→c→d→a). */
   const stripDirected = new Set();
   for (const [a, b, c, d] of quads) {
-    stripDirected.add(a * 0x100000 + b);
-    stripDirected.add(b * 0x100000 + c);
-    stripDirected.add(c * 0x100000 + d);
-    stripDirected.add(d * 0x100000 + a);
+    stripDirected.add(a * SIDE_KEY + b);
+    stripDirected.add(b * SIDE_KEY + c);
+    stripDirected.add(c * SIDE_KEY + d);
+    stripDirected.add(d * SIDE_KEY + a);
   }
 
   /**
    * Directed edges of the face rings and the strips, which the corner caps
-   * close against and must run the other way (keyed a·2²⁶ + b: dense
-   * meshes pass 2²⁰ vertices). Made on first use.
+   * close against and must run the other way. Made on first use.
    */
-  const SIDE_KEY = 2 ** 26;
   let besideCaps = null;
   /**
    * How a cap loop shares edges with the surface beside it: 1 when it runs
@@ -1072,15 +1077,15 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     let flip = null;
     for (let j = 0; j < J && flip === null; j++) {
       if (a[j] === a[j + 1]) continue;
-      if (stripDirected.has(a[j] * 0x100000 + a[j + 1])) flip = true;
-      else if (stripDirected.has(a[j + 1] * 0x100000 + a[j])) flip = false;
+      if (stripDirected.has(a[j] * SIDE_KEY + a[j + 1])) flip = true;
+      else if (stripDirected.has(a[j + 1] * SIDE_KEY + a[j])) flip = false;
     }
     // Column a may be a single point (sharp strip): orient from b, whose
     // rows the ribbon traverses the opposite way.
     for (let j = 0; j < J && flip === null; j++) {
       if (b[j] === b[j + 1]) continue;
-      if (stripDirected.has(b[j] * 0x100000 + b[j + 1])) flip = false;
-      else if (stripDirected.has(b[j + 1] * 0x100000 + b[j])) flip = true;
+      if (stripDirected.has(b[j] * SIDE_KEY + b[j + 1])) flip = false;
+      else if (stripDirected.has(b[j + 1] * SIDE_KEY + b[j])) flip = true;
     }
     if (flip === null) flip = false;
     for (let j = 0; j < J; j++) {

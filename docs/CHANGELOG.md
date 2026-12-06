@@ -229,7 +229,9 @@ onward every release gets a full entry here, and breaking changes to the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
   what was built on a dodecahedron at Subdivide Once (6.48 mm for 6.16 mm).
-  Under Through sides it is measured on the cutter. On a shape that has
+  Under Through sides it is measured on the cutter, less the few microns
+  its points are nudged by to keep the boolean clear of contacts, and the
+  0.2 mm floor is held to that. On a shape that has
   not changed the figure reads the same or lower: about 3% lower where the
   openings are round (10% at Draft quality), and far lower on a sliver
   face, where the points all lie far out along the face and the rim

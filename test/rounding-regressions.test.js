@@ -208,6 +208,42 @@ describe("edges float32 cannot hold", () => {
     assert.equal(out.collapsed, 0);
     assert.equal(out.indices, tet);
   });
+
+  it("stay where collapsing them would pinch the surface to one vertex", () => {
+    // A closed three-sided tube with a waist: rings at heights 0, 10 and
+    // 20, capped by an apex at each end. Its waist ring is 1e-8 mm across,
+    // one point in float32. Collapsed, it left two cones meeting at one
+    // vertex: no wall there, and every edge still has its two triangles,
+    // so the mesh check passed it.
+    const tube = (waist) => {
+      const radii = [10, waist, 10];
+      const pos = [];
+      for (let r = 0; r < 3; r++) {
+        for (let j = 0; j < 3; j++) {
+          const a = (2 * Math.PI * j) / 3;
+          pos.push(5 + radii[r] * Math.cos(a), 5 + radii[r] * Math.sin(a), 10 * r);
+        }
+      }
+      pos.push(5, 5, -5, 5, 5, 25);
+      const at = (r, j) => r * 3 + (j % 3);
+      const idx = [];
+      for (let r = 0; r < 2; r++) {
+        for (let j = 0; j < 3; j++) {
+          idx.push(at(r, j), at(r, j + 1), at(r + 1, j + 1), at(r, j), at(r + 1, j + 1), at(r + 1, j));
+        }
+      }
+      for (let j = 0; j < 3; j++) idx.push(9, at(0, j + 1), at(0, j), 10, at(2, j), at(2, j + 1));
+      return { pos: Float64Array.from(pos), idx: Uint32Array.from(idx) };
+    };
+    const fat = tube(3);
+    const ids = new Uint32Array(fat.idx.length / 3);
+    assert.equal(assertMeshInvariants(toMesh(fat.pos, fat.idx, ids)).triangleCount, 18);
+    const thin = tube(1e-8);
+    const out = collapseFloat32Edges(thin.pos, thin.idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, thin.idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to

@@ -70,19 +70,43 @@ describe("Through openings", () => {
     // the middle of a side, where a square opening comes nearest its
     // centre: the nearest sample read 0.3% over the opening's width. The
     // cutter's edge there lies along the inset's own, so the figure is the
-    // inset's width, twice the edge distance less the border.
+    // inset's width, twice the edge distance less the border, less what
+    // the nudge on the cutter's points can take off it (√2 nudges a side).
     const r = build({ base: "cube" });
     assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
     const frac = r.state.borderFraction;
+    // A 100 mm cube's face centre is 50/√3 mm from each edge, its inradius.
+    const nudged = 2 * Math.SQRT2 * 1e-4 * (50 / Math.sqrt(3));
     for (const f of r.metrics.faceMetrics) {
       const designed = 2 * f.borderMinMm * (1 / frac - 1);
       assert.ok(
-        Math.abs(f.openingMinDiameterMm - designed) < 1e-9 * designed,
+        Math.abs(f.openingMinDiameterMm - (designed - nudged)) < 1e-9 * designed,
         `face ${f.faceIndex}: ${f.openingMinDiameterMm} mm, designed ${designed}`,
       );
     }
-    // A 100 mm cube's face centre is 50/√3 mm from each edge; the border takes 36%.
-    assert.ok(Math.abs(r.metrics.openingMinDiameterMm - 2 * (50 / Math.sqrt(3)) * 0.64) < 1e-9);
+    // The border takes 36%.
+    assert.ok(Math.abs(r.metrics.openingMinDiameterMm - (2 * (50 / Math.sqrt(3)) * 0.64 - nudged)) < 1e-9);
+  });
+
+  it("holds the floor to the cutter as nudged", () => {
+    // Each cutter point is nudged by up to 1e-4 of the largest inradius
+    // along each axis, which can bring an edge √2 nudges nearer the face
+    // centre: 1.2 µm a side on a 30 mm cube. An opening designed 1.5 µm
+    // over the 0.2 mm floor read 0.2015 mm and was cut, where its cutter
+    // can be narrower than the floor.
+    const D = 30;
+    const edgeDist = D / (2 * Math.sqrt(3));
+    const nudged = 2 * Math.SQRT2 * 1e-4 * edgeDist;
+    const at = (w) => build({
+      base: "cube", circumdiameterMm: D, borderFraction: 1 - w / (2 * edgeDist), filletMm: 0, wallMm: 0.4,
+    });
+    const open = at(0.2035);
+    assert.equal(open.validation.ok, true, open.validation.errors[0]?.message);
+    const got = open.metrics.openingMinDiameterMm;
+    assert.ok(Math.abs(got - (0.2035 - nudged)) < 1e-9, `reports ${got}`);
+    const closed = at(0.2015);
+    assert.equal(closed.metrics.openingMinDiameterMm, 0);
+    assert.ok(closed.validation.warnings.some((w) => /^6 of 6 faces .* stay closed/.test(w.message)));
   });
 
   it("goes straight through where Normal leans back", () => {

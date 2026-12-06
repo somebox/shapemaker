@@ -118,9 +118,16 @@ export function assertMeshInvariants(mesh) {
  * Collapse the edges whose two ends are one point in float32, where the
  * mesh is checked and the STL holds it. Every triangle on such an edge has
  * no area there, so {@link assertMeshInvariants} refuses the mesh: the ends
- * become one vertex (the first, at its own position), the triangles on the
- * edge go, and the vertices nothing uses any more are dropped. A mesh
- * without such an edge comes back as it is.
+ * become one vertex (the lower index, at its own position), the triangles
+ * on the edge go, and the vertices nothing uses any more are dropped. A
+ * mesh without such an edge comes back as it is.
+ *
+ * An edge is collapsed only where its two ends share no neighbour but the
+ * corners opposite it, as in `collapseCoincident` (csg.js). Elsewhere the
+ * collapse would fuse two other edges into one, or pinch the surface to
+ * one vertex that two sheets meet at (a waist of three such edges round a
+ * tube), which every edge check passes. Such an edge stays, and the mesh
+ * check refuses its triangles.
  * @param {Float64Array} positions64
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
@@ -132,34 +139,64 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
   const F = new Float32Array(positions64);
   const same = (a, b) =>
     F[a * 3] === F[b * 3] && F[a * 3 + 1] === F[b * 3 + 1] && F[a * 3 + 2] === F[b * 3 + 2];
-  /** @type {Int32Array|null} */
-  let root = null;
-  const find = (v) => {
-    while (root[v] !== v) v = root[v] = root[root[v]];
-    return v;
+  const nT = indices.length / 3;
+  /** Corners as collapsed so far, made on the first collapse. */
+  let T = null;
+  /** @type {Uint8Array|null} */
+  let alive = null;
+  /** @type {number[][]|null} vertex → the triangles it has been a corner of */
+  let vt = null;
+  const has = (t, v) => T[t * 3] === v || T[t * 3 + 1] === v || T[t * 3 + 2] === v;
+  const ring = (v) => {
+    const s = new Set();
+    for (const t of vt[v]) {
+      if (!alive[t] || !has(t, v)) continue;
+      for (let e = 0; e < 3; e++) if (T[t * 3 + e] !== v) s.add(T[t * 3 + e]);
+    }
+    return s;
   };
   let collapsed = 0;
-  for (let i = 0; i < indices.length; i += 3) {
+  for (let t = 0; t < nT; t++) {
     for (let k = 0; k < 3; k++) {
-      const a = indices[i + k], b = indices[i + (k + 1) % 3];
+      if (alive && !alive[t]) break;
+      const at = T ?? indices;
+      const a = at[t * 3 + k], b = at[t * 3 + (k + 1) % 3];
       if (a === b || !same(a, b) || (group && group[a] !== group[b])) continue;
-      if (!root) root = Int32Array.from({ length: F.length / 3 }, (_, v) => v);
-      const ra = find(a), rb = find(b);
-      if (ra === rb) continue;
-      // The lower index stands for both, whichever order they come in.
-      if (ra < rb) root[rb] = ra;
-      else root[ra] = rb;
+      if (!T) {
+        T = Int32Array.from(indices);
+        alive = new Uint8Array(nT).fill(1);
+        vt = Array.from({ length: F.length / 3 }, () => []);
+        for (let j = 0; j < indices.length; j++) vt[indices[j]].push(Math.floor(j / 3));
+      }
+      // Link condition: two triangles on the edge, and no neighbour of
+      // both ends but their two far corners.
+      let shared = 0;
+      for (const s of vt[a]) if (alive[s] && has(s, a) && has(s, b)) shared++;
+      if (shared !== 2) continue;
+      const nb = ring(b);
+      let common = 0;
+      for (const v of ring(a)) if (nb.has(v)) common++;
+      if (common !== 2) continue;
+      const keep = Math.min(a, b), drop = Math.max(a, b);
+      for (const s of vt[drop]) {
+        if (!alive[s] || !has(s, drop)) continue;
+        if (has(s, keep)) {
+          alive[s] = 0;
+          continue;
+        }
+        for (let j = 0; j < 3; j++) if (T[s * 3 + j] === drop) T[s * 3 + j] = keep;
+        vt[keep].push(s);
+      }
       collapsed++;
     }
   }
-  if (!root) return { positions: positions64, indices, faceIds: faceId, collapsed: 0 };
+  if (!collapsed) return { positions: positions64, indices, faceIds: faceId, collapsed: 0 };
   const keep = [];
   const keepFace = [];
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = find(indices[i]), b = find(indices[i + 1]), c = find(indices[i + 2]);
-    if (a === b || b === c || a === c) continue;
-    keep.push(a, b, c);
-    keepFace.push(faceId[i / 3]);
+  for (let t = 0; t < nT; t++) {
+    if (!alive[t]) continue;
+    keep.push(T[t * 3], T[t * 3 + 1], T[t * 3 + 2]);
+    keepFace.push(faceId[t]);
   }
   const remap = new Int32Array(F.length / 3).fill(-1);
   for (const v of keep) remap[v] = 0;
