@@ -17,9 +17,10 @@ import {
 import { radialSample } from "../src/geom/annulus.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import {
-  bandFaults, buildShell, fanPoint, filletSegmentsFor, insetFillet, kernelPoint, rimClearance,
-  ringWidth,
+  bandFaults, buildShell, evenWallsRefused, fanPoint, filletSegmentsFor, insetFillet, kernelPoint,
+  rimClearance, ringWidth,
 } from "../src/solid/shell.js";
+import { fixPatch } from "../src/controls.js";
 import { selfIntersections } from "./self-intersect.js";
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -582,18 +583,21 @@ describe("wallMode", () => {
     // On a shape: face 109 is such a face, and face 127 one whose nearest
     // sample is already too near. Both keep their unfilleted opening, and
     // Through sides, which measure their cutter, no longer close one.
+    // Face 91's filleted rim is 0.20004 mm across. Through's cutter, its
+    // points nudged up to 3.5 µm along each axis, can be 14 µm narrower,
+    // so there it keeps its unfilleted opening as well (3.04 mm).
     await loadCsg();
     const state = {
       base: "random", seed: 4056, jitter: 8, jitterMode: "radial", truncate: 40, wallMm: 1.4,
       roundingMm: 1.5, borderFraction: 0.2, filletMm: 1.5, edgeDiv: 4, wallMode: "even",
     };
-    for (const openingAxis of ["center", "through"]) {
+    for (const [openingAxis, unfilleted] of [["center", [109, 127]], ["through", [91, 109, 127]]]) {
       const r = compile({ ...state, openingAxis });
       assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
       const open = r.metrics.faceMetrics.filter((f) => f.openingMinDiameterMm > 0);
       assert.equal(open.length, 128, openingAxis);
       assert.deepEqual(
-        open.filter((f) => f.filletUsedMm === 0).map((f) => f.faceIndex), [109, 127], openingAxis,
+        open.filter((f) => f.filletUsedMm === 0).map((f) => f.faceIndex), unfilleted, openingAxis,
       );
     }
   });
@@ -699,6 +703,75 @@ describe("wallMode", () => {
     assert.equal(cornerOffsetsForWall(skeleton, frames, wall, plain), plain);
     // The slivers keep their corners' own moves, which hold to the limit.
     assert.equal(evenWallFit(skeleton, frames, wall, plain).ok, true);
+  });
+
+  it("does not move as one a short-edge cluster no move fits", () => {
+    // At Subdivide Twice 95% of a globe's edges are under 5% of the
+    // inradius. Their corners chained into one cluster around the shape,
+    // the nearest fit for planes facing every way was no move at all, and
+    // the inner surface lay on the outer one: compile threw "degenerate
+    // triangle", and the Wall slider stopped at ~2.5e14 mm.
+    const { skeleton } = compileShape({
+      base: "twistedglobe", seed: 4875, truncate: 40, subdiv: 2, wallMm: 2.4, wallMode: "even",
+    });
+    const frames = faceFrames(skeleton);
+    const plain = cornerOffsets(skeleton, frames);
+    const kept = offsetWallRange(skeleton, frames, plain);
+    assert.ok(kept.min > 0.999 && kept.max < 1.01, `wall kept ${kept.min}–${kept.max}`);
+    assert.equal(evenWallFit(skeleton, frames, 2.4, plain).ok, true);
+  });
+
+  it("builds a dense globe at Subdivide Twice with its wall, and offers a wall that holds", () => {
+    const state = {
+      base: "globe", seed: 844, truncate: 40, subdiv: 2, wallMm: 2.4, borderFraction: 0.2,
+      filletMm: 1.5, edgeDiv: 4, wallMode: "even",
+    };
+    const r = compile(state);
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.ok(r.metrics.wallMm.min >= 2.4 - 1e-5, "never thinner than the wall");
+    const ceiling = r.metrics.limits.wallMmMax;
+    assert.ok(ceiling > 2.4 && ceiling < 20, `Wall slider stops at ${ceiling} mm`);
+    const frames = faceFrames(r.skeleton);
+    assert.equal(evenWallFit(r.skeleton, frames, ceiling).ok, true);
+  });
+
+  it("refuses every wall when offsets leave a corner without half of it", () => {
+    // Offsets that move nothing shrink no edge and flip no face, so neither
+    // limit refused them. That is how the chained clusters above got built.
+    const { skeleton } = compileShape({ base: "cube", wallMode: "even" });
+    const frames = faceFrames(skeleton);
+    const still = new Float64Array(skeleton.positions.length);
+    const fit = evenWallFit(skeleton, frames, 1, still);
+    assert.equal(fit.ok, false);
+    assert.equal(fit.cause, "corner");
+    assert.equal(fit.limit, 0);
+    assert.equal(evenWallCeiling(skeleton, frames, still), 0);
+    // Half a wall short at one corner is enough.
+    const plain = cornerOffsets(skeleton, frames);
+    const half = plain.slice();
+    for (let c = 0; c < 3; c++) half[c] *= 0.49;
+    assert.equal(evenWallFit(skeleton, frames, 1, half).cause, "corner");
+    assert.equal(evenWallFit(skeleton, frames, 1, plain).ok, true);
+  });
+
+  it("refuses Even walls by name where a corner keeps under half the wall, offering Scaled walls that build", () => {
+    // What the shell throws on such a fit, and the app shows. No shape in
+    // the sweeps gets there, so the fit is the cube's offsets that move
+    // nothing, as above.
+    const state = { base: "cube", wallMode: "even" };
+    const { skeleton } = compileShape(state);
+    const frames = faceFrames(skeleton);
+    const still = new Float64Array(skeleton.positions.length);
+    assert.equal(evenWallFit(skeleton, frames, 1.4, still).cause, "corner");
+    const { message, validation } = evenWallsRefused();
+    assert.equal(validation.key, "wallMode");
+    assert.equal(validation.clampTo, "scaled");
+    assert.match(message, /^Even walls don't fit this shape .* Use Scaled walls$/);
+    const fix = fixPatch(validation, CONTROL_DEFS);
+    assert.deepEqual(fix.patch, { wallMode: "scaled" });
+    const r = compile({ ...state, ...fix.patch });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.ok(r.mesh.indices.length > 0);
   });
 
   it("keeps the wall ceiling per shape, by content", () => {

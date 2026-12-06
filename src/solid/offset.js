@@ -52,21 +52,12 @@ const AS_ONE_PLANES_MAX = 48;
 function fitOffsets(skeleton, frames, asOne, plain = null) {
   const P = skeleton.positions;
   const n = P.length / 3;
-  // Corners joined by a very short edge (Distort's vertex splits, the tiny
-  // triangles of a light Truncate) move as one: an exact offset would fold
-  // that edge within a fraction of a millimetre of wall.
-  let minInradius = Infinity;
-  for (const fr of frames) minInradius = Math.min(minInradius, fr.inradius);
-  const shortLen = 0.05 * minInradius;
-  const root = Array.from({ length: n }, (_, i) => i);
+  const base = (plain && shortClustersOf.get(plain)) || shortEdgeClusters(skeleton, frames);
+  const root = Array.from(base);
   const find = (i) => {
     while (root[i] !== i) i = root[i] = root[root[i]];
     return i;
   };
-  for (const [a, c] of skeleton.edges ?? edgeList(skeleton.faces)) {
-    const len = Math.hypot(P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]);
-    if (len < shortLen) root[find(a)] = find(c);
-  }
   for (const f of asOne) {
     const ring = skeleton.faces[f];
     for (let k = 1; k < ring.length; k++) root[find(ring[k])] = find(ring[0]);
@@ -110,7 +101,73 @@ function fitOffsets(skeleton, frames, asOne, plain = null) {
     out[v * 3] = out[r * 3]; out[v * 3 + 1] = out[r * 3 + 1]; out[v * 3 + 2] = out[r * 3 + 2];
   }
   const misfits = asOne.filter((f) => short.has(find(skeleton.faces[f][0])));
+  if (asOne.length === 0) shortClustersOf.set(out, base);
   return { dHat: out, misfits };
+}
+
+/** The short-edge clusters each set of plain offsets was fitted with. */
+const shortClustersOf = new WeakMap();
+
+/**
+ * Corners joined by a very short edge (Distort's vertex splits, the tiny
+ * triangles of a light Truncate) move as one: an exact offset would fold
+ * that edge within a fraction of a millimetre of wall. Short is 5% of the
+ * smallest inradius, so on a dense shape most edges are: 95% of a globe's
+ * at Subdivide Twice, whose corners then join into one cluster around the
+ * whole shape. No move keeps the wall from planes facing every way, the
+ * nearest fit is no move at all, and the inner surface lay on the outer
+ * one. A cluster with no move that keeps the wall from every plane it
+ * touches is therefore not moved as one: each of its corners takes its
+ * own move, as if no edge joined them.
+ * @returns {Int32Array} each corner's cluster root
+ */
+function shortEdgeClusters(skeleton, frames) {
+  const P = skeleton.positions;
+  const n = P.length / 3;
+  let minInradius = Infinity;
+  for (const fr of frames) minInradius = Math.min(minInradius, fr.inradius);
+  const shortLen = 0.05 * minInradius;
+  const root = new Int32Array(n);
+  for (let i = 0; i < n; i++) root[i] = i;
+  const find = (i) => {
+    while (root[i] !== i) i = root[i] = root[root[i]];
+    return i;
+  };
+  for (const [a, c] of skeleton.edges ?? edgeList(skeleton.faces)) {
+    const len = Math.hypot(P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]);
+    if (len < shortLen) root[find(a)] = find(c);
+  }
+  const size = new Int32Array(n);
+  for (let v = 0; v < n; v++) size[find(v)]++;
+  /** Faces each cluster of two or more corners touches, in face order. */
+  const touched = new Map();
+  skeleton.faces.forEach((ring, f) => {
+    for (const c of ring) {
+      const r = find(c);
+      if (size[r] < 2) continue;
+      let set = touched.get(r);
+      if (!set) touched.set(r, (set = new Set()));
+      set.add(f);
+    }
+  });
+  /** Clusters with no move that keeps the wall. */
+  const loose = new Set();
+  for (const [r, set] of touched) {
+    // The planes and their order are the ones `fitOffsets` fits.
+    const list = [];
+    for (const f of set) {
+      const [nx, ny, nz] = frames[f].normal;
+      if (!list.some((a) => a[0] * -nx + a[1] * -ny + a[2] * -nz > 1 - 1e-9)) list.push([-nx, -ny, -nz]);
+    }
+    const d = fitCorner(list);
+    if (list.some((a) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2] < RIGID_WALL_KEPT)) loose.add(r);
+  }
+  const roots = new Int32Array(n);
+  for (let v = 0; v < n; v++) {
+    const r = find(v);
+    roots[v] = loose.has(r) ? v : r;
+  }
+  return roots;
 }
 
 /** A face must keep this share of its width on the inner surface. */
@@ -189,36 +246,26 @@ function narrowBelow(frames) {
  * somewhere. Exported for tests.
  */
 export function thinnedFaces(skeleton, frames, dHat, wallMm) {
-  const P = skeleton.positions;
-  const thinMm = narrowBelow(frames);
+  const { narrow, outerOf, weightsOf, turnOf } = narrowFaces(skeleton, frames);
   const out = [];
-  for (let f = 0; f < skeleton.faces.length; f++) {
+  for (const f of narrow) {
     const ring = skeleton.faces[f];
-    const { origin, u, w, edgeDist, edgeDistMin } = frames[f];
-    // Only a narrow face moves as one: a wide one would drag its
-    // neighbours' corners far from where their own planes put them.
-    if (!(2 * edgeDistMin < thinMm)) continue;
+    const { u, w, edgeDist } = frames[f];
+    const outer = outerOf[f], wgt = weightsOf[f], turn = turnOf[f];
     const n = ring.length;
-    const outer = new Float64Array(n * 2), inner = new Float64Array(n * 2);
+    const inner = new Float64Array(n * 2);
     for (let k = 0; k < n; k++) {
       const v = ring[k];
-      const dx = P[v * 3] - origin[0], dy = P[v * 3 + 1] - origin[1], dz = P[v * 3 + 2] - origin[2];
       const ex = wallMm * dHat[v * 3], ey = wallMm * dHat[v * 3 + 1], ez = wallMm * dHat[v * 3 + 2];
-      outer[k * 2] = dx * u[0] + dy * u[1] + dz * u[2];
-      outer[k * 2 + 1] = dx * w[0] + dy * w[1] + dz * w[2];
       inner[k * 2] = outer[k * 2] + ex * u[0] + ey * u[1] + ez * u[2];
       inner[k * 2 + 1] = outer[k * 2 + 1] + ex * w[0] + ey * w[1] + ez * w[2];
     }
-    // Where the centroid lands on the inner face, and which way the ring runs.
-    const wgt = meanValueWeights(outer, 0, 0);
-    let mx = 0, my = 0, area2 = 0;
+    // Where the centroid lands on the inner face.
+    let mx = 0, my = 0;
     for (let k = 0; k < n; k++) {
-      const k2 = (k + 1) % n;
       mx += wgt[k] * inner[k * 2];
       my += wgt[k] * inner[k * 2 + 1];
-      area2 += outer[k * 2] * outer[k2 * 2 + 1] - outer[k2 * 2] * outer[k * 2 + 1];
     }
-    const turn = area2 < 0 ? -1 : 1;
     for (let k = 0; k < n; k++) {
       const k2 = (k + 1) % n;
       const ax = inner[k * 2], ay = inner[k * 2 + 1];
@@ -232,6 +279,51 @@ export function thinnedFaces(skeleton, frames, dHat, wallMm) {
     }
   }
   return out;
+}
+
+/** {@link narrowFaces} per frames array, with the skeleton it was made for. */
+const narrowFacesOf = new WeakMap();
+
+/**
+ * The narrow faces, with what {@link thinnedFaces} needs of them that no
+ * wall changes: corners in the face's own frame, the centroid's mean value
+ * weights, and which way the ring runs. The Wall ceiling search asks for
+ * thin faces at hundreds of walls; on a dense globe every face is narrow,
+ * and working these out at each wall took most of 14 s.
+ */
+function narrowFaces(skeleton, frames) {
+  const hit = narrowFacesOf.get(frames);
+  if (hit && hit.skeleton === skeleton && hit.positions === skeleton.positions) return hit;
+  const P = skeleton.positions;
+  const thinMm = narrowBelow(frames);
+  const narrow = [], outerOf = [], weightsOf = [], turnOf = [];
+  for (let f = 0; f < skeleton.faces.length; f++) {
+    const ring = skeleton.faces[f];
+    const { origin, u, w, edgeDistMin } = frames[f];
+    // Only a narrow face moves as one: a wide one would drag its
+    // neighbours' corners far from where their own planes put them.
+    if (!(2 * edgeDistMin < thinMm)) continue;
+    const n = ring.length;
+    const outer = new Float64Array(n * 2);
+    for (let k = 0; k < n; k++) {
+      const v = ring[k];
+      const dx = P[v * 3] - origin[0], dy = P[v * 3 + 1] - origin[1], dz = P[v * 3 + 2] - origin[2];
+      outer[k * 2] = dx * u[0] + dy * u[1] + dz * u[2];
+      outer[k * 2 + 1] = dx * w[0] + dy * w[1] + dz * w[2];
+    }
+    let area2 = 0;
+    for (let k = 0; k < n; k++) {
+      const k2 = (k + 1) % n;
+      area2 += outer[k * 2] * outer[k2 * 2 + 1] - outer[k2 * 2] * outer[k * 2 + 1];
+    }
+    narrow.push(f);
+    outerOf[f] = outer;
+    weightsOf[f] = meanValueWeights(outer, 0, 0);
+    turnOf[f] = area2 < 0 ? -1 : 1;
+  }
+  const made = { skeleton, positions: P, narrow, outerOf, weightsOf, turnOf };
+  narrowFacesOf.set(frames, made);
+  return made;
 }
 
 /**
@@ -314,18 +406,31 @@ export function offsetFaceLimit(skeleton, frames, dHat, { skipNarrow = false } =
 }
 
 /**
+ * Least share of the wall any corner may keep from one of its face planes
+ * before Even walls are refused outright. Every fit keeps the whole wall
+ * where a move that does so exists, and a corner fitted on its own always
+ * has one on a shape star-shaped about the origin. Only a cluster of
+ * corners can lack one: a cluster that chains around a dense shape once
+ * left most corners with no wall, the inner surface on the outer one, and
+ * neither limit refused it, since nothing moved to fold or flip.
+ */
+export const EVEN_WALL_KEPT_MIN = 0.5;
+
+/**
  * The offsets an Even-wall shell is built with at one wall, and whether
- * that wall holds: no inner edge folds, before or after sliver faces move
- * as one, and no face turns inside out.
+ * that wall holds: every corner keeps at least {@link EVEN_WALL_KEPT_MIN}
+ * of the wall, no inner edge folds, before or after sliver faces move as
+ * one, and no face turns inside out.
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
  * @param {object[]} frames
  * @param {number} wallMm
  * @param {Float64Array} [plain]  `cornerOffsets(skeleton, frames)`, if at hand
- * @param {{ fits: Map, edge: Map, flip: Map }} [seen]  what earlier calls
- *   for this skeleton worked out (see {@link evenWallCeiling})
- * @returns {{ ok: boolean, dHat: Float64Array, limit: number, cause: 'edge'|'face'|null, face: number }}
+ * @param {{ fits: Map, edge: Map, flip: Map, held?: Map }} [seen]  what
+ *   earlier calls for this skeleton worked out (see {@link evenWallCeiling})
+ * @returns {{ ok: boolean, dHat: Float64Array, limit: number, cause: 'corner'|'edge'|'face'|null, face: number }}
  *   `limit` is the wall these offsets hold below; when the wall is refused,
- *   `cause` says which limit refused it and `face` the face that flips
+ *   `cause` says which limit refused it and `face` the face that flips. A
+ *   corner left without its wall refuses every wall (`limit` 0).
  */
 export function evenWallFit(
   skeleton, frames, wallMm, plain = cornerOffsets(skeleton, frames), seen = null,
@@ -335,12 +440,16 @@ export function evenWallFit(
     if (!map.has(d)) map.set(d, make());
     return map.get(d);
   };
+  const heldOf = (d) => kept(seen?.held, d, () => offsetWallRange(skeleton, frames, d).min);
+  const wallLess = (d) => ({ ok: false, dHat: d, limit: 0, cause: "corner", face: -1 });
+  if (!(heldOf(plain) >= EVEN_WALL_KEPT_MIN)) return wallLess(plain);
   const edgeOf = (d) => kept(seen?.edge, d, () => offsetWallLimit(skeleton, d));
   let limit = edgeOf(plain);
   if (wallMm >= limit) return { ok: false, dHat: plain, limit, cause: "edge", face: -1 };
   // Sliver faces this wall would turn inside out move as one piece.
   const dHat = cornerOffsetsForWall(skeleton, frames, wallMm, plain, seen?.fits);
   if (dHat !== plain) {
+    if (!(heldOf(dHat) >= EVEN_WALL_KEPT_MIN)) return wallLess(dHat);
     limit = edgeOf(dHat);
     if (wallMm >= limit) return { ok: false, dHat, limit, cause: "edge", face: -1 };
   }
@@ -378,6 +487,8 @@ export function evenWallCeiling(skeleton, frames, plain = cornerOffsets(skeleton
  *   builder refuses, and the thickest wall on offer
  */
 export function evenWallLimits(skeleton, frames, plain = cornerOffsets(skeleton, frames), under = Infinity) {
+  // A corner the offsets leave without its wall refuses every wall.
+  if (!(offsetWallRange(skeleton, frames, plain).min >= EVEN_WALL_KEPT_MIN)) return { refusedFrom: 0, ceiling: 0 };
   const edge = offsetWallLimit(skeleton, plain);
   const flip = offsetFaceLimit(skeleton, frames, plain);
   // From the plain edge limit on, every wall is refused.
@@ -385,7 +496,7 @@ export function evenWallLimits(skeleton, frames, plain = cornerOffsets(skeleton,
   const from = (first) => ({ refusedFrom: first, ceiling: 0.9 * first });
   if (!Number.isFinite(end)) return { refusedFrom: end, ceiling: end };
   // The search tries many walls; most share their offsets and limits.
-  const seen = { fits: new Map(), edge: new Map([[plain, edge]]), flip: new Map([[plain, flip]]) };
+  const seen = { fits: new Map(), edge: new Map([[plain, edge]]), flip: new Map([[plain, flip]]), held: new Map() };
   const probe = (w) => evenWallFit(skeleton, frames, w, plain, seen);
   /** Slivers the plain offsets leave thin at a wall: more as it grows. */
   const thinAt = (w) => thinnedFaces(skeleton, frames, plain, w).length;

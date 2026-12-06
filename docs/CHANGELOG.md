@@ -151,6 +151,92 @@ onward every release gets a full entry here, and breaking changes to the
     inside that does, if that has a micron of room. A face with no such
     point is fanned from its centroid, as before, and counted in the
     warning below.
+- **With Rounding, openings on subdivided faces are built as designed.** A
+  rounded edge carried one edge's worth of points along the whole parent
+  edge, so a subdivided face's side on it had one to four points where it
+  has nine without Rounding. The opening is built from points along the
+  rays to them, and it ran straight across its own outline: on an
+  icosahedron at Subdivide Twice with Rounding 1 mm it came out 3.61 mm
+  across where 4.86 mm was designed. Each such side now has its nine
+  points, and that opening is 4.68 mm across (4.71 mm with Rounding off).
+  Shapes with Subdivide and Rounding have a sixth to two fifths more
+  triangles for it (189,000 for 148,680 on that one), and a rim's rounding
+  can change on a face along a parent edge, either way, to fit the border
+  the opening as designed leaves it.
+- **More shapes with Subdivide Twice and Rounding build.** In a sweep of 300
+  random states with Subdivide, Rounding, and Truncate or Distort, 48 failed
+  with an internal error and 14 still do. Shapes that built before are
+  unchanged. Of the 34 that build now, 11 cross themselves somewhere, 6 of
+  them with the "could not be fitted" warning. What changed:
+  - At a needle corner a rounded edge's end could reach past the first
+    subdivision point on its parent edge (a quarter of the way along at
+    Subdivide Twice), and the face between that point and the corner lost
+    its side on the edge (30 of the 48). Such an edge's rounding now
+    narrows until its end stops short of that point, as it already did to
+    stop short of the middle of the edge, and the Rounding slider's
+    ceiling follows.
+  - Where a rounded edge ends at a corner whose other edges are sharp, the
+    patch that closes its end can stand edge-on to the centre, and was
+    sometimes built facing in. It now faces the way the faces around it do.
+  - Under Even walls the inner copy of a corner's rounding could be drawn in
+    so far, to 1/64 of its size, that two of its points became one in the
+    STL. It now stops before a triangle gets too thin for the file to hold,
+    as described above, and a face that still does not fit is counted in
+    the warning.
+  - Still failing: 6 under Even walls on a Globe or Twisted globe at
+    Subdivide Twice, with Rounding off too (nearly every edge there is
+    shorter than the length under which Even walls move an edge's two
+    corners as one, and the inner surface lands on the outer one), and 8
+    with Smooth on as well.
+- **Shapes with Smooth, Subdivide and Rounding that failed now build**, with
+  the "could not be fitted" warning on almost all of them. In a sweep of 300
+  random states with Smooth 20 or 50 as well, 42 failed and 2 still do, and
+  the 8 with Smooth above now build. Shapes that built before are unchanged.
+  All 48 that build now cross themselves somewhere, as 110 of the 227 that
+  already built do; 46 of the 48 carry the warning. What changed:
+  - Smooth bends a parent edge into short runs, and Truncate or Distort can
+    leave one a few microns long under a band half a millimetre wide. Where
+    a knee or a merged end moved such a run's end past its first point, its
+    rounded strip was built facing in. Strips now face the way the faces
+    beside them do. The strip still folds there.
+  - Where Smooth bends a parent face, two rounded edges can end microns
+    apart at one of its corners, on nearly one line from the face centre,
+    and the opening got two points that are one point in the STL. Such
+    points are now one point.
+  - The 2 still failing are the Even-wall fault above. It also lets 3 more
+    states build with walls hundredths of a millimetre thick, as 3 others
+    already did.
+- **Even walls on dense globes no longer put the inner surface on the
+  outer one**: the Even-wall fault the two entries above leave failing. On
+  a Globe or Twisted globe at Subdivide Twice nearly every edge is shorter
+  than the length under which Even walls move an edge's two corners
+  together, so the corners joined into one group around the whole shape.
+  No single move keeps the wall from faces that point every way, and the
+  nearest fit was no move at all. The build failed, or built with almost
+  no wall, and the Wall slider went to some 10¹⁴ mm. Such a group no
+  longer moves together; each of its corners takes its own move. A Twisted
+  globe with Truncate 40 at Subdivide Twice now builds at 2.4 mm with the
+  wall within 0.1% everywhere, and the slider stops at 8.2 mm. With
+  Distort or a light Truncate as well, the corners those leave close
+  together now fold early, and such a shape is refused beyond a wall of 0
+  to 3.5 mm (4 to 15 mm at Subdivide None). As a check, a wall that
+  leaves any corner less than half of it is refused, with Scaled walls
+  offered. In a sweep of 600 random states under Even walls, no shape that
+  built with its wall changes, nor does its Wall slider. 6 that built with
+  almost no wall and 4 that failed are now refused with a message. The 5
+  that still fail all have Smooth on, and none is this fault.
+- **The smallest opening is measured on the opening as it is built**: the
+  nearest point of its rim, where it used to be the nearest of the points
+  the rim is built from. That read 4.86 mm on the shape above, and 5% over
+  what was built on a dodecahedron at Subdivide Once (6.48 mm for 6.16 mm).
+  Under Through sides it is measured on the cutter, less the few microns
+  its points are nudged by to keep the boolean clear of contacts, and the
+  0.2 mm floor is held to that. On a shape that has
+  not changed the figure reads the same or lower: about 3% lower where the
+  openings are round (10% at Draft quality), and far lower on a sliver
+  face, where the points all lie far out along the face and the rim
+  between two of them passes close to its centre. It never reads more than
+  the opening as designed.
 - **A warning says when a face could not be fitted**, with the count.
   Those faces are built as they are and may pass through their neighbours.
   A face that a second layout of its inner opening fits is not counted.
@@ -184,9 +270,10 @@ onward every release gets a full entry here, and breaking changes to the
   past their opening. Their walls could cross before.
 
   The Fillet slider's maximum used to count every face. It now leaves out
-  a face whose opening would be under 0.2 mm across on the outer face, and
-  one closed where its opening meets the inner surface: both stay closed,
-  and the slider can go further on shapes that have them.
+  a face whose opening would be under 0.2 mm across on the outer face
+  (under Through sides, once the cutter's nudge is taken off), and one
+  closed where its opening meets the inner surface: both stay closed, and
+  the slider can go further on shapes that have them.
 
   Under Scaled walls and under Straight sides the 0.2 mm is held on the
   outer face only, and an opening can be narrower where it meets the inner

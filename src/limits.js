@@ -10,8 +10,8 @@ import { edgeKey } from "./geom/edgesub.js";
 import { DEFAULT_STATE, SPIKE_T_MAX } from "./schema.js";
 import { evenWallCeiling } from "./solid/offset.js";
 import { buildMacroTopology } from "./solid/macro-topo.js";
-import { shareRunWidths } from "./solid/edgeround.js";
-import { OPENING_MIN_MM } from "./solid/shell.js";
+import { shareRunWidths, trimCaps } from "./solid/edgeround.js";
+import { CUTTER_NUDGE, OPENING_MIN_MM } from "./solid/shell.js";
 
 /** Practical FDM floor (≈ 6 lines at 0.4 mm nozzle). */
 export const PRINTABLE_BORDER_MM = 2.5;
@@ -68,9 +68,10 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  * skeleton and the border tell, and one too thin at its inner end, which
  * only the built shell tells (`info.closedAtInnerEnd`). Without a shell
  * the second kind counts as open, and the ceiling can sit below what the
- * faces that open can take.
+ * faces that open can take. Under Through sides the outer face is held to
+ * the floor with the cutter's nudge taken off, as the shell holds it.
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
- * @param {{ borderMm?: number|null, borderFraction?: number|null }} state
+ * @param {{ borderMm?: number|null, borderFraction?: number|null, openingAxis?: string }} state
  * @param {object[]} [frames]  `faceFrames(skeleton)`, if at hand
  * @param {number[]|null} [closedAtInnerEnd]  faces of this skeleton that the
  *   shell built from it keeps closed for an opening under the floor at its
@@ -79,6 +80,9 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  */
 export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), closedAtInnerEnd = null) {
   const closed = closedAtInnerEnd?.length ? new Set(closedAtInnerEnd) : null;
+  const nudged = state.openingAxis === "through"
+    ? 2 * Math.SQRT2 * CUTTER_NUDGE * inradiusRange(frames).max
+    : 0;
   let least = Infinity;
   for (let fi = 0; fi < frames.length; fi++) {
     if (closed?.has(fi)) continue;
@@ -87,7 +91,7 @@ export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), cl
       ? state.borderMm / frame.edgeDistMin
       : state.borderFraction;
     if (!(Number.isFinite(fraction) && fraction >= 0 && fraction < 1)) continue;
-    if (2 * (1 - fraction) * frame.edgeDistMin < OPENING_MIN_MM) continue;
+    if (2 * (1 - fraction) * frame.edgeDistMin - nudged < OPENING_MIN_MM) continue;
     const corners = [];
     for (const vi of skeleton.faces[fi]) {
       corners.push(projectToFrame(
@@ -223,8 +227,9 @@ export function computeLimits(skeleton, state, closedAtInnerEnd = null) {
 /**
  * Maximum physical ball radius (mm) that Stage-2 dihedral edge rounding can
  * apply across the skeleton's convex macro edges, accounting for per-edge
- * face-band budgets (w = r·cot(ω/2) ≤ allow) and the 0.45·len corner-trim
- * solver in buildEdgeRounding.
+ * face-band budgets (w = r·cot(ω/2) ≤ allow) and the corner-trim solver in
+ * buildEdgeRounding (trims within 0.45·len, and short of an edge's first
+ * subdivision vertex: `trimCaps`).
  */
 function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
   const { positions, faces } = skeleton;
@@ -305,7 +310,7 @@ function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
       if (!(w >= wFloor) || !Number.isFinite(w)) w = 0;
     }
     const r = cotHalf > 1e-9 ? w / cotHalf : w;
-    edges.push({ keys: me.keys, ma: me.ma, mb: me.mb, u, v, d, r, w, cotHalf, len });
+    edges.push({ keys: me.keys, ma: me.ma, mb: me.mb, u, v, d, r, w, cotHalf, len, cap: trimCaps(me.verts, P) });
   }
 
   const edgeByTopo = new Map();
@@ -350,7 +355,7 @@ function maxMacroEdgeRoundingMm(skeleton, frames, openings, state) {
         if (!cornerVerts.has(vert)) continue;
         for (const m of [e.ma, e.mb]) {
           const l = trimAt(e, vert, m);
-          const cap = 0.45 * e.len;
+          const cap = vert === e.u ? e.cap.start : e.cap.end;
           if (!(l > cap)) continue;
           const other = otherEdgeAtMacro(m, vert, e);
           const k = pass < 11 ? (0.999 * cap) / l : 0;

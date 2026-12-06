@@ -10,7 +10,9 @@ import { writeBinaryStl } from "../src/export/stl.js";
 import { edgeList } from "../src/skeleton.js";
 import { faceFrames, fromFaceFrame, projectToFrame } from "../src/faceframe.js";
 import { buildMacroTopology } from "../src/solid/macro-topo.js";
-import { buildEdgeRounding, shareRunWidths } from "../src/solid/edgeround.js";
+import { buildEdgeRounding, shareRunWidths, trimCaps } from "../src/solid/edgeround.js";
+import { edgeInteriorFractions } from "../src/geom/edgesub.js";
+import { DEFAULT_STATE } from "../src/schema.js";
 import { hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
 
 const REF_TRIS = 7200;
@@ -406,7 +408,11 @@ describe("edge rounding with subdivision", () => {
           });
           assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
           assertMeshInvariants(r.mesh);
-          assert.ok(r.metrics.roundingMm.min > 0.4, JSON.stringify(r.metrics.roundingMm));
+          // The smallest radius is a rim lip's. On the tetrahedron's faces
+          // along a parent edge the opening wall leans 55° under the
+          // border, and the lip is held to the flat the edge strip leaves
+          // beside the opening as designed: 0.39 mm at Subdivide 2.
+          assert.ok(r.metrics.roundingMm.min > 0.35, JSON.stringify(r.metrics.roundingMm));
           assert.ok(Math.abs(r.metrics.roundingMm.max - 0.5) < 1e-6);
         });
       }
@@ -485,6 +491,121 @@ describe("edge rounding with subdivision", () => {
       );
       const v0 = sharp.metrics.volumeMm3, v1 = round.metrics.volumeMm3;
       assert.ok(v1 < v0 && v1 > 0.9 * v0, `${base} subdiv=${subdiv}: volume ${v0} → ${v1}`);
+    }
+  });
+
+  it("builds a subdivided face's opening as designed, and reports it as built", () => {
+    // An opening is built from its samples along the rays to the points of
+    // the face's boundary ring, joined by straight segments, and the
+    // smallest opening is that rim's width. A rounding strip used to spread
+    // one edge's samples over the whole parent edge, which left a
+    // subdivided face's side on it one to four points: on the icosahedron
+    // at Subdivide 2 the rim ran straight between two of them, 3.61 mm
+    // across an opening designed 4.86 mm wide, while the figure, read off
+    // the nearest sample, said 4.86.
+    // Designed: the inset's own width, twice the edge distance less the
+    // border. The rim is inscribed in the outline, so it is never wider;
+    // the nearest sample was, by 5% on the dodecahedron's faces.
+    for (const [base, subdiv] of [
+      ["icosahedron", 1], ["icosahedron", 2], ["cube", 2], ["dodecahedron", 1],
+    ]) {
+      for (const roundingMm of [0, 1]) {
+        clearPipelineCache();
+        const r = compile({ base, subdiv, roundingMm });
+        assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+        const frac = r.state.borderFraction;
+        let least = Infinity;
+        for (const f of r.metrics.faceMetrics) {
+          const designed = 2 * f.borderMinMm * (1 / frac - 1);
+          const built = f.openingMinDiameterMm;
+          assert.ok(
+            built <= designed * (1 + 1e-9) && built > 0.95 * designed,
+            `${base} subdiv=${subdiv} rounding=${roundingMm} face ${f.faceIndex}: ` +
+              `built ${built.toFixed(3)} mm, designed ${designed.toFixed(3)}`,
+          );
+          least = Math.min(least, built);
+        }
+        assert.equal(r.metrics.openingMinDiameterMm, least);
+      }
+    }
+  });
+
+  it("gives every side of a subdivided face its edge samples under rounding", () => {
+    // A side is a seam inside the parent face, or one stretch of a rounded
+    // parent edge between two subdivision vertices. Either way it carries
+    // the edge samples: ten segments to a side at Normal, thirty points to
+    // a triangle's ring. The middle sides of a 4:1 split used to get one.
+    for (const subdiv of [1, 2]) {
+      const state = { ...DEFAULT_STATE, base: "icosahedron", subdiv };
+      const skeleton = scaleSkeleton(hullSkeletonForBase(state.base, state), 50);
+      const verts = [];
+      for (let i = 0; i < skeleton.positions.length; i += 3) {
+        verts.push([skeleton.positions[i], skeleton.positions[i + 1], skeleton.positions[i + 2]]);
+      }
+      const { faceRings } = buildEdgeRounding(skeleton, faceFrames(skeleton), {
+        radiusForEdge: () => 1,
+        allowForEdge: () => 1,
+        segments: roundingSegmentsFor(10),
+        lengthwise: edgeInteriorFractions(10),
+        pushVert: (x, y, z) => verts.push([x, y, z]) - 1,
+        getVert: (i) => verts[i],
+      });
+      assert.equal(faceRings.size, 20 * 4 ** subdiv);
+      for (const [f, ring] of faceRings) {
+        assert.equal(ring.length, 30, `subdiv=${subdiv} face ${f}`);
+        assert.equal(new Set(ring).size, 30, `subdiv=${subdiv} face ${f}`);
+      }
+    }
+  });
+
+  it("keeps a subdivision vertex's column where a corner trim reaches just to it", () => {
+    // At Subdivide Twice an icosahedron's parent edge has its first
+    // subdivision vertex a quarter of the way along, and every corner is
+    // 60°, so two strips of width w trim w·cot 30° from it. A trim within a
+    // billionth of the span short of that vertex passed the cap, and the
+    // vertex's column was dropped as one at the strip's end: the faces
+    // either side of it lost their side on the edge (rings of 11 and 21
+    // points where 12 and 30 are built).
+    const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    const state = { ...DEFAULT_STATE, base: "icosahedron", subdiv: 2 };
+    const skeleton = scaleSkeleton(hullSkeletonForBase(state.base, state), 50);
+    const pos = skeleton.positions;
+    const P = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+    const valence = new Map();
+    for (const ring of skeleton.faces) for (const v of ring) valence.set(v, (valence.get(v) ?? 0) + 1);
+    const corners = [...valence].filter(([, n]) => n === 5).map(([v]) => v);
+    const [a, b] = [corners[0], corners.slice(1).sort((x, y) => dist(P(x), P(corners[0])) - dist(P(y), P(corners[0])))[0]];
+    const len = dist(P(a), P(b));
+    const onEdge = [];
+    for (let i = 0; i < pos.length / 3; i++) {
+      if (Math.abs(dist(P(i), P(a)) + dist(P(i), P(b)) - len) < 1e-9) onEdge.push(i);
+    }
+    onEdge.sort((x, y) => dist(P(x), P(a)) - dist(P(y), P(a)));
+    assert.equal(onEdge.length, 5);
+    const quarter = dist(P(onEdge[1]), P(a));
+    const { start } = trimCaps(onEdge, P);
+    assert.ok(start < quarter && start > quarter - 1e-5 * len, `cap ${start} for a vertex at ${quarter}`);
+
+    const ringSizes = (w) => {
+      const verts = [];
+      for (let i = 0; i < pos.length; i += 3) verts.push([pos[i], pos[i + 1], pos[i + 2]]);
+      const { faceRings } = buildEdgeRounding(skeleton, faceFrames(skeleton), {
+        radiusForEdge: () => 100,
+        allowForEdge: () => w,
+        segments: roundingSegmentsFor(10),
+        lengthwise: edgeInteriorFractions(10),
+        pushVert: (x, y, z) => verts.push([x, y, z]) - 1,
+        getVert: (i) => verts[i],
+      });
+      const sizes = {};
+      for (const ring of faceRings.values()) sizes[ring.length] = (sizes[ring.length] ?? 0) + 1;
+      return sizes;
+    };
+    const reach = quarter * Math.tan(Math.PI / 6);
+    const built = ringSizes(reach * 0.999);
+    assert.deepEqual(built, { 12: 60, 30: 260 });
+    for (const k of [1 - 1e-11, 1 - 1e-13, 1, 1 + 1e-13]) {
+      assert.deepEqual(ringSizes(reach * k), built, `width ${k} of the reach`);
     }
   });
 

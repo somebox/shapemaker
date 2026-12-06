@@ -4,6 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compile.js";
+import { assertMeshInvariants, collapseFloat32Edges, toMesh } from "../src/mesh.js";
 import { selfIntersections } from "./self-intersect.js";
 
 const CASES = [
@@ -18,11 +19,31 @@ const CASES = [
   // An untrimmed sharp strip end and an inset corner on the same point.
   { base: "twistedglobe", jitter: 12.5, roundingMm: 0.5, openings: false },
   { base: "twistedglobe", jitter: 30, jitterMode: "both", roundingMm: 1 },
+  // Subdivide 2 on a globe: a rounded strip ends at a corner whose other
+  // spokes are sharp, and the flat fill closing its end stands edge-on to
+  // the origin. Wound by its normal it ran with the face rings beside it
+  // ("directed edge used twice"); it now winds against them.
+  { base: "globe", points: 14, seed: 2919, wallMm: 2.4, roundingMm: 0.5, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 0, subdiv: 2, edgeDiv: 4 },
+  // Smooth with Subdivide bends a parent edge into runs; Truncate and
+  // Distort leave some a few microns long under a band half a millimetre
+  // wide. A knee mitre (first) or an end-row merge (second) moved an end
+  // column past the run's first sample, the strip's first quad turned
+  // over, and the strip, wound by that quad, ran with its faces ("directed
+  // edge used twice"). Strips now wind against the face rings. Both still
+  // cross themselves there, and say so.
+  { base: "octahedron", seed: 60, wallMm: 2.4, roundingMm: 1, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", soften: 20, wallModes: ["scaled"] },
+  { base: "octahedron", seed: 2289, wallMm: 2.4, roundingMm: 0.5, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 4.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
+  // Smooth bends a parent face, and two strips' ends at one of its corners
+  // stay microns apart, on nearly one ray from the face centre: the
+  // opening's points on those two rays were one point in float32
+  // ("degenerate triangle"). Such an edge is now collapsed.
+  { base: "sphere", points: 12, seed: 107, wallMm: 2.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 1.5, subdiv: 1, edgeDiv: 4, soften: 50, wallModes: ["scaled"] },
+  { base: "sphere", points: 12, seed: 1546, wallMm: 2.4, roundingMm: 2, truncate: 40, borderFraction: 0.6, filletMm: 0, subdiv: 1, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding regressions", () => {
-  for (const c of CASES) {
-    for (const wallMode of ["even", "scaled"]) {
+  for (const { wallModes = ["even", "scaled"], ...c } of CASES) {
+    for (const wallMode of wallModes) {
       it(`${JSON.stringify(c)} (${wallMode})`, () => {
         const r = compile({ ...c, wallMode });
         assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
@@ -119,6 +140,17 @@ const CROSSING = [
   // laid out along rays from the centroid, folded ("degenerate triangle").
   // Those faces now stay closed.
   { base: "cuboctahedron", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 4.5, seed: 2600, edgeDiv: 4, subdiv: 1, openingAxis: "normal", soften: 50, wallModes: ["scaled"] },
+  // Subdivide 2 puts a vertex at a quarter of each parent edge, and a
+  // needle corner's trim (up to 0.45 of the edge) reached past it: the
+  // vertex got no strip column, the face between it and the corner lost
+  // its side on the edge, and its ring kept the raw skeleton vertex ("mesh
+  // is not closed"). Trims now stop short of that vertex.
+  { base: "icosidodeca", seed: 3999, wallMm: 2.4, roundingMm: 3, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", wallModes: ["scaled"] },
+  // Even walls: the inner fit halved a corner's inner rounding to 1/64,
+  // and a cap a tenth of a millimetre across kept two points 1 nm apart,
+  // one point in float32 ("degenerate triangle"). Such a halving is now
+  // taken back, and the corner keeps its size.
+  { base: "icosahedron", seed: 1795, wallMm: 1.4, roundingMm: 0.5, truncate: 15, borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
   // A needle face that stays closed among faces with openings: neither
   // the point carried in with it nor the mean point of its inner outline
   // sees all of that outline, and the inner fan passed through the next
@@ -140,6 +172,132 @@ describe("Stage-2 rounding does not fold through itself", () => {
       });
     }
   }
+});
+
+describe("edges float32 cannot hold", () => {
+  // A tetrahedron whose edge 1–3 is split at vertex 4, a nanometre from 3:
+  // closed, but its two triangles on edge 4–3 have no area in float32.
+  const positions = Float64Array.from([
+    0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10,
+    0, 0, 10 + 1e-9,
+  ]);
+  const indices = Uint32Array.from([0, 2, 1, 0, 1, 4, 0, 4, 3, 1, 2, 4, 4, 2, 3, 2, 0, 3]);
+  const faceId = Uint32Array.from([0, 1, 1, 2, 2, 3]);
+
+  it("become one point, and their triangles go", () => {
+    assert.throws(() => assertMeshInvariants(toMesh(positions, indices, faceId)), /degenerate triangle/);
+    const out = collapseFloat32Edges(positions, indices, faceId);
+    assert.equal(out.collapsed, 1);
+    assert.deepEqual([...out.indices], [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+    assert.deepEqual([...out.faceIds], [0, 1, 2, 3]);
+    assert.deepEqual([...out.positions], [...positions.slice(0, 12)]);
+    assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+  });
+
+  it("stay when their ends are on different surfaces", () => {
+    // 3 and 4 as an outer point and an inner one: a wall with no thickness.
+    const group = Uint8Array.from([0, 0, 0, 0, 1]);
+    const out = collapseFloat32Edges(positions, indices, faceId, group);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, indices);
+  });
+
+  it("leave a mesh without them as it is", () => {
+    const tet = Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+    const out = collapseFloat32Edges(positions.slice(0, 12), tet, faceId.slice(0, 4));
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, tet);
+  });
+
+  it("stay where collapsing them would pinch the surface to one vertex", () => {
+    // A closed three-sided tube with a waist: rings at heights 0, 10 and
+    // 20, capped by an apex at each end. Its waist ring is 1e-8 mm across,
+    // one point in float32. Collapsed, it left two cones meeting at one
+    // vertex: no wall there, and every edge still has its two triangles,
+    // so the mesh check passed it.
+    const tube = (waist) => {
+      const radii = [10, waist, 10];
+      const pos = [];
+      for (let r = 0; r < 3; r++) {
+        for (let j = 0; j < 3; j++) {
+          const a = (2 * Math.PI * j) / 3;
+          pos.push(5 + radii[r] * Math.cos(a), 5 + radii[r] * Math.sin(a), 10 * r);
+        }
+      }
+      pos.push(5, 5, -5, 5, 5, 25);
+      const at = (r, j) => r * 3 + (j % 3);
+      const idx = [];
+      for (let r = 0; r < 2; r++) {
+        for (let j = 0; j < 3; j++) {
+          idx.push(at(r, j), at(r, j + 1), at(r + 1, j + 1), at(r, j), at(r + 1, j + 1), at(r + 1, j));
+        }
+      }
+      for (let j = 0; j < 3; j++) idx.push(9, at(0, j + 1), at(0, j), 10, at(2, j), at(2, j + 1));
+      return { pos: Float64Array.from(pos), idx: Uint32Array.from(idx) };
+    };
+    const fat = tube(3);
+    const ids = new Uint32Array(fat.idx.length / 3);
+    assert.equal(assertMeshInvariants(toMesh(fat.pos, fat.idx, ids)).triangleCount, 18);
+    const thin = tube(1e-8);
+    const out = collapseFloat32Edges(thin.pos, thin.idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, thin.idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
+
+  it("stay where collapsing them would leave a triangle wound both ways", () => {
+    // The tetrahedron above, with a tetrahedral cavity whose edge 4–5 is
+    // a nanometre long. The edge meets the link condition (its ends share
+    // only 6 and 7), but collapsed it left the cavity's other two
+    // triangles on the same three corners, facing opposite ways: a sheet
+    // with no thickness, which the mesh check passed.
+    const pos = Float64Array.from([
+      ...positions.slice(0, 12),
+      2, 2, 2, 2, 2, 2 + 1e-9, 3, 2, 2, 2, 3, 2,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
+    ]);
+    const ids = new Uint32Array(8);
+    const out = collapseFloat32Edges(pos, idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
+
+  it("all go, in whatever order the triangles come", () => {
+    // The tetrahedron above with its apex cut to a triangle 3–4–5 and a
+    // small cap 6 on it, all four one point in float32. While the cap has
+    // its apex, the ends of 3–4 share three neighbours (0, 5 and 6) and it
+    // is refused; once an edge to 6 goes, it meets the link condition. Gone
+    // over once, the triangles left 3–4 or another such edge in place
+    // where it came first, and the mesh was refused.
+    const shape = (spread) => {
+      const at = (x, y, z) => [2 + x * spread, 2 + y * spread, 10 + z * spread];
+      return Float64Array.from([
+        0, 0, 0, 10, 0, 0, 0, 10, 0,
+        ...at(-0.5, -0.5, -1), ...at(0.5, -0.5, -1), ...at(-0.5, 0.5, -1), ...at(-0.2, -0.2, 0),
+      ]);
+    };
+    const tris = [
+      [0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [2, 0, 3], [2, 3, 5],
+      [3, 4, 6], [4, 5, 6], [5, 3, 6], [0, 2, 1],
+    ];
+    const ids = new Uint32Array(tris.length);
+    assert.equal(assertMeshInvariants(toMesh(shape(1), Uint32Array.from(tris.flat()), ids)).triangleCount, 10);
+    const thin = shape(1e-9);
+    const orders = [];
+    for (let r = 0; r < tris.length; r++) {
+      const turned = [...tris.slice(r), ...tris.slice(0, r)];
+      orders.push(turned, [...turned].reverse());
+    }
+    for (const order of orders) {
+      const out = collapseFloat32Edges(thin, Uint32Array.from(order.flat()), ids);
+      assert.equal(out.collapsed, 3, JSON.stringify(order));
+      assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+    }
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to
