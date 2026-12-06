@@ -8,6 +8,8 @@ import { encodeHash, decodeHash } from "../src/hashcodec.js";
 import { BASES, BASE_IDS } from "../src/bases.js";
 import { serializeProjectV1, parseProject } from "../src/project-format.js";
 import { defaultRestingFace } from "../src/orient.js";
+import { fixPatch } from "../src/controls.js";
+import { CONTROL_DEFS, DEFAULT_STATE } from "../src/schema.js";
 
 describe("adaptStateForBase", () => {
   it("resets faceIndex and preserves size when the base changes", () => {
@@ -56,6 +58,34 @@ describe("adaptStateForBase", () => {
     });
     assert.ok(patch.borderMm > 0, `border ${patch.borderMm} must stay positive`);
     assert.ok(patch.borderMm <= 0.04, "and within the ceiling");
+  });
+
+  it("leaves the wall as it is where less than 0.1 mm fits, and never sets 0", () => {
+    // The one-decimal floor wrote 0 here: "Wall thickness must be greater
+    // than 0 mm", with no fix on offer. The wall is not clamped finer either
+    // (see adapt-base.js): it keeps its value, and the build refuses that.
+    for (const wallMmMax of [0.0999, 0.048, 0.0067, 2.1e-7, 0]) {
+      const { patch, warnings, reduced } = adaptStateForBase({
+        currentState: { base: "cube", wallMm: 1.4, borderFraction: 0.36, openings: true },
+        nextBase: "cube",
+        nextLimits: { wallMmMax, borderMmMax: 8, filletMmMax: null },
+      });
+      assert.equal("wallMm" in patch, false, `ceiling ${wallMmMax}: wall set to ${patch.wallMm}`);
+      assert.deepEqual(reduced, []);
+      assert.deepEqual(warnings, []);
+    }
+  });
+
+  it("reduces the wall to one decimal from a ceiling of 0.1 mm up", () => {
+    for (const [wallMmMax, wallMm] of [[0.1, 0.1], [0.19, 0.1], [0.25, 0.2], [1.39, 1.3]]) {
+      const { patch, reduced } = adaptStateForBase({
+        currentState: { base: "cube", wallMm: 1.4, borderFraction: 0.36, openings: true },
+        nextBase: "cube",
+        nextLimits: { wallMmMax, borderMmMax: 8, filletMmMax: null },
+      });
+      assert.equal(patch.wallMm, wallMm, `ceiling ${wallMmMax}`);
+      assert.deepEqual(reduced, ["wallMm"]);
+    }
   });
 
   it("heals a non-positive border back into the valid range", () => {
@@ -136,6 +166,60 @@ describe("adaptStateForBase", () => {
     });
     assert.ok(patch.borderMm <= limits.borderMmMax + 1e-9);
     assert.equal(patch.faceIndex, -1);
+  });
+});
+
+describe("a reshape into a shape where less than a 0.1 mm wall fits", () => {
+  /**
+   * An edit of a shape setting, as applyEdit in main.js runs it: the new
+   * shape's limits, the adaptation, then the build.
+   */
+  function reshape(draft, edit) {
+    clearPipelineCache();
+    const next = { ...DEFAULT_STATE, ...draft, ...edit };
+    const probe = { ...next, faceIndex: -1 };
+    const sk = scaleSkeleton(hullSkeletonForBase(next.base, probe), probe.circumdiameterMm / 2);
+    const limits = computeLimits(sk, probe);
+    const { patch } = adaptStateForBase({ currentState: next, nextBase: next.base, nextLimits: limits });
+    const state = { ...next, ...patch };
+    return { limits, state, result: compile(state) };
+  }
+
+  it("Distort on a truncated icosahedron: the Wall is refused by name, the wall on offer builds, and so does the way back", () => {
+    const draft = { base: "icosahedron", truncate: 15, seed: 8 };
+    assert.equal(compile(draft).validation.ok, true);
+
+    const { limits, state, result } = reshape(draft, { jitter: 8 });
+    assert.ok(
+      limits.wallMmMax > 0.01 && limits.wallMmMax < 0.1,
+      `this test needs a wall ceiling between 0.01 and 0.1 mm; this shape's is now ${limits.wallMmMax}`,
+    );
+    assert.equal(state.wallMm, 1.4);
+    assert.equal(result.validation.ok, false);
+    assert.deepEqual(result.validation.errors.map((e) => e.key), ["wallMm"]);
+    assert.match(result.validation.errors[0].message, /^Wall 1\.4 mm is too thick/);
+
+    const fix = fixPatch(result.validation.errors[0], CONTROL_DEFS);
+    assert.ok(fix.patch.wallMm > 0 && fix.patch.wallMm <= limits.wallMmMax, `offered ${fix?.patch.wallMm}`);
+    assert.equal(compile({ ...state, ...fix.patch }).validation.ok, true);
+
+    const back = reshape(state, { jitter: 0 });
+    assert.equal(back.state.wallMm, 1.4);
+    assert.equal(back.result.validation.ok, true);
+  });
+
+  it("Smooth on a truncated, subdivided tetrahedron: no wall fits, and the build refuses the Wall instead of throwing", () => {
+    const draft = { base: "tetrahedron", truncate: 40, subdiv: 1, soften: 50 };
+    assert.equal(compile(draft).validation.ok, true);
+
+    // A ceiling of about 2e-7 mm. A wall clamped to fit under it throws
+    // "degenerate triangle" from the mesh check.
+    const { limits, state, result } = reshape(draft, { soften: 80 });
+    assert.ok(limits.wallMmMax < 0.01, `this test needs a wall ceiling under 0.01 mm; this shape's is now ${limits.wallMmMax}`);
+    assert.equal(state.wallMm, 1.4);
+    assert.equal(result.validation.ok, false);
+    assert.deepEqual(result.validation.errors.map((e) => e.key), ["wallMm"]);
+    assert.match(result.validation.errors[0].message, /^Wall 1\.4 mm is too thick/);
   });
 });
 
