@@ -8,6 +8,13 @@
  */
 
 /**
+ * Twice the area, in mm², under which a triangle counts as having none. It
+ * is measured on the single-precision positions the mesh stores, where
+ * three points a little off one line can come to lie on it.
+ */
+export const DEGENERATE_AREA2 = 1e-18;
+
+/**
  * Validate mesh invariants. Throws on hard failures.
  * @param {Mesh} mesh
  * @returns {{ ok: true, volume: number, triangleCount: number }}
@@ -92,7 +99,7 @@ export function assertMeshInvariants(mesh) {
     const ny = e1z * e2x - e1x * e2z;
     const nz = e1x * e2y - e1y * e2x;
     const area2 = Math.hypot(nx, ny, nz);
-    if (area2 < 1e-18) throw new Error(`degenerate triangle ${t}`);
+    if (area2 < DEGENERATE_AREA2) throw new Error(`degenerate triangle ${t}`);
     // tet volume contribution: a · (b × c) / 6, but using origin:
     // V = (1/6) sum det(a,b,c)
     volume6 += ax * (by * cz - bz * cy)

@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { compile } from "../src/compile.js";
-import { filletRMax, filletPolygon, insetScale } from "../src/geom/poly2.js";
-import { borderPrintabilityWarning, PRINTABLE_BORDER_MM } from "../src/limits.js";
+import { compile, compileShape, limitsForState } from "../src/compile.js";
+import { faceFrames, projectToFrame } from "../src/faceframe.js";
+import { collapseMicroEdges, filletRMax, filletPolygon, insetScale } from "../src/geom/poly2.js";
+import { borderPrintabilityWarning, computeLimits, PRINTABLE_BORDER_MM } from "../src/limits.js";
 import { clearPipelineCache } from "../src/pipeline.js";
 import { SPIKE_T_MAX } from "../src/schema.js";
+import { buildShell, OPENING_GENERATORS } from "../src/solid/shell.js";
 
 describe("filletRMax", () => {
   it("matches the clamp used by filletPolygon", () => {
@@ -90,6 +92,106 @@ describe("metrics.limits", () => {
     assert.ok(
       once.metrics.limits.filletMmMax >= plain.metrics.limits.filletMmMax * 0.9,
     );
+  });
+
+  it("leaves faces too thin for an opening out of the Fillet ceiling", () => {
+    // The face with the least room binds the Fillet slider. On this shape
+    // that was a truncation face 0.1 mm across, which stays closed.
+    const state = {
+      base: "rhombictriaconta", seed: 3932, jitter: 8, jitterMode: "both", truncate: 15,
+      points: 12, wallMm: 2.4, wallMode: "scaled", borderFraction: 0.6,
+    };
+    const { skeleton } = compileShape(state);
+    const frames = faceFrames(skeleton);
+    const P = skeleton.positions;
+    let every = Infinity, opened = Infinity;
+    skeleton.faces.forEach((ring, fi) => {
+      const corners = ring.map((v) => projectToFrame(frames[fi], P[v * 3], P[v * 3 + 1], P[v * 3 + 2]));
+      const room = filletRMax(collapseMicroEdges(insetScale(corners, state.borderFraction))) * 0.999;
+      every = Math.min(every, room);
+      if (2 * (1 - state.borderFraction) * frames[fi].edgeDistMin >= 0.2) opened = Math.min(opened, room);
+    });
+    assert.ok(every < 0.5 * opened, `${every} against ${opened}`);
+    assert.equal(limitsForState(state).filletMmMax, opened);
+  });
+
+  it("leaves faces closed at their inner end out of the Fillet ceiling, once the shell is built", () => {
+    // A box 3.8 × 3.5 × 2 mm with an 80% border. Its four sides have
+    // openings 0.4 mm across on the outer face, over the floor, with room
+    // for a 0.2 mm fillet; top and bottom have room for 0.35 mm.
+    const box = (w, d, h) => {
+      const positions = [];
+      for (const z of [-h / 2, h / 2]) {
+        for (const y of [-d / 2, d / 2]) for (const x of [-w / 2, w / 2]) positions.push(x, y, z);
+      }
+      return {
+        positions: Float64Array.from(positions),
+        faces: [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]],
+      };
+    };
+    const state = {
+      wallMm: 0.6, wallMode: "even", borderFraction: 0.8, filletMm: 0.3, roundingMm: 0, edgeDiv: 4,
+      openings: true, depth: "hollow",
+    };
+    const built = (skeleton, wallMode) => buildShell(skeleton, {
+      ...state, wallMode, openingGenerator: OPENING_GENERATORS.polygon, openingAxis: "center",
+    }).info;
+    const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-9, `${got} for ${want}`);
+    const skeleton = box(3.8, 3.5, 2);
+    // Before a shell is built every face wide enough on the outer face
+    // counts, and the sides bind.
+    near(computeLimits(skeleton, state).filletMmMax, 0.2 * 0.999);
+    // Under a 0.6 mm Even wall the sides' openings would be 0.16 mm across
+    // at the inner end, and they stay closed: top and bottom bind, and
+    // take the fillet asked for in full.
+    const even = built(skeleton, "even");
+    assert.deepEqual(even.closedAtInnerEnd, [2, 3, 4, 5]);
+    near(computeLimits(skeleton, state, even.closedAtInnerEnd).filletMmMax, 0.35 * 0.999);
+    assert.deepEqual(even.filletMm, { min: 0.3, max: 0.3 });
+    // Scaled walls keep the sides open, and they bind as before.
+    const scaled = built(skeleton, "scaled");
+    assert.deepEqual(scaled.closedAtInnerEnd, []);
+    near(computeLimits(skeleton, { ...state, wallMode: "scaled" }, scaled.closedAtInnerEnd).filletMmMax, 0.2 * 0.999);
+    near(scaled.filletMm.min, 0.2 * 0.999);
+    // A cube whose every face closes at its inner end has no ceiling, as
+    // one whose every face is too thin on the outer face has none.
+    const cube = box(2, 2, 2);
+    assert.deepEqual(built(cube, "even").closedAtInnerEnd, [0, 1, 2, 3, 4, 5]);
+    assert.equal(computeLimits(cube, state, [0, 1, 2, 3, 4, 5]).filletMmMax, null);
+  });
+
+  it("reports the Fillet ceiling of the faces the built shell opens", () => {
+    // Face 82 of this shape is too thin for an opening on the outer face.
+    // Faces 1 and 34 pass the floor there and close at their inner end
+    // under a 1.4 mm Even wall; one of them bound the slider at 0.104 mm.
+    const state = {
+      base: "random", seed: 3926, wallMm: 1.4, roundingMm: 0.5, jitter: 8, jitterMode: "surface",
+      truncate: 15, borderFraction: 0.6, filletMm: 4.5,
+    };
+    const closed = (r) =>
+      r.metrics.faceMetrics.filter((f) => f.openingMinDiameterMm === 0).map((f) => f.faceIndex);
+    const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-9, `${got} for ${want}`);
+    const r = compile(state);
+    assert.equal(r.validation.ok, true);
+    assert.deepEqual(closed(r), [1, 34, 82]);
+    // The ceiling is the room of the tightest face that opens: the least
+    // fillet applied when more is asked for than any face takes.
+    const ceiling = r.metrics.limits.filletMmMax;
+    near(r.metrics.filletMm.min, ceiling);
+    // With no shell built, faces 1 and 34 still count.
+    const unbuilt = limitsForState(state).filletMmMax;
+    assert.ok(unbuilt < 0.9 * ceiling, `${unbuilt} against ${ceiling}`);
+    // A fillet between the two is one that every opening takes in full.
+    assert.ok(unbuilt < 0.12 && 0.12 < ceiling);
+    assert.deepEqual(compile({ ...state, filletMm: 0.12 }).metrics.filletMm, { min: 0.12, max: 0.12 });
+    // Under half the wall, and under Scaled walls, the two faces open and
+    // bind the slider again.
+    for (const other of [{ wallMm: 0.7 }, { wallMode: "scaled" }]) {
+      const open = compile({ ...state, ...other });
+      assert.deepEqual(closed(open), [82]);
+      assert.equal(open.metrics.limits.filletMmMax, unbuilt);
+      near(open.metrics.filletMm.min, unbuilt);
+    }
   });
 
   it("roundingMmMax matches applied macro-edge budget (zero dead slider zone)", () => {
