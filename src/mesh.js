@@ -133,6 +133,12 @@ export function assertMeshInvariants(mesh) {
  * still has its apex), so the triangles are gone over again until a pass
  * collapses nothing: the result does not hang on their order. An edge
  * that never meets them stays, and the mesh check refuses its triangles.
+ *
+ * Only the triangles with a corner at an end of such an edge are copied
+ * and indexed: a collapse reads and changes no other, and makes no new
+ * such edge (an edge it gives the vertex kept was one of the vertex
+ * dropped, at the same float32 point). A mesh of millions of triangles
+ * with one short edge costs a pass over its triangles and little more.
  * @param {Float64Array} positions64
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
@@ -143,20 +149,48 @@ export function assertMeshInvariants(mesh) {
  *   of the result
  */
 export function collapseFloat32Edges(positions64, indices, faceId, group = null) {
-  const F = new Float32Array(positions64);
+  const P = positions64;
+  const f = Math.fround;
   const same = (a, b) =>
-    F[a * 3] === F[b * 3] && F[a * 3 + 1] === F[b * 3 + 1] && F[a * 3 + 2] === F[b * 3 + 2];
+    f(P[a * 3]) === f(P[b * 3]) && f(P[a * 3 + 1]) === f(P[b * 3 + 1]) && f(P[a * 3 + 2]) === f(P[b * 3 + 2]);
+  const joins = (a, b) => a !== b && (!group || group[a] === group[b]) && same(a, b);
   const nT = indices.length / 3;
-  /** Corners as collapsed so far, made on the first collapse. */
-  let T = null;
-  /** @type {Uint8Array|null} */
-  let alive = null;
-  /** @type {number[][]|null} vertex → the triangles it has been a corner of */
-  let vt = null;
+  const nV = P.length / 3;
+  /** The ends of the edges to collapse. */
+  const end = new Uint8Array(nV);
+  let any = false;
+  for (let j = 0; j < indices.length; j++) {
+    const a = indices[j], b = indices[j % 3 === 2 ? j - 2 : j + 1];
+    if (!joins(a, b)) continue;
+    end[a] = end[b] = 1;
+    any = true;
+  }
+  if (!any) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0 };
+  const near = (t) => end[indices[t * 3]] || end[indices[t * 3 + 1]] || end[indices[t * 3 + 2]];
+  let m = 0;
+  for (let t = 0; t < nT; t++) if (near(t)) m++;
+  // The triangles about the ends, in mesh order: which each is, its
+  // corners as collapsed so far, and whether it stays.
+  const tri = new Int32Array(m);
+  const T = new Int32Array(m * 3);
+  const alive = new Uint8Array(m).fill(1);
+  /** @type {Map<number, number[]>} end → those triangles it has been a corner of */
+  const vt = new Map();
+  for (let t = 0, i = 0; t < nT; t++) {
+    if (!near(t)) continue;
+    tri[i] = t;
+    for (let e = 0; e < 3; e++) {
+      const v = (T[i * 3 + e] = indices[t * 3 + e]);
+      if (!end[v]) continue;
+      if (!vt.has(v)) vt.set(v, []);
+      vt.get(v).push(i);
+    }
+    i++;
+  }
   const has = (t, v) => T[t * 3] === v || T[t * 3 + 1] === v || T[t * 3 + 2] === v;
   const ring = (v) => {
     const s = new Set();
-    for (const t of vt[v]) {
+    for (const t of vt.get(v)) {
       if (!alive[t] || !has(t, v)) continue;
       for (let e = 0; e < 3; e++) if (T[t * 3 + e] !== v) s.add(T[t * 3 + e]);
     }
@@ -166,71 +200,73 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
   // Each pass that collapses an edge drops a vertex, so the passes end.
   for (let before = -1; collapsed > before; ) {
     before = collapsed;
-    for (let t = 0; t < nT; t++) {
+    for (let t = 0; t < m; t++) {
       for (let k = 0; k < 3; k++) {
-        if (alive && !alive[t]) break;
-        const at = T ?? indices;
-        const a = at[t * 3 + k], b = at[t * 3 + (k + 1) % 3];
-        if (a === b || !same(a, b) || (group && group[a] !== group[b])) continue;
-        if (!T) {
-          T = Int32Array.from(indices);
-          alive = new Uint8Array(nT).fill(1);
-          vt = Array.from({ length: F.length / 3 }, () => []);
-          for (let j = 0; j < indices.length; j++) vt[indices[j]].push(Math.floor(j / 3));
-        }
+        if (!alive[t]) break;
+        const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3];
+        if (!joins(a, b)) continue;
         // Link condition: two triangles on the edge, and no neighbour of
         // both ends but their two far corners.
         let shared = 0;
-        for (const s of vt[a]) if (alive[s] && has(s, a) && has(s, b)) shared++;
+        for (const s of vt.get(a)) if (alive[s] && has(s, a) && has(s, b)) shared++;
         if (shared !== 2) continue;
         const nb = ring(b);
         let common = 0;
         for (const v of ring(a)) if (nb.has(v)) common++;
         if (common !== 2) continue;
         const keep = Math.min(a, b), drop = Math.max(a, b);
-        if (leavesTwice(T, alive, vt, keep, drop, has)) continue;
-        for (const s of vt[drop]) {
+        if (leavesTwice(T, alive, vt.get(keep), vt.get(drop), keep, drop, has)) continue;
+        for (const s of vt.get(drop)) {
           if (!alive[s] || !has(s, drop)) continue;
           if (has(s, keep)) {
             alive[s] = 0;
             continue;
           }
           for (let j = 0; j < 3; j++) if (T[s * 3 + j] === drop) T[s * 3 + j] = keep;
-          vt[keep].push(s);
+          vt.get(keep).push(s);
         }
         collapsed++;
       }
     }
   }
   if (!collapsed) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0 };
-  const keep = [];
-  const keepFace = [];
-  for (let t = 0; t < nT; t++) {
-    if (!alive[t]) continue;
-    keep.push(T[t * 3], T[t * 3 + 1], T[t * 3 + 2]);
-    keepFace.push(faceId[t]);
-  }
-  const remap = new Int32Array(F.length / 3).fill(-1);
-  for (const v of keep) remap[v] = 0;
+  /** Each triangle that stays, in mesh order, with the corners it has now. */
+  const eachKept = (visit) => {
+    for (let t = 0, i = 0; t < nT; t++) {
+      if (i < m && tri[i] === t) {
+        if (alive[i]) visit(t, T, i);
+        i++;
+      } else visit(t, indices, t);
+    }
+  };
+  const remap = new Int32Array(nV).fill(-1);
+  let kept = 0;
+  eachKept((t, C, c) => {
+    remap[C[c * 3]] = remap[C[c * 3 + 1]] = remap[C[c * 3 + 2]] = 0;
+    kept++;
+  });
   let n = 0;
-  for (let v = 0; v < remap.length; v++) if (remap[v] === 0) remap[v] = n++;
+  for (let v = 0; v < nV; v++) if (remap[v] === 0) remap[v] = n++;
   const positions = new Float64Array(n * 3);
   const groupOut = group ? new Uint8Array(n) : null;
-  for (let v = 0; v < remap.length; v++) {
-    const m = remap[v];
-    if (m < 0) continue;
-    positions[m * 3] = positions64[v * 3];
-    positions[m * 3 + 1] = positions64[v * 3 + 1];
-    positions[m * 3 + 2] = positions64[v * 3 + 2];
-    if (groupOut) groupOut[m] = group[v];
+  for (let v = 0; v < nV; v++) {
+    const r = remap[v];
+    if (r < 0) continue;
+    positions[r * 3] = P[v * 3];
+    positions[r * 3 + 1] = P[v * 3 + 1];
+    positions[r * 3 + 2] = P[v * 3 + 2];
+    if (groupOut) groupOut[r] = group[v];
   }
-  return {
-    positions,
-    indices: Uint32Array.from(keep, (v) => remap[v]),
-    faceIds: Uint32Array.from(keepFace),
-    group: groupOut,
-    collapsed,
-  };
+  const indicesOut = new Uint32Array(kept * 3);
+  const faceIds = new Uint32Array(kept);
+  let o = 0;
+  eachKept((t, C, c) => {
+    indicesOut[o * 3] = remap[C[c * 3]];
+    indicesOut[o * 3 + 1] = remap[C[c * 3 + 1]];
+    indicesOut[o * 3 + 2] = remap[C[c * 3 + 2]];
+    faceIds[o++] = faceId[t];
+  });
+  return { positions, indices: indicesOut, faceIds, group: groupOut, collapsed };
 }
 
 /**
@@ -326,16 +362,30 @@ function flipCaps(F, indices, faceId, surface) {
   const T = Uint32Array.from(indices);
   const ids = Uint32Array.from(faceId);
   const nT = T.length / 3;
-  const nV = F.length / 3;
-  const owner = new Map();
-  const own = (t, on) => {
-    for (let k = 0; k < 3; k++) {
-      const key = T[t * 3 + k] * nV + T[t * 3 + (k + 1) % 3];
-      if (on) owner.set(key, t);
-      else owner.delete(key);
+  const flat = [];
+  for (let t = 0; t < nT; t++) {
+    if (area2Of(F, T[t * 3], T[t * 3 + 1], T[t * 3 + 2]) < DEGENERATE_AREA2) flat.push(t);
+  }
+  // A flip makes no triangle flat, so a triangle still flat has the
+  // corners it had: only about those are the triangles looked up, and
+  // for each such corner the ones it has been a corner of are kept.
+  const corner = new Uint8Array(F.length / 3);
+  for (const t of flat) corner[T[t * 3]] = corner[T[t * 3 + 1]] = corner[T[t * 3 + 2]] = 1;
+  /** @type {Map<number, number[]>} */
+  const about = new Map();
+  for (let j = 0; j < T.length; j++) {
+    if (!corner[T[j]]) continue;
+    if (!about.has(T[j])) about.set(T[j], []);
+    about.get(T[j]).push((j / 3) | 0);
+  }
+  const has = (s, v) => T[s * 3] === v || T[s * 3 + 1] === v || T[s * 3 + 2] === v;
+  /** The triangle with the edge p → q, of those about p. */
+  const across = (p, q) => {
+    for (const s of about.get(p)) {
+      for (let e = 0; e < 3; e++) if (T[s * 3 + e] === p && T[s * 3 + (e + 1) % 3] === q) return s;
     }
+    return undefined;
   };
-  for (let t = 0; t < nT; t++) own(t, true);
   const normal = (a, b, c) => {
     const u = [0, 1, 2].map((d) => F[b * 3 + d] - F[a * 3 + d]);
     const w = [0, 1, 2].map((d) => F[c * 3 + d] - F[a * 3 + d]);
@@ -345,7 +395,7 @@ function flipCaps(F, indices, faceId, surface) {
   let flipped = 0;
   for (let before = -1; flipped > before; ) {
     before = flipped;
-    for (let t = 0; t < nT; t++) {
+    for (const t of flat) {
       if (area2Of(F, T[t * 3], T[t * 3 + 1], T[t * 3 + 2]) >= DEGENERATE_AREA2) continue;
       // The long edge a → b, as t runs; c is the corner on it.
       let k = 0, longest = -1;
@@ -356,21 +406,19 @@ function flipCaps(F, indices, faceId, surface) {
       }
       const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3], c = T[t * 3 + (k + 2) % 3];
       if (surface[a] !== surface[c] || surface[b] !== surface[c]) continue;
-      const u = owner.get(b * nV + a);
+      const u = across(b, a);
       if (u === undefined) continue;
       let d = -1;
       for (let e = 0; e < 3; e++) if (T[u * 3 + e] !== a && T[u * 3 + e] !== b) d = T[u * 3 + e];
-      if (d < 0 || owner.has(c * nV + d) || owner.has(d * nV + c)) continue;
+      if (d < 0 || about.get(c).some((s) => has(s, c) && has(s, d))) continue;
       if (area2Of(F, a, d, c) < DEGENERATE_AREA2 || area2Of(F, d, b, c) < DEGENERATE_AREA2) continue;
       const n = normal(b, a, d);
       if (dot(n, normal(a, d, c)) <= 0 || dot(n, normal(d, b, c)) <= 0) continue;
-      own(t, false);
-      own(u, false);
       T.set([a, d, c], t * 3);
       T.set([d, b, c], u * 3);
       ids[t] = ids[u];
-      own(t, true);
-      own(u, true);
+      about.get(d)?.push(t);
+      about.get(c).push(u);
       flipped++;
     }
   }
@@ -393,17 +441,17 @@ function losesArea(P, indices) {
  * edge check passes.
  * @returns {boolean}
  */
-function leavesTwice(T, alive, vt, keep, drop, has) {
+function leavesTwice(T, alive, keepTris, dropTris, keep, drop, has) {
   const corners = (s, from, to) => {
     const c = [T[s * 3], T[s * 3 + 1], T[s * 3 + 2]].map((v) => (v === from ? to : v));
     return c.sort((x, y) => x - y).join();
   };
   const sets = new Set();
-  for (const s of vt[keep]) {
+  for (const s of keepTris) {
     if (alive[s] && has(s, keep) && !has(s, drop)) sets.add(corners(s, -1, -1));
   }
   const seen = new Set();
-  for (const s of vt[drop]) {
+  for (const s of dropTris) {
     if (seen.has(s) || !alive[s] || !has(s, drop) || has(s, keep)) continue;
     seen.add(s);
     const c = corners(s, drop, keep);
