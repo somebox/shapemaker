@@ -61,6 +61,7 @@ export function placeMesh(mesh, matrix) {
     positions64,
     indices: mesh.indices,
     faceId: mesh.faceId,
+    ...(mesh.surface ? { surface: mesh.surface } : {}),
   };
 }
 
@@ -726,11 +727,17 @@ function cutMesh(mesh, c) {
 
   /** @type {number[]} */
   const verts = [];
+  // Which surface each point is on (mesh.surface), for placeForStl: a cut
+  // point takes its edge's surface, or 2 on an edge through the wall.
+  const surface = mesh.surface ?? null;
+  /** @type {number[]|null} */
+  const labels = surface ? [] : null;
   const remap = new Int32Array(nVerts).fill(-1);
   const ensureOrig = (vi) => {
     if (remap[vi] >= 0) return remap[vi];
     const ni = verts.length / 3;
     verts.push(pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]);
+    labels?.push(surface[vi]);
     remap[vi] = ni;
     return ni;
   };
@@ -747,6 +754,7 @@ function cutMesh(mesh, c) {
     const y = pos[a * 3 + 1] + t * (pos[b * 3 + 1] - pos[a * 3 + 1]);
     const ni = verts.length / 3;
     verts.push(x, y, c);
+    labels?.push(surface[a] === surface[b] ? surface[a] : 2);
     edgeCut.set(key, ni);
     return ni;
   };
@@ -846,6 +854,7 @@ function cutMesh(mesh, c) {
 
   return {
     verts,
+    labels,
     trisA,
     faceA,
     trisB,
@@ -1006,10 +1015,13 @@ function finalizeHalf(cut, which) {
   const used = new Map();
   /** @type {number[]} */
   const newPos = [];
+  /** @type {number[]|null} */
+  const newLabels = cut.labels ? [] : null;
   const mapV = (vi) => {
     if (used.has(vi)) return used.get(vi);
     const ni = newPos.length / 3;
     newPos.push(verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]);
+    newLabels?.push(cut.labels[vi]);
     used.set(vi, ni);
     return ni;
   };
@@ -1020,6 +1032,7 @@ function finalizeHalf(cut, which) {
     newIdx,
     Uint32Array.from(baseFace),
   );
+  if (newLabels) mesh.surface = Uint8Array.from(newLabels);
   const check = assertMeshInvariants(mesh);
   return { mesh, volumeMm3: check.volume };
 }

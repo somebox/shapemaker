@@ -240,11 +240,15 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
  * one point there, so the triangles on that edge have no area in the
  * file although the mesh as built passed {@link assertMeshInvariants}.
  * Such edges are collapsed as {@link collapseFloat32Edges} collapses them
- * where the mesh is built, never between the surfaces `mesh.surface`
- * names. A corner a few nanometres off the long edge of its triangle can
- * also land on it, and that edge is flipped ({@link flipCaps}). The result
- * must pass the mesh check, or this throws. A mesh where no triangle loses
- * its area comes back moved and otherwise as it is.
+ * where the mesh is built, never between two of the surfaces `mesh.surface`
+ * names (outer 0, inner 1, a split's cut through the wall 2). A corner a
+ * few nanometres off the long edge of its triangle can also land on it,
+ * and that edge is flipped ({@link flipCaps}), only where the corner and
+ * the edge are on one surface: elsewhere it is a wall with no thickness
+ * there. A mesh that names no surfaces is not repaired, for the same
+ * reason. The result must pass the mesh check, or this throws. A mesh
+ * where no triangle loses its area comes back moved and otherwise as it
+ * is.
  * @param {{ positions: ArrayLike<number>, indices: Uint32Array, faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
  * @param {ArrayLike<number>|null} [matrix]  column-major 4×4
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceId?: Uint32Array, collapsed: number, flipped?: number }}
@@ -270,11 +274,15 @@ export function placeForStl(mesh, matrix = null) {
     return { positions: placed, indices, faceId: mesh.faceId, collapsed: 0 };
   }
   const faceId = mesh.faceId ?? new Uint32Array(indices.length / 3);
-  const out = collapseFloat32Edges(placed, indices, faceId, mesh.surface ?? null);
+  if (!mesh.surface) {
+    // Which points are on which surface is not known: refused as it is.
+    assertMeshInvariants(toMesh(placed, indices, faceId));
+  }
+  const out = collapseFloat32Edges(placed, indices, faceId, mesh.surface);
   let { indices: tris, faceIds: ids } = out;
   let flipped = 0;
   const F = new Float32Array(out.positions);
-  if (losesArea(F, tris)) ({ indices: tris, faceId: ids, flipped } = flipCaps(F, tris, ids));
+  if (losesArea(F, tris)) ({ indices: tris, faceId: ids, flipped } = flipCaps(F, tris, ids, out.group));
   assertMeshInvariants(toMesh(out.positions, tris, ids));
   return {
     positions: out.positions,
@@ -303,15 +311,18 @@ function area2Of(P, a, b, c) {
  * drawn in to a sixteenth of its size). The triangle beside the edge is
  * split at that corner into two halves of itself, and the flat one goes:
  * the edge is flipped, and the surface is where it was. Only where the
- * new edge is not one already, and both halves have area and face as the
- * triangle they split did. Each flip leaves one triangle fewer with no
- * area and makes none, so the passes end.
+ * flat triangle's corners are on one surface (a corner of one on an edge
+ * of the other is a wall with no thickness, and stays to be refused),
+ * where the new edge is not one already, and where both halves have area
+ * and face as the triangle they split did. Each flip leaves one triangle
+ * fewer with no area and makes none, so the passes end.
  * @param {Float32Array} F  positions as the STL holds them
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
+ * @param {ArrayLike<number>} surface  per point
  * @returns {{ indices: Uint32Array, faceId: Uint32Array, flipped: number }}
  */
-function flipCaps(F, indices, faceId) {
+function flipCaps(F, indices, faceId, surface) {
   const T = Uint32Array.from(indices);
   const ids = Uint32Array.from(faceId);
   const nT = T.length / 3;
@@ -344,6 +355,7 @@ function flipCaps(F, indices, faceId) {
         if (len > longest) { longest = len; k = e; }
       }
       const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3], c = T[t * 3 + (k + 2) % 3];
+      if (surface[a] !== surface[c] || surface[b] !== surface[c]) continue;
       const u = owner.get(b * nV + a);
       if (u === undefined) continue;
       let d = -1;

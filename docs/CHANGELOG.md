@@ -210,10 +210,12 @@ onward every release gets a full entry here, and breaking changes to the
   - The STL holds the shape placed on its resting face, rounded to float32
     again, and there two more points can be one, or a corner can land on
     the far edge of its triangle. The placed mesh is now checked too: such
-    points become one the same way, such an edge is flipped, and a shape
-    whose placed mesh still fails is refused when it is built, rather than
-    written with triangles of no area (2 and 12 of them on two of the
-    regression shapes, 1 on a third).
+    points become one the same way, such an edge is flipped, never across
+    the wall (a split half keeps which surface each point is on), and a
+    shape whose placed mesh still fails is refused when it is built,
+    rather than written with triangles of no area (2 and 12 of them on two
+    of the regression shapes, 1 on a third, and 1 on a plate of welded
+    corner clips, whose triangles now share their points).
   - The 2 still failing are the Even-wall fault above. It also lets 3 more
     states build with walls hundredths of a millimetre thick, as 3 others
     already did.

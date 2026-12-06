@@ -326,8 +326,10 @@ describe("edges float32 cannot hold", () => {
   const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
   const near = Float64Array.from([...positions.slice(0, 12), 2e-6, 0, 10]);
 
+  const oneSurface = (n) => new Uint8Array(n);
+
   it("that placing brings to one point go from the STL too", () => {
-    const mesh = toMesh(near, indices, faceId);
+    const mesh = { ...toMesh(near, indices, faceId), surface: oneSurface(5) };
     assert.equal(assertMeshInvariants(mesh).triangleCount, 6);
     const out = placeForStl(mesh, up);
     assert.equal(out.collapsed, 1);
@@ -337,6 +339,11 @@ describe("edges float32 cannot hold", () => {
     assert.equal(flatInStl(stl), 0);
     // Not placed, the mesh is written as it is.
     assert.equal(new DataView(writeBinaryStl(mesh)).getUint32(80, true), 6);
+  });
+
+  it("that placing brings to one point are not repaired where no surfaces are named", () => {
+    const mesh = toMesh(near, indices, faceId);
+    assert.throws(() => placeForStl(mesh, up), /degenerate triangle/);
   });
 
   it("that placing brings to one point across the wall refuse the STL", () => {
@@ -353,13 +360,17 @@ describe("edges float32 cannot hold", () => {
     // instead, and A B 4 goes; the surface is where it was.
     const pos = Float64Array.from([0, 0, 0, 2, 0, 0, 1, 2, 0, 1, 1, 2, 1, 1e-9, 2e-9]);
     const idx = Uint32Array.from([0, 2, 1, 0, 1, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3]);
-    const mesh = toMesh(pos, idx, Uint32Array.from([0, 1, 1, 1, 2, 3]));
+    const mesh = { ...toMesh(pos, idx, Uint32Array.from([0, 1, 1, 1, 2, 3])), surface: oneSurface(5) };
     assert.equal(assertMeshInvariants(mesh).triangleCount, 6);
     const out = placeForStl(mesh, up);
     assert.equal(out.flipped, 1);
     assert.deepEqual([...out.indices], [2, 1, 4, 0, 2, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3]);
     assert.deepEqual([...out.faceId], [0, 0, 1, 1, 2, 3]);
     assert.equal(flatInStl(writeBinaryStl(mesh, { matrix: up })), 0);
+    // With 4 on the inner surface and A B on the outer one, the wall has no
+    // thickness where 4 lands: not flipped, refused.
+    const across = { ...mesh, surface: Uint8Array.from([0, 0, 0, 0, 1]) };
+    assert.throws(() => placeForStl(across, up), /degenerate triangle/);
   });
 
   it("that placing brings to one point and cannot go refuse the STL", () => {
@@ -373,7 +384,7 @@ describe("edges float32 cannot hold", () => {
       0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
       4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
     ]);
-    const mesh = toMesh(pos, idx, new Uint32Array(8));
+    const mesh = { ...toMesh(pos, idx, new Uint32Array(8)), surface: oneSurface(8) };
     assert.equal(assertMeshInvariants(mesh).triangleCount, 8);
     assert.throws(() => writeBinaryStl(mesh, { matrix: up }), /degenerate triangle/);
   });

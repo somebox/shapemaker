@@ -116,6 +116,27 @@ describe("splitMeshAtPlane", () => {
     assert.ok(split, "a ranked plane seals");
     assert.ok(volumeOf(split.a) > 0);
     assert.ok(volumeOf(split.b) > 0);
+    // Each half still says which surface each of its points is on, so its
+    // STL never joins the outer surface to the inner one.
+    for (const half of [split.a, split.b]) {
+      assert.equal(half.surface.length, half.positions.length / 3);
+      assert.deepEqual([...new Set(half.surface)].sort(), [0, 1]);
+    }
+  });
+
+  it("names a cut point on an edge through the wall as neither surface", () => {
+    // A tetrahedron with its base on the outer surface (0) and its apex on
+    // the inner one (1), cut half way up: the three cut points are on
+    // edges from one surface to the other.
+    const mesh = placeMesh({
+      positions: Float64Array.from([0, 0, 0, 10, 0, 0, 0, 10, 0, 3, 3, 10]),
+      indices: Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]),
+      faceId: new Uint32Array(4),
+      surface: Uint8Array.from([0, 0, 0, 1]),
+    }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const { a, b } = splitMeshAtPlane(mesh, 5);
+    assert.deepEqual([...a.surface].sort(), [1, 2, 2, 2]);
+    assert.deepEqual([...b.surface].sort(), [0, 0, 0, 2, 2, 2]);
   });
 
   it("icosidodeca hollow closed (annulus caps)", () => {

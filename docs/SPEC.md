@@ -666,16 +666,21 @@ The STL holds the shell placed on its resting face, or a split half on its
 cut, and placing turns and moves it before the file rounds it to float32
 again, so two ends a float32 step apart where the mesh was checked can be
 one point there. The placed mesh is checked too: such an edge becomes one
-point in the same way and within the same surface (under Through, which
-names no surfaces, any edge the conditions allow). A corner a few
+point in the same way and within the same surface. A corner a few
 nanometres off the long edge of its triangle can also land on that edge;
-the edge is then flipped, so the triangle on its other side is split at
-that corner and the flat one goes, with the surface where it was. A placed
-mesh that still fails the check is refused when the shape is built, and a
-split plane whose half fails is passed over. Of the 68 regression states, 2
+where the corner and the edge are on one surface the edge is flipped, so
+the triangle on its other side is split at that corner and the flat one
+goes, with the surface where it was. Across the wall either would leave a
+wall with no thickness, and stays to be refused. The shell names each
+point's surface (outer, inner); a split half keeps the names, and a cut
+point on an edge through the wall is on neither. A mesh that names none
+(Through's boolean) is not repaired. A print-clip plate is solid, one
+surface, with its triangles sharing their points. A placed mesh that still
+fails the check is refused when the shape is built, and a split plane whose
+half fails is passed over. Of the 68 regression states, 2
 had such edges: 1 and 6 of them, whose 2 and 12 triangles had no area in
 the STL. One state in the wall-mode tests had such a corner, 2 nm off its
-edge.
+edge, and so did a plate of welded corner clips in the sheet tests.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the
