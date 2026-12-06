@@ -302,6 +302,40 @@ describe("typed values and drag scheduling", () => {
     assert.equal(live.length, 1);
   });
 
+  it("cancel drops a drag's pending work, and a later release commits only its own value", () => {
+    const clock = fakeClock();
+    const live = [];
+    const commits = [];
+    const s = createDragScheduler({
+      live: (p) => live.push(p),
+      commit: (p) => commits.push(p),
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      minIntervalMs: 50,
+      settleMs: 120,
+    });
+    // Waiting for the throttle: the first step went out, the second waits.
+    s.move({ a: 1 });
+    clock.advance(10);
+    s.move({ a: 2 });
+    s.cancel();
+    assert.equal(clock.pending(), 0, "cancel clears the throttle and the pause timers");
+    clock.advance(500);
+    assert.deepEqual(live, [{ a: 1 }], "the step that waited never goes out");
+    // Waiting for the pause, in heavy mode.
+    s.setHeavy(true);
+    s.move({ a: 3 });
+    s.cancel();
+    clock.advance(500);
+    assert.equal(live.length, 1);
+    s.release({ b: 7 });
+    assert.deepEqual(commits, [{ b: 7 }], "nothing of the dropped drag rides on the release");
+    s.move({ a: 4 });
+    clock.advance(120);
+    assert.deepEqual(live.at(-1), { a: 4 }, "the scheduler goes on working");
+  });
+
   it("jitter cluster starts folded", () => {
     const store = { getItem: () => null, setItem() {} };
     assert.equal(loadGroupsOpen(store).jitter, false);

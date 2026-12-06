@@ -10,7 +10,7 @@ import { writeBinaryStl } from "../src/export/stl.js";
 import { edgeList } from "../src/skeleton.js";
 import { faceFrames, fromFaceFrame, projectToFrame } from "../src/faceframe.js";
 import { buildMacroTopology } from "../src/solid/macro-topo.js";
-import { buildEdgeRounding, shareRunWidths } from "../src/solid/edgeround.js";
+import { buildEdgeRounding, shareRunWidths, trimCaps } from "../src/solid/edgeround.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
@@ -555,6 +555,57 @@ describe("edge rounding with subdivision", () => {
         assert.equal(ring.length, 30, `subdiv=${subdiv} face ${f}`);
         assert.equal(new Set(ring).size, 30, `subdiv=${subdiv} face ${f}`);
       }
+    }
+  });
+
+  it("keeps a subdivision vertex's column where a corner trim reaches just to it", () => {
+    // At Subdivide Twice an icosahedron's parent edge has its first
+    // subdivision vertex a quarter of the way along, and every corner is
+    // 60°, so two strips of width w trim w·cot 30° from it. A trim within a
+    // billionth of the span short of that vertex passed the cap, and the
+    // vertex's column was dropped as one at the strip's end: the faces
+    // either side of it lost their side on the edge (rings of 11 and 21
+    // points where 12 and 30 are built).
+    const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    const state = { ...DEFAULT_STATE, base: "icosahedron", subdiv: 2 };
+    const skeleton = scaleSkeleton(hullSkeletonForBase(state.base, state), 50);
+    const pos = skeleton.positions;
+    const P = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+    const valence = new Map();
+    for (const ring of skeleton.faces) for (const v of ring) valence.set(v, (valence.get(v) ?? 0) + 1);
+    const corners = [...valence].filter(([, n]) => n === 5).map(([v]) => v);
+    const [a, b] = [corners[0], corners.slice(1).sort((x, y) => dist(P(x), P(corners[0])) - dist(P(y), P(corners[0])))[0]];
+    const len = dist(P(a), P(b));
+    const onEdge = [];
+    for (let i = 0; i < pos.length / 3; i++) {
+      if (Math.abs(dist(P(i), P(a)) + dist(P(i), P(b)) - len) < 1e-9) onEdge.push(i);
+    }
+    onEdge.sort((x, y) => dist(P(x), P(a)) - dist(P(y), P(a)));
+    assert.equal(onEdge.length, 5);
+    const quarter = dist(P(onEdge[1]), P(a));
+    const { start } = trimCaps(onEdge, P);
+    assert.ok(start < quarter && start > quarter - 1e-5 * len, `cap ${start} for a vertex at ${quarter}`);
+
+    const ringSizes = (w) => {
+      const verts = [];
+      for (let i = 0; i < pos.length; i += 3) verts.push([pos[i], pos[i + 1], pos[i + 2]]);
+      const { faceRings } = buildEdgeRounding(skeleton, faceFrames(skeleton), {
+        radiusForEdge: () => 100,
+        allowForEdge: () => w,
+        segments: roundingSegmentsFor(10),
+        lengthwise: edgeInteriorFractions(10),
+        pushVert: (x, y, z) => verts.push([x, y, z]) - 1,
+        getVert: (i) => verts[i],
+      });
+      const sizes = {};
+      for (const ring of faceRings.values()) sizes[ring.length] = (sizes[ring.length] ?? 0) + 1;
+      return sizes;
+    };
+    const reach = quarter * Math.tan(Math.PI / 6);
+    const built = ringSizes(reach * 0.999);
+    assert.deepEqual(built, { 12: 60, 30: 260 });
+    for (const k of [1 - 1e-11, 1 - 1e-13, 1, 1 + 1e-13]) {
+      assert.deepEqual(ringSizes(reach * k), built, `width ${k} of the reach`);
     }
   });
 

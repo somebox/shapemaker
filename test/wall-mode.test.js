@@ -17,9 +17,10 @@ import {
 import { radialSample } from "../src/geom/annulus.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import {
-  bandFaults, bandSplits, buildShell, fanPoint, filletSegmentsFor, insetFillet, kernelPoint,
-  rimClearance, ringWidth,
+  bandFaults, bandSplits, buildShell, evenWallsRefused, fanPoint, filletSegmentsFor, insetFillet,
+  kernelPoint, rimClearance, ringWidth,
 } from "../src/solid/shell.js";
+import { fixPatch } from "../src/controls.js";
 import { selfIntersections } from "./self-intersect.js";
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -582,18 +583,21 @@ describe("wallMode", () => {
     // On a shape: face 109 is such a face, and face 127 one whose nearest
     // sample is already too near. Both keep their unfilleted opening, and
     // Through sides, which measure their cutter, no longer close one.
+    // Face 91's filleted rim is 0.20004 mm across. Through's cutter, its
+    // points nudged up to 3.5 µm along each axis, can be 14 µm narrower,
+    // so there it keeps its unfilleted opening as well (3.04 mm).
     await loadCsg();
     const state = {
       base: "random", seed: 4056, jitter: 8, jitterMode: "radial", truncate: 40, wallMm: 1.4,
       roundingMm: 1.5, borderFraction: 0.2, filletMm: 1.5, edgeDiv: 4, wallMode: "even",
     };
-    for (const openingAxis of ["center", "through"]) {
+    for (const [openingAxis, unfilleted] of [["center", [109, 127]], ["through", [91, 109, 127]]]) {
       const r = compile({ ...state, openingAxis });
       assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
       const open = r.metrics.faceMetrics.filter((f) => f.openingMinDiameterMm > 0);
       assert.equal(open.length, 128, openingAxis);
       assert.deepEqual(
-        open.filter((f) => f.filletUsedMm === 0).map((f) => f.faceIndex), [109, 127], openingAxis,
+        open.filter((f) => f.filletUsedMm === 0).map((f) => f.faceIndex), unfilleted, openingAxis,
       );
     }
   });
@@ -748,6 +752,26 @@ describe("wallMode", () => {
     for (let c = 0; c < 3; c++) half[c] *= 0.49;
     assert.equal(evenWallFit(skeleton, frames, 1, half).cause, "corner");
     assert.equal(evenWallFit(skeleton, frames, 1, plain).ok, true);
+  });
+
+  it("refuses Even walls by name where a corner keeps under half the wall, offering Scaled walls that build", () => {
+    // What the shell throws on such a fit, and the app shows. No shape in
+    // the sweeps gets there, so the fit is the cube's offsets that move
+    // nothing, as above.
+    const state = { base: "cube", wallMode: "even" };
+    const { skeleton } = compileShape(state);
+    const frames = faceFrames(skeleton);
+    const still = new Float64Array(skeleton.positions.length);
+    assert.equal(evenWallFit(skeleton, frames, 1.4, still).cause, "corner");
+    const { message, validation } = evenWallsRefused();
+    assert.equal(validation.key, "wallMode");
+    assert.equal(validation.clampTo, "scaled");
+    assert.match(message, /^Even walls don't fit this shape .* Use Scaled walls$/);
+    const fix = fixPatch(validation, CONTROL_DEFS);
+    assert.deepEqual(fix.patch, { wallMode: "scaled" });
+    const r = compile({ ...state, ...fix.patch });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.ok(r.mesh.indices.length > 0);
   });
 
   it("keeps the wall ceiling per shape, by content", () => {

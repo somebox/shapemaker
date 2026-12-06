@@ -214,6 +214,96 @@ describe("edges float32 cannot hold", () => {
     assert.equal(out.collapsed, 0);
     assert.equal(out.indices, tet);
   });
+
+  it("stay where collapsing them would pinch the surface to one vertex", () => {
+    // A closed three-sided tube with a waist: rings at heights 0, 10 and
+    // 20, capped by an apex at each end. Its waist ring is 1e-8 mm across,
+    // one point in float32. Collapsed, it left two cones meeting at one
+    // vertex: no wall there, and every edge still has its two triangles,
+    // so the mesh check passed it.
+    const tube = (waist) => {
+      const radii = [10, waist, 10];
+      const pos = [];
+      for (let r = 0; r < 3; r++) {
+        for (let j = 0; j < 3; j++) {
+          const a = (2 * Math.PI * j) / 3;
+          pos.push(5 + radii[r] * Math.cos(a), 5 + radii[r] * Math.sin(a), 10 * r);
+        }
+      }
+      pos.push(5, 5, -5, 5, 5, 25);
+      const at = (r, j) => r * 3 + (j % 3);
+      const idx = [];
+      for (let r = 0; r < 2; r++) {
+        for (let j = 0; j < 3; j++) {
+          idx.push(at(r, j), at(r, j + 1), at(r + 1, j + 1), at(r, j), at(r + 1, j + 1), at(r + 1, j));
+        }
+      }
+      for (let j = 0; j < 3; j++) idx.push(9, at(0, j + 1), at(0, j), 10, at(2, j), at(2, j + 1));
+      return { pos: Float64Array.from(pos), idx: Uint32Array.from(idx) };
+    };
+    const fat = tube(3);
+    const ids = new Uint32Array(fat.idx.length / 3);
+    assert.equal(assertMeshInvariants(toMesh(fat.pos, fat.idx, ids)).triangleCount, 18);
+    const thin = tube(1e-8);
+    const out = collapseFloat32Edges(thin.pos, thin.idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, thin.idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
+
+  it("stay where collapsing them would leave a triangle wound both ways", () => {
+    // The tetrahedron above, with a tetrahedral cavity whose edge 4–5 is
+    // a nanometre long. The edge meets the link condition (its ends share
+    // only 6 and 7), but collapsed it left the cavity's other two
+    // triangles on the same three corners, facing opposite ways: a sheet
+    // with no thickness, which the mesh check passed.
+    const pos = Float64Array.from([
+      ...positions.slice(0, 12),
+      2, 2, 2, 2, 2, 2 + 1e-9, 3, 2, 2, 2, 3, 2,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
+    ]);
+    const ids = new Uint32Array(8);
+    const out = collapseFloat32Edges(pos, idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
+
+  it("all go, in whatever order the triangles come", () => {
+    // The tetrahedron above with its apex cut to a triangle 3–4–5 and a
+    // small cap 6 on it, all four one point in float32. While the cap has
+    // its apex, the ends of 3–4 share three neighbours (0, 5 and 6) and it
+    // is refused; once an edge to 6 goes, it meets the link condition. Gone
+    // over once, the triangles left 3–4 or another such edge in place
+    // where it came first, and the mesh was refused.
+    const shape = (spread) => {
+      const at = (x, y, z) => [2 + x * spread, 2 + y * spread, 10 + z * spread];
+      return Float64Array.from([
+        0, 0, 0, 10, 0, 0, 0, 10, 0,
+        ...at(-0.5, -0.5, -1), ...at(0.5, -0.5, -1), ...at(-0.5, 0.5, -1), ...at(-0.2, -0.2, 0),
+      ]);
+    };
+    const tris = [
+      [0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [2, 0, 3], [2, 3, 5],
+      [3, 4, 6], [4, 5, 6], [5, 3, 6], [0, 2, 1],
+    ];
+    const ids = new Uint32Array(tris.length);
+    assert.equal(assertMeshInvariants(toMesh(shape(1), Uint32Array.from(tris.flat()), ids)).triangleCount, 10);
+    const thin = shape(1e-9);
+    const orders = [];
+    for (let r = 0; r < tris.length; r++) {
+      const turned = [...tris.slice(r), ...tris.slice(0, r)];
+      orders.push(turned, [...turned].reverse());
+    }
+    for (const order of orders) {
+      const out = collapseFloat32Edges(thin, Uint32Array.from(order.flat()), ids);
+      assert.equal(out.collapsed, 3, JSON.stringify(order));
+      assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+    }
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to

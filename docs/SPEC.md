@@ -398,8 +398,8 @@ ellipse, and the face takes the bare inset polygon, whose straight edges
 are built exactly. A face whose built rim would still come within 0.1 mm
 of the centroid stays closed. The smallest opening reported, per face and
 for the shape, is this same measure: twice the built rim's distance from the
-centroid (under Through sides, the cutter's), not twice its nearest
-sample's. It is never over the opening as designed, and falls short of it
+centroid (under Through sides, the cutter's, less the most the nudge on its
+points, below, can bring an edge in), not twice its nearest sample's. It is never over the opening as designed, and falls short of it
 by what the rim's straight segments cut off a curved outline. Where the
 opening is round at the middle of a side (an ellipse, or a small triangle
 whose fillet fills it) that is about 3% at Normal quality, 10% at Draft
@@ -492,7 +492,8 @@ such a face, each of the 35 with the warning below. Closed, 29 of the 35
 cross in fewer places, one of them nowhere, and none of the 101 in more;
 the warning names fewer faces on 40 of them, on five of those none. The
 Fillet slider's ceiling leaves these faces out, as it leaves out a face
-too thin on the outer face. On 37 of the 101 states one of them had the
+too thin on the outer face (under Through sides, with the cutter's nudge
+taken off, as the shell measures it). On 37 of the 101 states one of them had the
 least room, and the ceiling now goes by the faces left: it is 1.3 times
 as high at the median and 4.3 times at most, was at most 0.29 mm on those
 states and is at most 0.43 mm. No mesh, warning or other limit changes
@@ -585,8 +586,12 @@ surface one wall inside a ridge rounded by r ≤ wall — rather than a copy of
 the rounded outside. A copy would round the cavity's ridges and spike tips
 with the full radius, leaving material along them that the cutters trim into
 thin rods or loose pieces. Larger radii keep the copied cavity. Cutter
-vertices get a fixed nudge of 1e-4 × the largest inradius so cutter features
-never coincide exactly with shell planes. The boolean output then has edges
+vertices get a fixed nudge of up to 1e-4 × the largest inradius along each
+axis so cutter features never coincide exactly with shell planes. That can
+bring a cutter edge up to √2 nudges nearer the face centroid (5.7 µm on a
+shape whose largest inradius is 40 mm), and the cutter's clearance from the
+centroid is taken that much less, for the 0.2 mm floor and for the opening
+reported. The boolean output then has edges
 shorter than 1e-5 × the part size collapsed (only where the collapse fuses no
 other edges and turns no triangle by more than 60°), and flat triangles — a
 corner within that distance of the opposite edge — removed (`collapseCoincident`,
@@ -630,7 +635,11 @@ wind against the face rings beside it, not by their own normal: Truncate
 and Distort can leave a run a few microns long under a band half a
 millimetre wide, and a knee mitre or an end-row merge can move its end
 column past its first sample, which turns that quad over. (Such a strip
-still folds, and the shape may cross itself there.) As a safety net any
+still folds, and the shape may cross itself there. It is built, not
+refused: on the two regression shapes the end goes back 0.05–0.39 µm, and
+of the pairs of triangles that cross, 44 of 3,428 are at such folds. The
+rest lie elsewhere on those shapes, and both carry the "could not be
+fitted" warning.) As a safety net any
 crease whose rolling-ball band would be narrower than 0.1 % of the
 circumradius stays sharp (a micrometre strip is degenerate in float32). Rim
 lips are rolling-ball fillets between the face plane and the actual opening
@@ -654,15 +663,21 @@ parent face Smooth has bent, two strips' ends at a corner can stay microns
 apart on nearly one ray from the face centre, and the opening's points on
 those two rays then coincide. Only along one surface: an edge through the
 wall with no length means a wall that is not there, and that mesh is still
-refused. Through's boolean makes its own mesh and is not touched.
+refused. And only where the edge's two ends share no neighbour but the
+corners opposite it, as in the boolean's own collapse below: elsewhere it
+would fuse two other edges, or pinch the surface to one point that two
+sheets meet at, which the edge checks do not see. Such an edge stays, and
+the mesh is refused. Through's boolean makes its own mesh and is not
+touched.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the
 border band along that edge on open faces, 80% of the centroid–edge distance on
-closed ones) and corner trim ($0.45 \cdot \text{len}$, and short of the
-edge's first subdivision vertex from that corner: that vertex is a corner of
-the faces beside the edge and needs its own strip column, and at Subdivide 2
-it sits a quarter of the way along, within reach of a needle corner's trim),
+closed ones) and corner trim ($0.45 \cdot \text{len}$, and a millionth of
+the edge short of its first subdivision vertex from that corner: that vertex
+is a corner of the faces beside the edge and needs its own strip column, and
+at Subdivide 2 it sits a quarter of the way along, within reach of a needle
+corner's trim; a trim that ended on the vertex would drop its column),
 and each rim to its face's remaining flat and wall — one small feature never
 caps the whole model. The applied range is reported as `metrics.roundingMm` {min,max}; the
 slider ceiling (`limits.roundingMmMax`) is computed over the macro-edge graph
@@ -1126,7 +1141,17 @@ Additional principles:
   number readout and the recompile lands on release; a busy badge is
   painted before heavy blocking work so the UI never looks locked.
   Subdivision clicks are predicted heavy from the projected face count
-  before any slow compile has been measured.
+  before any slow compile has been measured. A build sets the measured
+  time. A refusal only raises it (`measuredCompileMs` in `perf.js`): most
+  stop before the shell and say nothing about a build, but one that builds
+  a thin Wall before offering it takes as long as a build. While the draft
+  is refused and that time is over the threshold, every edit runs behind
+  the badge (`runsBehindBadge`): the prediction scales from the last model
+  that built, which may be several edits from the draft.
+  An edit that has not run yet is dropped when an Open, a start or a step
+  in history replaces the design it was made on: one behind the badge, a
+  slider step the panel still holds, and one made while a history step
+  waits for the mesh library.
 - Ordinary parameter changes preserve the camera view. Reframing occurs on
   first load, explicit reset, or a major size/base change — not on jitter-only
   or seed-only edits. Framing fits the bounding *sphere*, so solids of equal
@@ -1141,6 +1166,17 @@ Additional principles:
   Shape distort knobs (density / seed / jitter) at minimum.
 - Dynamic control limits prevent invalid geometry where possible; structured
   validation is the fallback.
+- An edit that changes the shape reduces a Wall, or a border set in
+  millimetres, that no longer fits, and the status line says so. The Wall is
+  reduced only to 0.1 mm or more, the control's step. Where less than that
+  fits it keeps its value and the build refuses it: reducing it further
+  would leave a paper-thin wall behind on every later shape.
+- A refused Wall is offered the wall that fits. Where that is under 0.1 mm
+  the offer is built first (`checkedWallOffer` in `compile.js`) and
+  withdrawn if the mesh fails at it, which at such walls it often does. An
+  offer that leads to a refusal of another setting by name is kept: that
+  refusal has its own fix. The trial's shell is not cached, so applying
+  the offer is a build. Offers of 0.1 mm and more are not checked.
 - Printing overlays are optional tools, not the default appearance, and never
   communicate only through colour.
 - Status separates dimensional/fabrication information from mesh diagnostics.

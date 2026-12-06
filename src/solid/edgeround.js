@@ -141,6 +141,9 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
   }
 }
 
+/** How far short of a subdivision vertex a trim stops, as a fraction of the edge. */
+const TRIM_VERTEX_MARGIN = 1e-6;
+
 /**
  * How far a strip's trim may reach back from each end of its macro edge:
  * 0.45 of the edge, so the trims from its two ends leave part of the strip
@@ -149,8 +152,11 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
  * the strip gives it a column for their rings; trimmed past, the face
  * between it and the corner would have no side on the edge at all (at
  * Subdivide 2 the first vertex sits at a quarter of the edge, where a
- * needle corner's trim can reach). The Rounding slider's ceiling
- * (`src/limits.js`) narrows strips to the same caps.
+ * needle corner's trim can reach). The cap stops a millionth of the edge
+ * short of the vertex: a trim may equal its cap, and a trim within a
+ * billionth of the span of a vertex drops that vertex's column, as it does
+ * an end's. The Rounding slider's ceiling (`src/limits.js`) narrows strips
+ * to the same caps.
  * @param {number[]} verts  the edge's skeleton vertices, end to end
  * @param {(v: number) => number[]} P  vertex position
  * @returns {{ start: number, end: number }}  caps at `verts[0]` and at the last vertex
@@ -161,10 +167,11 @@ export function trimCaps(verts, P) {
   let start = 0.45 * len, end = 0.45 * len;
   if (!(len > 0)) return { start, end };
   const d = [(V[0] - U[0]) / len, (V[1] - U[1]) / len, (V[2] - U[2]) / len];
+  const margin = TRIM_VERTEX_MARGIN * len;
   for (let i = 1; i < verts.length - 1; i++) {
     const along = dot(sub(P(verts[i]), U), d);
-    if (along > 0 && along < start) start = along;
-    if (len - along > 0 && len - along < end) end = len - along;
+    if (along > 0 && along - margin < start) start = Math.max(along - margin, 0);
+    if (len - along > 0 && len - along - margin < end) end = Math.max(len - along - margin, 0);
   }
   return { start, end };
 }
@@ -1008,21 +1015,26 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     }
   };
 
+  /**
+   * Directed edges between two of the shell's vertices are keyed
+   * a·2²⁶ + b: dense meshes pass 2²⁰ vertices, where a·2²⁰ + b would give
+   * two edges one key.
+   */
+  const SIDE_KEY = 2 ** 26;
+
   /** Directed boundary edges of the strip quads (a→b→c→d→a). */
   const stripDirected = new Set();
   for (const [a, b, c, d] of quads) {
-    stripDirected.add(a * 0x100000 + b);
-    stripDirected.add(b * 0x100000 + c);
-    stripDirected.add(c * 0x100000 + d);
-    stripDirected.add(d * 0x100000 + a);
+    stripDirected.add(a * SIDE_KEY + b);
+    stripDirected.add(b * SIDE_KEY + c);
+    stripDirected.add(c * SIDE_KEY + d);
+    stripDirected.add(d * SIDE_KEY + a);
   }
 
   /**
    * Directed edges of the face rings and the strips, which the corner caps
-   * close against and must run the other way (keyed a·2²⁶ + b: dense
-   * meshes pass 2²⁰ vertices). Made on first use.
+   * close against and must run the other way. Made on first use.
    */
-  const SIDE_KEY = 2 ** 26;
   let besideCaps = null;
   /**
    * How a cap loop shares edges with the surface beside it: 1 when it runs
@@ -1065,15 +1077,15 @@ export function buildEdgeRounding(skeleton, frames, opts) {
     let flip = null;
     for (let j = 0; j < J && flip === null; j++) {
       if (a[j] === a[j + 1]) continue;
-      if (stripDirected.has(a[j] * 0x100000 + a[j + 1])) flip = true;
-      else if (stripDirected.has(a[j + 1] * 0x100000 + a[j])) flip = false;
+      if (stripDirected.has(a[j] * SIDE_KEY + a[j + 1])) flip = true;
+      else if (stripDirected.has(a[j + 1] * SIDE_KEY + a[j])) flip = false;
     }
     // Column a may be a single point (sharp strip): orient from b, whose
     // rows the ribbon traverses the opposite way.
     for (let j = 0; j < J && flip === null; j++) {
       if (b[j] === b[j + 1]) continue;
-      if (stripDirected.has(b[j] * 0x100000 + b[j + 1])) flip = false;
-      else if (stripDirected.has(b[j + 1] * 0x100000 + b[j])) flip = true;
+      if (stripDirected.has(b[j] * SIDE_KEY + b[j + 1])) flip = false;
+      else if (stripDirected.has(b[j + 1] * SIDE_KEY + b[j])) flip = true;
     }
     if (flip === null) flip = false;
     for (let j = 0; j < J; j++) {

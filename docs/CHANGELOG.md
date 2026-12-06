@@ -54,6 +54,41 @@ onward every release gets a full entry here, and breaking changes to the
 
 ### Fixed
 
+- Changing the shape no longer sets the Wall to 0 mm. Where the new shape
+  has room for less than a 0.1 mm wall, the Wall was rounded down to 0 and
+  the build stopped at "Wall thickness must be greater than 0 mm", with no
+  fix to click. That is 104 of the first 400 seeds of an icosahedron with
+  Truncate 15 and Jitter 8. The Wall now keeps its value there: the build
+  says it is too thick for this shape and offers the wall that fits, and
+  the next shape with room for the Wall builds with it again. Where the
+  wall that fits is under 0.01 mm nothing is offered, as when such a design
+  is opened. A Wall that fits at 0.1 mm or more is reduced to fit, as
+  before.
+- A Wall offered under 0.1 mm ("Use 0.04 mm") is built before it is
+  offered, and left out if the mesh fails at it. Of 55 designs in the test
+  sweeps that were offered such a wall, 38 failed in the mesh when it was
+  applied, nearly all with Rounding or Smooth on, and the error then named
+  another setting or none. Those now get the Wall refusal with no button.
+  An offer that leads to a refusal of another setting by name is kept, as
+  that refusal has its own fix: a border set in millimetres that is too
+  wide for the same small faces, say. Offers of 0.1 mm and more are not
+  checked, as before: in the same sweeps 38 of 377 of those fail the same
+  way.
+- A refusal that is slow counts as a slow build. Building the offered wall
+  first makes those refusals take as long as a build (a median of 95 ms on
+  the 55 designs, from 10 ms). After one over 100 ms, sliders wait for
+  release and every edit runs behind the busy badge until a model builds
+  again. A quick refusal still leaves the measured time alone. The trial's
+  shell is not kept: applying the offer builds it again and is timed as
+  the build it is, and the last two models stay cached.
+- An edit that has not run yet no longer lands on the next design. On a
+  slow design an edit waits a frame for the busy badge to paint, and a
+  slider step waits for its frame, or for the pointer to pause. Opening a
+  project, picking a start or stepping through history meanwhile left the
+  edit's change on the design that replaced the one it was made on: a
+  Quality set on the old design, say, on a fresh Cube. Such an edit is now
+  dropped. So is one made while a step in history waits for the mesh
+  library that Through sides need.
 - Smooth on a dense globe no longer freezes the app. Even inner walls tried
   every set of three planes at each corner, and Smooth can gather a pole
   into one corner of hundreds of planes: a Globe at density 36 with
@@ -163,7 +198,11 @@ onward every release gets a full entry here, and breaking changes to the
     leave one a few microns long under a band half a millimetre wide. Where
     a knee or a merged end moved such a run's end past its first point, its
     rounded strip was built facing in. Strips now face the way the faces
-    beside them do. The strip still folds there.
+    beside them do. The strip still folds there, by under half a micron
+    (0.05–0.39 µm on the two regression shapes), and the shape is built
+    rather than refused: on those two shapes 44 of the 3,428 pairs of
+    triangles that cross are at such folds, the rest lie elsewhere, and
+    both carry the warning.
   - Where Smooth bends a parent face, two rounded edges can end microns
     apart at one of its corners, on nearly one line from the face centre,
     and the opening got two points that are one point in the STL. Such
@@ -208,7 +247,9 @@ onward every release gets a full entry here, and breaking changes to the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
   what was built on a dodecahedron at Subdivide Once (6.48 mm for 6.16 mm).
-  Under Through sides it is measured on the cutter. On a shape that has
+  Under Through sides it is measured on the cutter, less the few microns
+  its points are nudged by to keep the boolean clear of contacts, and the
+  0.2 mm floor is held to that. On a shape that has
   not changed the figure reads the same or lower: about 3% lower where the
   openings are round (10% at Draft quality), and far lower on a sliver
   face, where the points all lie far out along the face and the rim
@@ -247,9 +288,10 @@ onward every release gets a full entry here, and breaking changes to the
   past their opening. Their walls could cross before.
 
   The Fillet slider's maximum used to count every face. It now leaves out
-  a face whose opening would be under 0.2 mm across on the outer face, and
-  one closed where its opening meets the inner surface: both stay closed,
-  and the slider can go further on shapes that have them.
+  a face whose opening would be under 0.2 mm across on the outer face
+  (under Through sides, once the cutter's nudge is taken off), and one
+  closed where its opening meets the inner surface: both stay closed, and
+  the slider can go further on shapes that have them.
 
   Under Scaled walls and under Straight sides the 0.2 mm is held on the
   outer face only, and an opening can be narrower where it meets the inner

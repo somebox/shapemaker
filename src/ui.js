@@ -957,6 +957,21 @@ export function createPanel(panelEl, handlers) {
     },
 
     /**
+     * Drop the edits the panel still holds: a drag step waiting for its
+     * throttle or its pause, and a patch waiting for its frame. They were
+     * made on a design that has since been replaced. A release that follows
+     * commits the control's value as it stands then.
+     */
+    dropPendingEdits() {
+      sched.cancel();
+      if (raf != null) {
+        cancelAnimationFrame(raf);
+        raf = null;
+      }
+      pendingPatch = null;
+    },
+
+    /**
      * Show this face in the face stepper in place of the resting face, as
      * Fold's net centre does; null goes back to the resting face.
      * @param {number|null} faceIndex
