@@ -210,7 +210,14 @@ function createPipeline() {
       );
     },
 
-    run(state) {
+    /**
+     * @param {object} state
+     * @param {{ store?: boolean }} [opts]  `store: false` builds the shell
+     *   without keeping it, for a trial of a state the user has not asked
+     *   for: the two cached models stay, and building that state later is
+     *   a build with its own cost. A shell already cached is still used.
+     */
+    run(state, { store = true } = {}) {
       if (!isKnownBase(state.base)) {
         throw validationError("points", "base", `Unknown base "${state.base}"`);
       }
@@ -247,7 +254,7 @@ function createPipeline() {
         depth: state.depth,
       });
 
-      const { skeleton, solid } = remember(solids, solidKey, () => {
+      const build = () => {
         const R = state.circumdiameterMm / 2;
         const skeleton = scaleSkeleton(unitSkeleton, R);
         const solid = buildShell(skeleton, {
@@ -267,9 +274,8 @@ function createPipeline() {
           wallMode: state.wallMode ?? DEFAULT_STATE.wallMode,
         });
         return { skeleton, solid };
-      });
-
-      return { skeleton, solid };
+      };
+      return store ? remember(solids, solidKey, build) : solids.get(solidKey) ?? build();
     },
 
     clear() {
@@ -297,9 +303,12 @@ export function scaleSkeleton(unit, radius) {
 
 const shared = createPipeline();
 
-/** @param {object} state */
-export function runPipeline(state) {
-  return shared.run(state);
+/**
+ * @param {object} state
+ * @param {{ store?: boolean }} [opts]  see `run`
+ */
+export function runPipeline(state, opts) {
+  return shared.run(state, opts);
 }
 
 /** Normalized unit hull for a base (shared cache). */

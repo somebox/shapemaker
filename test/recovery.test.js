@@ -3,10 +3,11 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { compile, limitsForState } from "../src/compile.js";
+import { compile, limitsForState, checkedWallOffer } from "../src/compile.js";
 import { adaptStateForBase } from "../src/adapt-base.js";
 import { fixPatch } from "../src/controls.js";
 import { CONTROL_DEFS } from "../src/schema.js";
+import { runPipeline, clearPipelineCache } from "../src/pipeline.js";
 
 describe("failed compiles keep the shape's limits", () => {
   it("a wall error still reports the wall ceiling", () => {
@@ -79,4 +80,109 @@ describe("Size edits adapt the wall", () => {
     assert.ok(patch.wallMm < 12 && warnings.length === 1);
     assert.equal(compile({ ...small, ...patch }).validation.ok, true);
   });
+});
+
+describe("a Wall offered under 0.1 mm is built before it is offered", () => {
+  const refused = { stage: "solid", key: "wallMm", message: "Wall 1.4 mm is too thick", clampTo: 0.0483 };
+  const state = { base: "cube", wallMm: 1.4 };
+
+  it("builds the wall the fix would set, and withdraws the offer if the mesh fails", () => {
+    const tried = [];
+    const entry = checkedWallOffer(state, refused, (s) => { tried.push(s.wallMm); return true; });
+    assert.deepEqual(tried, [fixPatch(refused, CONTROL_DEFS).patch.wallMm]);
+    assert.equal(entry.clampTo, undefined);
+    assert.equal(entry.message, refused.message);
+    assert.equal(fixPatch(entry, CONTROL_DEFS), null);
+  });
+
+  it("keeps the offer if the mesh does not fail at that wall", () => {
+    assert.equal(checkedWallOffer(state, refused, () => false), refused);
+  });
+
+  it("leaves other offers unchecked: 0.1 mm and more, under 0.01 mm, other settings", () => {
+    const never = () => assert.fail("built an offer that is not checked");
+    for (const entry of [
+      { key: "wallMm", clampTo: 0.1 },
+      { key: "wallMm", clampTo: 1.26 },
+      { key: "wallMm", clampTo: 0.004 },
+      { key: "wallMm" },
+      { key: "borderMm", clampTo: 0.04 },
+      { key: "wallMode", clampTo: "even" },
+    ]) {
+      assert.equal(checkedWallOffer(state, entry, never), entry);
+    }
+  });
+
+  // Small faces can leave a border set in millimetres too wide as well as
+  // the wall too thick, and the shell reports the wall first. The wall on
+  // offer is then refused for the Border, by name and with its own fix,
+  // which is no reason to withdraw it: each click is a step to a model.
+  for (const walls of [{ wallMode: "scaled" }, { wallMode: "even" }]) {
+    it(`keeps an offer that leads to another refusal by name: ${JSON.stringify(walls)}`, () => {
+      const design = { base: "cube", circumdiameterMm: 0.1, wallMm: 1.4, borderMm: 1, ...walls };
+      const first = compile(design);
+      assert.deepEqual(first.validation.errors.map((e) => e.key), ["wallMm"]);
+      const wallFix = fixPatch(first.validation.errors[0], CONTROL_DEFS);
+      assert.ok(wallFix?.patch.wallMm > 0 && wallFix.patch.wallMm < 0.1, first.validation.errors[0].message);
+
+      const second = compile({ ...design, ...wallFix.patch });
+      assert.deepEqual(second.validation.errors.map((e) => e.key), ["borderMm"]);
+      const borderFix = fixPatch(second.validation.errors[0], CONTROL_DEFS);
+      assert.ok(borderFix, second.validation.errors[0].message);
+
+      const third = compile({ ...design, ...wallFix.patch, ...borderFix.patch });
+      assert.equal(third.validation.ok, true, third.validation.errors[0]?.message);
+    });
+  }
+
+  // The trial is of a wall nobody asked for yet, so its shell is not kept.
+  // Kept, it would push the last two models out of the cache, and applying
+  // the offer would be a cache hit: a few milliseconds measured for a shape
+  // that takes a build's time, and the next edit run as if it were light.
+  it("the trial leaves the two cached models as they are", () => {
+    clearPipelineCache();
+    const tiny = { base: "cube", circumdiameterMm: 0.1, wallMm: 1.4 };
+    const cube = compile({ base: "cube" });
+    const tetra = compile({ base: "tetrahedron" });
+    for (const wallMode of ["even", "scaled"]) {
+      const r = compile({ ...tiny, wallMode });
+      assert.ok(fixPatch(r.validation.errors[0], CONTROL_DEFS), "this test needs a trial that builds");
+    }
+    assert.equal(compile({ base: "cube" }).mesh, cube.mesh);
+    assert.equal(compile({ base: "tetrahedron" }).mesh, tetra.mesh);
+  });
+
+  it("a pipeline run that is not stored leaves nothing behind, and uses what is stored", () => {
+    const { state } = compile({ base: "cube" });
+    clearPipelineCache();
+    const trial = runPipeline(state, { store: false });
+    const built = runPipeline(state);
+    assert.notEqual(built.solid, trial.solid);
+    assert.equal(runPipeline(state).solid, built.solid);
+    assert.equal(runPipeline(state, { store: false }).solid, built.solid);
+  });
+
+  // An icosahedron with Truncate 15 and Jitter 8 leaves room for a wall of
+  // hundredths of a millimetre on about a quarter of its seeds. At such a
+  // wall the first of these builds, and the other two fail in the mesh as
+  // this is written, which later fixes to rounding may change. Whichever
+  // it is, a wall on offer has to build.
+  for (const shape of [
+    { seed: 8 },
+    { seed: 35, roundingMm: 3 },
+    { seed: 3333, roundingMm: 5, soften: 80, borderFraction: 0.2, edgeDiv: 4 },
+  ]) {
+    it(`a wall offered for a real shape builds: ${JSON.stringify(shape)}`, () => {
+      const design = { base: "icosahedron", truncate: 15, jitter: 8, ...shape };
+      const ceiling = limitsForState(design).wallMmMax;
+      assert.ok(ceiling > 0.01 && ceiling < 0.1, `this test needs a wall ceiling between 0.01 and 0.1 mm; this shape's is now ${ceiling}`);
+      const r = compile(design);
+      assert.equal(r.validation.ok, false);
+      assert.deepEqual(r.validation.errors.map((e) => e.key), ["wallMm"]);
+      const fix = fixPatch(r.validation.errors[0], CONTROL_DEFS);
+      if (!fix) return;
+      const fixed = compile({ ...design, ...fix.patch });
+      assert.equal(fixed.validation.ok, true, fixed.validation.errors[0]?.message);
+    });
+  }
 });

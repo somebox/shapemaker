@@ -1119,7 +1119,17 @@ Additional principles:
   number readout and the recompile lands on release; a busy badge is
   painted before heavy blocking work so the UI never looks locked.
   Subdivision clicks are predicted heavy from the projected face count
-  before any slow compile has been measured.
+  before any slow compile has been measured. A build sets the measured
+  time. A refusal only raises it (`measuredCompileMs` in `perf.js`): most
+  stop before the shell and say nothing about a build, but one that builds
+  a thin Wall before offering it takes as long as a build. While the draft
+  is refused and that time is over the threshold, every edit runs behind
+  the badge (`runsBehindBadge`): the prediction scales from the last model
+  that built, which may be several edits from the draft.
+  An edit that has not run yet is dropped when an Open, a start or a step
+  in history replaces the design it was made on: one behind the badge, a
+  slider step the panel still holds, and one made while a history step
+  waits for the mesh library.
 - Ordinary parameter changes preserve the camera view. Reframing occurs on
   first load, explicit reset, or a major size/base change — not on jitter-only
   or seed-only edits. Framing fits the bounding *sphere*, so solids of equal
@@ -1134,6 +1144,17 @@ Additional principles:
   Shape distort knobs (density / seed / jitter) at minimum.
 - Dynamic control limits prevent invalid geometry where possible; structured
   validation is the fallback.
+- An edit that changes the shape reduces a Wall, or a border set in
+  millimetres, that no longer fits, and the status line says so. The Wall is
+  reduced only to 0.1 mm or more, the control's step. Where less than that
+  fits it keeps its value and the build refuses it: reducing it further
+  would leave a paper-thin wall behind on every later shape.
+- A refused Wall is offered the wall that fits. Where that is under 0.1 mm
+  the offer is built first (`checkedWallOffer` in `compile.js`) and
+  withdrawn if the mesh fails at it, which at such walls it often does. An
+  offer that leads to a refusal of another setting by name is kept: that
+  refusal has its own fix. The trial's shell is not cached, so applying
+  the offer is a build. Offers of 0.1 mm and more are not checked.
 - Printing overlays are optional tools, not the default appearance, and never
   communicate only through colour.
 - Status separates dimensional/fabrication information from mesh diagnostics.

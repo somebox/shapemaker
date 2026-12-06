@@ -276,6 +276,45 @@ describe("panel controls", () => {
     range.dispatch("change");
     assert.deepEqual(patches.at(-1), [{ wallMm: 3 }, { commit: true }]);
   });
+
+  it("drop a slider step that waits for its frame", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const patches = [];
+    const { panelEl, ui } = mount({ on: { onPatch: (p, o) => patches.push([p, o]) } });
+    const range = panelEl.querySelector('.control[data-key="wallMm"] input[type="range"]');
+    range.value = "3";
+    range.dispatch("input");
+    assert.deepEqual(patches, [], "the step waits for a frame");
+    ui.dropPendingEdits();
+    t.mock.timers.tick(500);
+    assert.deepEqual(patches, [], "and never arrives once dropped");
+    range.value = "2";
+    range.dispatch("input");
+    // Past the drag throttle, then its frame.
+    t.mock.timers.tick(200);
+    t.mock.timers.tick(0);
+    assert.deepEqual(patches, [[{ wallMm: 2 }, { commit: false }]], "a later step arrives as before");
+  });
+
+  it("drop a slider step that waits for the pause, after a slow compile", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const patches = [];
+    const { panelEl, ui } = mount({ on: { onPatch: (p, o) => patches.push([p, o]) } });
+    const wall = panelEl.querySelector('.control[data-key="wallMm"] input[type="range"]');
+    const size = panelEl.querySelector('.control[data-key="circumdiameterMm"] input[type="range"]');
+    ui.setHeavy(true);
+    wall.value = "3";
+    wall.dispatch("input");
+    t.mock.timers.tick(60);
+    assert.deepEqual(patches, [], "the step waits for the pointer to pause");
+    ui.dropPendingEdits();
+    t.mock.timers.tick(500);
+    assert.deepEqual(patches, [], "and never arrives once dropped");
+    // A release that follows carries its own control only.
+    size.value = "120";
+    size.dispatch("change");
+    assert.deepEqual(patches, [[{ circumdiameterMm: 120 }, { commit: true }]]);
+  });
 });
 
 const metrics = (over = {}) => ({
