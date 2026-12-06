@@ -141,6 +141,9 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
   }
 }
 
+/** How far short of a subdivision vertex a trim stops, as a fraction of the edge. */
+const TRIM_VERTEX_MARGIN = 1e-6;
+
 /**
  * How far a strip's trim may reach back from each end of its macro edge:
  * 0.45 of the edge, so the trims from its two ends leave part of the strip
@@ -149,8 +152,11 @@ export function shareRunWidths(edges, topo, cornerVerts, edgeByTopo, setWidth) {
  * the strip gives it a column for their rings; trimmed past, the face
  * between it and the corner would have no side on the edge at all (at
  * Subdivide 2 the first vertex sits at a quarter of the edge, where a
- * needle corner's trim can reach). The Rounding slider's ceiling
- * (`src/limits.js`) narrows strips to the same caps.
+ * needle corner's trim can reach). The cap stops a millionth of the edge
+ * short of the vertex: a trim may equal its cap, and a trim within a
+ * billionth of the span of a vertex drops that vertex's column, as it does
+ * an end's. The Rounding slider's ceiling (`src/limits.js`) narrows strips
+ * to the same caps.
  * @param {number[]} verts  the edge's skeleton vertices, end to end
  * @param {(v: number) => number[]} P  vertex position
  * @returns {{ start: number, end: number }}  caps at `verts[0]` and at the last vertex
@@ -161,10 +167,11 @@ export function trimCaps(verts, P) {
   let start = 0.45 * len, end = 0.45 * len;
   if (!(len > 0)) return { start, end };
   const d = [(V[0] - U[0]) / len, (V[1] - U[1]) / len, (V[2] - U[2]) / len];
+  const margin = TRIM_VERTEX_MARGIN * len;
   for (let i = 1; i < verts.length - 1; i++) {
     const along = dot(sub(P(verts[i]), U), d);
-    if (along > 0 && along < start) start = along;
-    if (len - along > 0 && len - along < end) end = len - along;
+    if (along > 0 && along - margin < start) start = Math.max(along - margin, 0);
+    if (len - along > 0 && len - along - margin < end) end = Math.max(len - along - margin, 0);
   }
   return { start, end };
 }
