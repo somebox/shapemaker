@@ -128,8 +128,11 @@ export function assertMeshInvariants(mesh) {
  * would fuse two other edges into one, pinch the surface to one vertex
  * that two sheets meet at (a waist of three such edges round a tube), or
  * leave a triangle wound both ways (an edge of a tetrahedral cavity), all
- * of which every edge check passes. Such an edge stays, and the mesh check
- * refuses its triangles.
+ * of which every edge check passes. One collapse can make another edge
+ * meet these conditions (an edge of a small cap is refused while the cap
+ * still has its apex), so the triangles are gone over again until a pass
+ * collapses nothing: the result does not hang on their order. An edge
+ * that never meets them stays, and the mesh check refuses its triangles.
  * @param {Float64Array} positions64
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
@@ -158,39 +161,43 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
     return s;
   };
   let collapsed = 0;
-  for (let t = 0; t < nT; t++) {
-    for (let k = 0; k < 3; k++) {
-      if (alive && !alive[t]) break;
-      const at = T ?? indices;
-      const a = at[t * 3 + k], b = at[t * 3 + (k + 1) % 3];
-      if (a === b || !same(a, b) || (group && group[a] !== group[b])) continue;
-      if (!T) {
-        T = Int32Array.from(indices);
-        alive = new Uint8Array(nT).fill(1);
-        vt = Array.from({ length: F.length / 3 }, () => []);
-        for (let j = 0; j < indices.length; j++) vt[indices[j]].push(Math.floor(j / 3));
-      }
-      // Link condition: two triangles on the edge, and no neighbour of
-      // both ends but their two far corners.
-      let shared = 0;
-      for (const s of vt[a]) if (alive[s] && has(s, a) && has(s, b)) shared++;
-      if (shared !== 2) continue;
-      const nb = ring(b);
-      let common = 0;
-      for (const v of ring(a)) if (nb.has(v)) common++;
-      if (common !== 2) continue;
-      const keep = Math.min(a, b), drop = Math.max(a, b);
-      if (leavesTwice(T, alive, vt, keep, drop, has)) continue;
-      for (const s of vt[drop]) {
-        if (!alive[s] || !has(s, drop)) continue;
-        if (has(s, keep)) {
-          alive[s] = 0;
-          continue;
+  // Each pass that collapses an edge drops a vertex, so the passes end.
+  for (let before = -1; collapsed > before; ) {
+    before = collapsed;
+    for (let t = 0; t < nT; t++) {
+      for (let k = 0; k < 3; k++) {
+        if (alive && !alive[t]) break;
+        const at = T ?? indices;
+        const a = at[t * 3 + k], b = at[t * 3 + (k + 1) % 3];
+        if (a === b || !same(a, b) || (group && group[a] !== group[b])) continue;
+        if (!T) {
+          T = Int32Array.from(indices);
+          alive = new Uint8Array(nT).fill(1);
+          vt = Array.from({ length: F.length / 3 }, () => []);
+          for (let j = 0; j < indices.length; j++) vt[indices[j]].push(Math.floor(j / 3));
         }
-        for (let j = 0; j < 3; j++) if (T[s * 3 + j] === drop) T[s * 3 + j] = keep;
-        vt[keep].push(s);
+        // Link condition: two triangles on the edge, and no neighbour of
+        // both ends but their two far corners.
+        let shared = 0;
+        for (const s of vt[a]) if (alive[s] && has(s, a) && has(s, b)) shared++;
+        if (shared !== 2) continue;
+        const nb = ring(b);
+        let common = 0;
+        for (const v of ring(a)) if (nb.has(v)) common++;
+        if (common !== 2) continue;
+        const keep = Math.min(a, b), drop = Math.max(a, b);
+        if (leavesTwice(T, alive, vt, keep, drop, has)) continue;
+        for (const s of vt[drop]) {
+          if (!alive[s] || !has(s, drop)) continue;
+          if (has(s, keep)) {
+            alive[s] = 0;
+            continue;
+          }
+          for (let j = 0; j < 3; j++) if (T[s * 3 + j] === drop) T[s * 3 + j] = keep;
+          vt[keep].push(s);
+        }
+        collapsed++;
       }
-      collapsed++;
     }
   }
   if (!collapsed) return { positions: positions64, indices, faceIds: faceId, collapsed: 0 };

@@ -265,6 +265,39 @@ describe("edges float32 cannot hold", () => {
     assert.equal(out.indices, idx);
     assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
   });
+
+  it("all go, in whatever order the triangles come", () => {
+    // The tetrahedron above with its apex cut to a triangle 3–4–5 and a
+    // small cap 6 on it, all four one point in float32. While the cap has
+    // its apex, the ends of 3–4 share three neighbours (0, 5 and 6) and it
+    // is refused; once an edge to 6 goes, it meets the link condition. Gone
+    // over once, the triangles left 3–4 or another such edge in place
+    // where it came first, and the mesh was refused.
+    const shape = (spread) => {
+      const at = (x, y, z) => [2 + x * spread, 2 + y * spread, 10 + z * spread];
+      return Float64Array.from([
+        0, 0, 0, 10, 0, 0, 0, 10, 0,
+        ...at(-0.5, -0.5, -1), ...at(0.5, -0.5, -1), ...at(-0.5, 0.5, -1), ...at(-0.2, -0.2, 0),
+      ]);
+    };
+    const tris = [
+      [0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [2, 0, 3], [2, 3, 5],
+      [3, 4, 6], [4, 5, 6], [5, 3, 6], [0, 2, 1],
+    ];
+    const ids = new Uint32Array(tris.length);
+    assert.equal(assertMeshInvariants(toMesh(shape(1), Uint32Array.from(tris.flat()), ids)).triangleCount, 10);
+    const thin = shape(1e-9);
+    const orders = [];
+    for (let r = 0; r < tris.length; r++) {
+      const turned = [...tris.slice(r), ...tris.slice(0, r)];
+      orders.push(turned, [...turned].reverse());
+    }
+    for (const order of orders) {
+      const out = collapseFloat32Edges(thin, Uint32Array.from(order.flat()), ids);
+      assert.equal(out.collapsed, 3, JSON.stringify(order));
+      assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+    }
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to
