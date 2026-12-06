@@ -8,7 +8,7 @@
 
 import { transformPoint, orientationForDirection } from "./orient.js";
 import { toFaceFrame } from "./faceframe.js";
-import { toMesh, assertMeshInvariants } from "./mesh.js";
+import { toMesh, assertMeshInvariants, placeForStl } from "./mesh.js";
 import { triangulateRegions, shoelace, segmentsCross } from "./geom/capfill.js";
 
 /** Cap triangles use this faceId sentinel (face-pick disabled during split). */
@@ -611,6 +611,10 @@ export function splitAtOrientation(mesh, skeleton, matrix) {
       try {
         const { a, b, planeZ, cutArea, volumeMm3A, volumeMm3B } = splitMeshAtPlane(placed, ranked[i].planeZ);
         const { matrixA, matrixB } = halfExportMatrices(planeZ);
+        // Each half as its STL holds it, resting on its cut: a half that
+        // cannot be written so fails this plane.
+        placeForStl(a, matrixA);
+        placeForStl(b, matrixB);
         return {
           a,
           b,

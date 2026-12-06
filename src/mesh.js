@@ -138,7 +138,9 @@ export function assertMeshInvariants(mesh) {
  * @param {Uint32Array} faceId
  * @param {ArrayLike<number>} [group]  per vertex: an edge between two
  *   groups is never collapsed (a shell's outer and inner surfaces)
- * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array, collapsed: number }}
+ * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array,
+ *   group: ArrayLike<number>|null, collapsed: number }}  `group` per vertex
+ *   of the result
  */
 export function collapseFloat32Edges(positions64, indices, faceId, group = null) {
   const F = new Float32Array(positions64);
@@ -200,7 +202,7 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
       }
     }
   }
-  if (!collapsed) return { positions: positions64, indices, faceIds: faceId, collapsed: 0 };
+  if (!collapsed) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0 };
   const keep = [];
   const keepFace = [];
   for (let t = 0; t < nT; t++) {
@@ -213,19 +215,162 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
   let n = 0;
   for (let v = 0; v < remap.length; v++) if (remap[v] === 0) remap[v] = n++;
   const positions = new Float64Array(n * 3);
+  const groupOut = group ? new Uint8Array(n) : null;
   for (let v = 0; v < remap.length; v++) {
     const m = remap[v];
     if (m < 0) continue;
     positions[m * 3] = positions64[v * 3];
     positions[m * 3 + 1] = positions64[v * 3 + 1];
     positions[m * 3 + 2] = positions64[v * 3 + 2];
+    if (groupOut) groupOut[m] = group[v];
   }
   return {
     positions,
     indices: Uint32Array.from(keep, (v) => remap[v]),
     faceIds: Uint32Array.from(keepFace),
+    group: groupOut,
     collapsed,
   };
+}
+
+/**
+ * The mesh as an STL file holds it: each point as the mesh stores it,
+ * moved by `matrix` and rounded to float32 again. Placing a shape turns
+ * and moves it, and two ends of an edge a float32 step apart can round to
+ * one point there, so the triangles on that edge have no area in the
+ * file although the mesh as built passed {@link assertMeshInvariants}.
+ * Such edges are collapsed as {@link collapseFloat32Edges} collapses them
+ * where the mesh is built, never between the surfaces `mesh.surface`
+ * names. A corner a few nanometres off the long edge of its triangle can
+ * also land on it, and that edge is flipped ({@link flipCaps}). The result
+ * must pass the mesh check, or this throws. A mesh where no triangle loses
+ * its area comes back moved and otherwise as it is.
+ * @param {{ positions: ArrayLike<number>, indices: Uint32Array, faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
+ * @param {ArrayLike<number>|null} [matrix]  column-major 4×4
+ * @returns {{ positions: Float64Array, indices: Uint32Array, faceId?: Uint32Array, collapsed: number, flipped?: number }}
+ */
+export function placeForStl(mesh, matrix = null) {
+  const { positions: src, indices } = mesh;
+  const M = matrix;
+  const placed = new Float64Array(src.length);
+  for (let i = 0; i < src.length; i += 3) {
+    const x = src[i], y = src[i + 1], z = src[i + 2];
+    if (!M) {
+      placed[i] = x;
+      placed[i + 1] = y;
+      placed[i + 2] = z;
+      continue;
+    }
+    // As transformPoint (orient.js) has it, term for term.
+    placed[i] = M[0] * x + M[4] * y + M[8] * z + M[12];
+    placed[i + 1] = M[1] * x + M[5] * y + M[9] * z + M[13];
+    placed[i + 2] = M[2] * x + M[6] * y + M[10] * z + M[14];
+  }
+  if (!losesArea(new Float32Array(placed), indices)) {
+    return { positions: placed, indices, faceId: mesh.faceId, collapsed: 0 };
+  }
+  const faceId = mesh.faceId ?? new Uint32Array(indices.length / 3);
+  const out = collapseFloat32Edges(placed, indices, faceId, mesh.surface ?? null);
+  let { indices: tris, faceIds: ids } = out;
+  let flipped = 0;
+  const F = new Float32Array(out.positions);
+  if (losesArea(F, tris)) ({ indices: tris, faceId: ids, flipped } = flipCaps(F, tris, ids));
+  assertMeshInvariants(toMesh(out.positions, tris, ids));
+  return {
+    positions: out.positions,
+    indices: tris,
+    faceId: mesh.faceId ? ids : undefined,
+    collapsed: out.collapsed,
+    flipped,
+  };
+}
+
+/**
+ * Twice the area of triangle (a, b, c) on positions P, as the mesh check
+ * measures it.
+ */
+function area2Of(P, a, b, c) {
+  a *= 3; b *= 3; c *= 3;
+  const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2];
+  const e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
+  return Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+}
+
+/**
+ * Split across the long edge of each triangle that has no area because one
+ * corner lies on the edge between the other two. Placing a shape can bring
+ * a corner a few nanometres off that edge onto it (a corner of a rounding
+ * drawn in to a sixteenth of its size). The triangle beside the edge is
+ * split at that corner into two halves of itself, and the flat one goes:
+ * the edge is flipped, and the surface is where it was. Only where the
+ * new edge is not one already, and both halves have area and face as the
+ * triangle they split did. Each flip leaves one triangle fewer with no
+ * area and makes none, so the passes end.
+ * @param {Float32Array} F  positions as the STL holds them
+ * @param {Uint32Array} indices
+ * @param {Uint32Array} faceId
+ * @returns {{ indices: Uint32Array, faceId: Uint32Array, flipped: number }}
+ */
+function flipCaps(F, indices, faceId) {
+  const T = Uint32Array.from(indices);
+  const ids = Uint32Array.from(faceId);
+  const nT = T.length / 3;
+  const nV = F.length / 3;
+  const owner = new Map();
+  const own = (t, on) => {
+    for (let k = 0; k < 3; k++) {
+      const key = T[t * 3 + k] * nV + T[t * 3 + (k + 1) % 3];
+      if (on) owner.set(key, t);
+      else owner.delete(key);
+    }
+  };
+  for (let t = 0; t < nT; t++) own(t, true);
+  const normal = (a, b, c) => {
+    const u = [0, 1, 2].map((d) => F[b * 3 + d] - F[a * 3 + d]);
+    const w = [0, 1, 2].map((d) => F[c * 3 + d] - F[a * 3 + d]);
+    return [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+  };
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  let flipped = 0;
+  for (let before = -1; flipped > before; ) {
+    before = flipped;
+    for (let t = 0; t < nT; t++) {
+      if (area2Of(F, T[t * 3], T[t * 3 + 1], T[t * 3 + 2]) >= DEGENERATE_AREA2) continue;
+      // The long edge a → b, as t runs; c is the corner on it.
+      let k = 0, longest = -1;
+      for (let e = 0; e < 3; e++) {
+        const p = T[t * 3 + e] * 3, q = T[t * 3 + (e + 1) % 3] * 3;
+        const len = Math.hypot(F[q] - F[p], F[q + 1] - F[p + 1], F[q + 2] - F[p + 2]);
+        if (len > longest) { longest = len; k = e; }
+      }
+      const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3], c = T[t * 3 + (k + 2) % 3];
+      const u = owner.get(b * nV + a);
+      if (u === undefined) continue;
+      let d = -1;
+      for (let e = 0; e < 3; e++) if (T[u * 3 + e] !== a && T[u * 3 + e] !== b) d = T[u * 3 + e];
+      if (d < 0 || owner.has(c * nV + d) || owner.has(d * nV + c)) continue;
+      if (area2Of(F, a, d, c) < DEGENERATE_AREA2 || area2Of(F, d, b, c) < DEGENERATE_AREA2) continue;
+      const n = normal(b, a, d);
+      if (dot(n, normal(a, d, c)) <= 0 || dot(n, normal(d, b, c)) <= 0) continue;
+      own(t, false);
+      own(u, false);
+      T.set([a, d, c], t * 3);
+      T.set([d, b, c], u * 3);
+      ids[t] = ids[u];
+      own(t, true);
+      own(u, true);
+      flipped++;
+    }
+  }
+  return { indices: T, faceId: ids, flipped };
+}
+
+/** Whether a triangle has no area on these positions, as the mesh check measures it. */
+function losesArea(P, indices) {
+  for (let t = 0; t < indices.length; t += 3) {
+    if (area2Of(P, indices[t], indices[t + 1], indices[t + 2]) < DEGENERATE_AREA2) return true;
+  }
+  return false;
 }
 
 /**

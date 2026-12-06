@@ -4,8 +4,25 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compile.js";
-import { assertMeshInvariants, collapseFloat32Edges, toMesh } from "../src/mesh.js";
+import { assertMeshInvariants, collapseFloat32Edges, placeForStl, toMesh } from "../src/mesh.js";
+import { writeBinaryStl } from "../src/export/stl.js";
 import { selfIntersections } from "./self-intersect.js";
+
+/** Triangles of a binary STL with no area, measured as the mesh check measures it. */
+function flatInStl(buf) {
+  const view = new DataView(buf);
+  let flat = 0;
+  for (let t = 0; t < view.getUint32(80, true); t++) {
+    const p = Array.from({ length: 9 }, (_, k) => view.getFloat32(84 + t * 50 + 12 + k * 4, true));
+    const u = [p[3] - p[0], p[4] - p[1], p[5] - p[2]], v = [p[6] - p[0], p[7] - p[1], p[8] - p[2]];
+    const area2 = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+    if (area2 < 1e-18) flat++;
+  }
+  return flat;
+}
+
+/** The shell's STL as the app writes it, placed on its resting face. */
+const placedStl = (r) => writeBinaryStl(r.mesh, { matrix: r.orientation.matrix });
 
 const CASES = [
   // Distort splits corners into short edges: strip and inset corner must agree.
@@ -48,6 +65,7 @@ describe("Stage-2 rounding regressions", () => {
         const r = compile({ ...c, wallMode });
         assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
         assert.equal(r.metrics.watertight, true);
+        assert.equal(flatInStl(placedStl(r)), 0);
       });
     }
   }
@@ -169,6 +187,7 @@ describe("Stage-2 rounding does not fold through itself", () => {
         // builder's doubles (`positions64`): some of these crossed only
         // once rounded, and this is the scan that sees it.
         assert.deepEqual(selfIntersections(r.mesh, 5), []);
+        assert.equal(flatInStl(placedStl(r)), 0);
       });
     }
   }
@@ -297,6 +316,66 @@ describe("edges float32 cannot hold", () => {
       assert.equal(out.collapsed, 3, JSON.stringify(order));
       assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
     }
+  });
+
+  // Placing a shape on its face turns and moves it, and the STL rounds it to
+  // float32 again: ends a float32 step apart where the mesh was checked can
+  // be one point in the file. Here the tetrahedron's vertex 4 is 2 µm from
+  // 3 along x, where x is 0 and a float32 step is far finer; moved 100 mm
+  // along each axis, where a step is 7.6 µm, they are one point.
+  const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
+  const near = Float64Array.from([...positions.slice(0, 12), 2e-6, 0, 10]);
+
+  it("that placing brings to one point go from the STL too", () => {
+    const mesh = toMesh(near, indices, faceId);
+    assert.equal(assertMeshInvariants(mesh).triangleCount, 6);
+    const out = placeForStl(mesh, up);
+    assert.equal(out.collapsed, 1);
+    assert.deepEqual([...out.faceId], [0, 1, 2, 3]);
+    const stl = writeBinaryStl(mesh, { matrix: up });
+    assert.equal(new DataView(stl).getUint32(80, true), 4);
+    assert.equal(flatInStl(stl), 0);
+    // Not placed, the mesh is written as it is.
+    assert.equal(new DataView(writeBinaryStl(mesh)).getUint32(80, true), 6);
+  });
+
+  it("that placing brings to one point across the wall refuse the STL", () => {
+    const mesh = { ...toMesh(near, indices, faceId), surface: Uint8Array.from([0, 0, 0, 0, 1]) };
+    assert.throws(() => placeForStl(mesh, up), /degenerate triangle/);
+    assert.throws(() => writeBinaryStl(mesh, { matrix: up }), /degenerate triangle/);
+  });
+
+  it("that placing lays a corner on are flipped", () => {
+    // A tetrahedron A B D E whose face A B E is split at 4, a nanometre
+    // off the middle of A B towards E: a flat triangle A B 4 and two
+    // halves. Placed 100 mm along each axis, 4 is on A B in float32 and
+    // A B 4 has no area. The base A D B beside that edge is split at 4
+    // instead, and A B 4 goes; the surface is where it was.
+    const pos = Float64Array.from([0, 0, 0, 2, 0, 0, 1, 2, 0, 1, 1, 2, 1, 1e-9, 2e-9]);
+    const idx = Uint32Array.from([0, 2, 1, 0, 1, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3]);
+    const mesh = toMesh(pos, idx, Uint32Array.from([0, 1, 1, 1, 2, 3]));
+    assert.equal(assertMeshInvariants(mesh).triangleCount, 6);
+    const out = placeForStl(mesh, up);
+    assert.equal(out.flipped, 1);
+    assert.deepEqual([...out.indices], [2, 1, 4, 0, 2, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3]);
+    assert.deepEqual([...out.faceId], [0, 0, 1, 1, 2, 3]);
+    assert.equal(flatInStl(writeBinaryStl(mesh, { matrix: up })), 0);
+  });
+
+  it("that placing brings to one point and cannot go refuse the STL", () => {
+    // The cavity above with its edge 4–5 2 µm long, eight float32 steps
+    // at 2 mm: placed, collapsing it would leave a triangle wound both ways.
+    const pos = Float64Array.from([
+      ...positions.slice(0, 12),
+      2, 2, 2, 2, 2, 2 + 2e-6, 3, 2, 2, 2, 3, 2,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
+    ]);
+    const mesh = toMesh(pos, idx, new Uint32Array(8));
+    assert.equal(assertMeshInvariants(mesh).triangleCount, 8);
+    assert.throws(() => writeBinaryStl(mesh, { matrix: up }), /degenerate triangle/);
   });
 });
 

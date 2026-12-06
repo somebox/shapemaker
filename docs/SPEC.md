@@ -662,6 +662,20 @@ would fuse two other edges, or pinch the surface to one point that two
 sheets meet at, which the edge checks do not see. Such an edge stays, and
 the mesh is refused. Through's boolean makes its own mesh and is not
 touched.
+The STL holds the shell placed on its resting face, or a split half on its
+cut, and placing turns and moves it before the file rounds it to float32
+again, so two ends a float32 step apart where the mesh was checked can be
+one point there. The placed mesh is checked too: such an edge becomes one
+point in the same way and within the same surface (under Through, which
+names no surfaces, any edge the conditions allow). A corner a few
+nanometres off the long edge of its triangle can also land on that edge;
+the edge is then flipped, so the triangle on its other side is split at
+that corner and the flat one goes, with the surface where it was. A placed
+mesh that still fails the check is refused when the shape is built, and a
+split plane whose half fails is passed over. Of the 68 regression states, 2
+had such edges: 1 and 6 of them, whose 2 and 12 triangles had no area in
+the STL. One state in the wall-mode tests had such a corner, 2 nm off its
+edge.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the

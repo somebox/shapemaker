@@ -6,16 +6,20 @@
  * Each record is 50 bytes → file size = 84 + 50 * nTris.
  */
 
-import { transformPoint } from "../orient.js";
+import { placeForStl } from "../mesh.js";
 
 /**
- * @param {{ positions: Float32Array|Float64Array, indices: Uint32Array|number[] }} mesh
+ * The triangles are those of the mesh as placed ({@link placeForStl}): an
+ * edge that placing brings to one point in float32 is collapsed, and a mesh
+ * that cannot be written without a triangle of no area throws.
+ * @param {{ positions: Float32Array|Float64Array, indices: Uint32Array|number[], faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
  * @param {{ header?: string, matrix?: Float64Array|number[]|null }} [opts]
  *   matrix is a column-major 4×4 transform applied to each vertex (orientation).
  * @returns {ArrayBuffer}
  */
 export function writeBinaryStl(mesh, opts = {}) {
-  const { positions, indices } = mesh;
+  const indicesIn = mesh.indices instanceof Uint32Array ? mesh.indices : Uint32Array.from(mesh.indices);
+  const { positions, indices } = placeForStl({ ...mesh, indices: indicesIn }, opts.matrix ?? null);
   const nTris = (indices.length / 3) | 0;
   const buf = new ArrayBuffer(84 + 50 * nTris);
   const view = new DataView(buf);
@@ -25,7 +29,6 @@ export function writeBinaryStl(mesh, opts = {}) {
   for (let i = 0; i < 80; i++) bytes[i] = i < header.length ? header.charCodeAt(i) & 0xff : 0;
   view.setUint32(80, nTris, true);
 
-  const M = opts.matrix ?? null;
   let offset = 84;
 
   for (let t = 0; t < nTris; t++) {
@@ -33,15 +36,9 @@ export function writeBinaryStl(mesh, opts = {}) {
     const i1 = indices[t * 3 + 1] * 3;
     const i2 = indices[t * 3 + 2] * 3;
 
-    let ax = positions[i0], ay = positions[i0 + 1], az = positions[i0 + 2];
-    let bx = positions[i1], by = positions[i1 + 1], bz = positions[i1 + 2];
-    let cx = positions[i2], cy = positions[i2 + 1], cz = positions[i2 + 2];
-
-    if (M) {
-      ;[ax, ay, az] = transformPoint(M, ax, ay, az);
-      ;[bx, by, bz] = transformPoint(M, bx, by, bz);
-      ;[cx, cy, cz] = transformPoint(M, cx, cy, cz);
-    }
+    const ax = positions[i0], ay = positions[i0 + 1], az = positions[i0 + 2];
+    const bx = positions[i1], by = positions[i1 + 1], bz = positions[i1 + 2];
+    const cx = positions[i2], cy = positions[i2 + 1], cz = positions[i2 + 2];
 
     // Geometric normal from winding (STL normals are often ignored by slicers,
     // but we fill a unit normal for completeness).

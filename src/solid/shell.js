@@ -1855,12 +1855,15 @@ export function buildShell(skeleton, opts) {
   // length in the STL: it becomes one point. Only along a surface: an edge
   // through the wall with no length means a wall that is not there, and
   // that mesh is still refused. (Through's boolean makes its own mesh.)
+  let surface = null;
   if (!through) {
     innerOut ??= Uint8Array.from(verts, (_, v) => (onInner(v) ? 1 : 0));
-    ({ positions, indices, faceIds: triFaces } =
+    ({ positions, indices, faceIds: triFaces, group: surface } =
       collapseFloat32Edges(positions, indices, triFaces, innerOut));
   }
-  const mesh = toMesh(positions, indices, triFaces);
+  // Which surface each point is on, so placing the shape for its STL
+  // (placeForStl) collapses the same way and keeps the surfaces apart.
+  const mesh = { ...toMesh(positions, indices, triFaces), ...(surface ? { surface } : {}) };
   const inv = assertMeshInvariants(mesh);
   // A face that stays closed keeps its own entry, but its border and fillet
   // were not built: the ranges cover the faces that have an opening.
