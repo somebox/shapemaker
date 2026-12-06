@@ -11,7 +11,7 @@ import { placeForStl } from "../mesh.js";
 /**
  * The triangles are those of the mesh as placed ({@link placeForStl}): an
  * edge that placing brings to one point in float32 is collapsed, and a mesh
- * that cannot be written without a triangle of no area throws.
+ * that fails the mesh check as written throws.
  * @param {{ positions: Float32Array|Float64Array, indices: Uint32Array|number[], faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
  * @param {{ header?: string, matrix?: Float64Array|number[]|null }} [opts]
  *   matrix is a column-major 4×4 transform applied to each vertex (orientation).

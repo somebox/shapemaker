@@ -390,6 +390,39 @@ describe("edges float32 cannot hold", () => {
   });
 });
 
+describe("a wall thinner than a float32 step", () => {
+  // A 1 mm hollow cube whose wall is `wall` thick. Placed 100 mm along each
+  // axis, where a float32 step is 7.6 µm, a 2 nm wall has its inner points
+  // on its outer ones: no triangle loses its area, but the solid has no
+  // volume.
+  const cube = (wall) => {
+    const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    const pos = [], idx = [];
+    for (const [lo, hi, at, inward] of [[0, 1, 0, false], [wall, 1 - wall, 8, true]]) {
+      for (let i = 0; i < 8; i++) pos.push(i & 1 ? hi : lo, i & 2 ? hi : lo, i & 4 ? hi : lo);
+      for (const [a, b, c, d] of quads) {
+        idx.push(...(inward ? [a, c, b, a, d, c] : [a, b, c, a, c, d]).map((v) => v + at));
+      }
+    }
+    const surface = Uint8Array.from({ length: 16 }, (_, v) => (v < 8 ? 0 : 1));
+    return { ...toMesh(Float64Array.from(pos), Uint32Array.from(idx), new Uint32Array(24)), surface };
+  };
+  const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
+
+  it("refuses the STL, where its surfaces are one there", () => {
+    const thin = cube(2e-6);
+    assert.ok(assertMeshInvariants(thin).volume > 0);
+    assert.equal(flatInStl(writeBinaryStl(thin)), 0);
+    assert.throws(() => placeForStl(thin, up), /signed volume is not positive/);
+    assert.throws(() => writeBinaryStl(thin, { matrix: up }), /signed volume is not positive/);
+  });
+
+  it("is written where its surfaces stay apart", () => {
+    const stl = writeBinaryStl(cube(0.1), { matrix: up });
+    assert.equal(new DataView(stl).getUint32(80, true), 24);
+  });
+});
+
 // The scan the suites above and form/through/wall-mode rely on: it has to
 // find a crossing when there is one.
 describe("the crossing scan", () => {

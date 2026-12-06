@@ -675,7 +675,10 @@ wall with no thickness, and stays to be refused. The shell names each
 point's surface (outer, inner); a split half keeps the names, and a cut
 point on an edge through the wall is on neither. A mesh that names none
 (Through's boolean) is not repaired. A print-clip plate is solid, one
-surface, with its triangles sharing their points. A placed mesh that still
+surface, with its triangles sharing their points. Every placed mesh is
+checked, not only one with a triangle of no area: a wall thinner than a
+float32 step (2 nm, 100 mm from the origin) has its two surfaces on one
+set of points there, and no volume. A placed mesh that still
 fails the check is refused when the shape is built, and a split plane whose
 half fails is passed over. Of the 68 regression states, 2
 had such edges: 1 and 6 of them, whose 2 and 12 triangles had no area in

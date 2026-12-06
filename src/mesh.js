@@ -282,9 +282,10 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
  * and that edge is flipped ({@link flipCaps}), only where the corner and
  * the edge are on one surface: elsewhere it is a wall with no thickness
  * there. A mesh that names no surfaces is not repaired, for the same
- * reason. The result must pass the mesh check, or this throws. A mesh
- * where no triangle loses its area comes back moved and otherwise as it
- * is.
+ * reason. The result must pass the mesh check, or this throws, also where
+ * no triangle loses its area: a wall thinner than a float32 step has its
+ * two surfaces on one set of points there, and no volume. A mesh where no
+ * triangle loses its area comes back moved and otherwise as it is.
  * @param {{ positions: ArrayLike<number>, indices: Uint32Array, faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
  * @param {ArrayLike<number>|null} [matrix]  column-major 4×4
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceId?: Uint32Array, collapsed: number, flipped?: number }}
@@ -306,7 +307,9 @@ export function placeForStl(mesh, matrix = null) {
     placed[i + 1] = M[1] * x + M[5] * y + M[9] * z + M[13];
     placed[i + 2] = M[2] * x + M[6] * y + M[10] * z + M[14];
   }
-  if (!losesArea(new Float32Array(placed), indices)) {
+  const F0 = new Float32Array(placed);
+  if (!losesArea(F0, indices)) {
+    assertMeshInvariants({ positions: F0, indices });
     return { positions: placed, indices, faceId: mesh.faceId, collapsed: 0 };
   }
   const faceId = mesh.faceId ?? new Uint32Array(indices.length / 3);

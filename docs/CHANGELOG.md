@@ -215,7 +215,8 @@ onward every release gets a full entry here, and breaking changes to the
     shape whose placed mesh still fails is refused when it is built,
     rather than written with triangles of no area (2 and 12 of them on two
     of the regression shapes, 1 on a third, and 1 on a plate of welded
-    corner clips, whose triangles now share their points).
+    corner clips, whose triangles now share their points), or with no
+    volume where a wall is thinner than a float32 step.
   - The 2 still failing are the Even-wall fault above. It also lets 3 more
     states build with walls hundredths of a millimetre thick, as 3 others
     already did.
