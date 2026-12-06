@@ -635,7 +635,11 @@ wind against the face rings beside it, not by their own normal: Truncate
 and Distort can leave a run a few microns long under a band half a
 millimetre wide, and a knee mitre or an end-row merge can move its end
 column past its first sample, which turns that quad over. (Such a strip
-still folds, and the shape may cross itself there.) As a safety net any
+still folds, and the shape may cross itself there. It is built, not
+refused: on the two regression shapes the end goes back 0.05–0.39 µm, and
+of the pairs of triangles that cross, 44 of 3,428 are at such folds. The
+rest lie elsewhere on those shapes, and both carry the "could not be
+fitted" warning.) As a safety net any
 crease whose rolling-ball band would be narrower than 0.1 % of the
 circumradius stays sharp (a micrometre strip is degenerate in float32). Rim
 lips are rolling-ball fillets between the face plane and the actual opening

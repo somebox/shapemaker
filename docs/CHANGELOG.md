@@ -198,7 +198,11 @@ onward every release gets a full entry here, and breaking changes to the
     leave one a few microns long under a band half a millimetre wide. Where
     a knee or a merged end moved such a run's end past its first point, its
     rounded strip was built facing in. Strips now face the way the faces
-    beside them do. The strip still folds there.
+    beside them do. The strip still folds there, by under half a micron
+    (0.05–0.39 µm on the two regression shapes), and the shape is built
+    rather than refused: on those two shapes 44 of the 3,428 pairs of
+    triangles that cross are at such folds, the rest lie elsewhere, and
+    both carry the warning.
   - Where Smooth bends a parent face, two rounded edges can end microns
     apart at one of its corners, on nearly one line from the face centre,
     and the opening got two points that are one point in the STL. Such
