@@ -270,9 +270,10 @@ onward every release gets a full entry here, and breaking changes to the
   past their opening. Their walls could cross before.
 
   The Fillet slider's maximum used to count every face. It now leaves out
-  a face whose opening would be under 0.2 mm across on the outer face, and
-  one closed where its opening meets the inner surface: both stay closed,
-  and the slider can go further on shapes that have them.
+  a face whose opening would be under 0.2 mm across on the outer face
+  (under Through sides, once the cutter's nudge is taken off), and one
+  closed where its opening meets the inner surface: both stay closed, and
+  the slider can go further on shapes that have them.
 
   Under Scaled walls and under Straight sides the 0.2 mm is held on the
   outer face only, and an opening can be narrower where it meets the inner

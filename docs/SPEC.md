@@ -492,7 +492,8 @@ such a face, each of the 35 with the warning below. Closed, 29 of the 35
 cross in fewer places, one of them nowhere, and none of the 101 in more;
 the warning names fewer faces on 40 of them, on five of those none. The
 Fillet slider's ceiling leaves these faces out, as it leaves out a face
-too thin on the outer face. On 37 of the 101 states one of them had the
+too thin on the outer face (under Through sides, with the cutter's nudge
+taken off, as the shell measures it). On 37 of the 101 states one of them had the
 least room, and the ceiling now goes by the faces left: it is 1.3 times
 as high at the median and 4.3 times at most, was at most 0.29 mm on those
 states and is at most 0.43 mm. No mesh, warning or other limit changes

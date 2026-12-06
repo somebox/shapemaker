@@ -11,6 +11,8 @@ import { assertMeshInvariants } from "../src/mesh.js";
 import { throughCutter } from "../src/solid/through.js";
 import { loadCsg, subtractAll } from "../src/solid/csg.js";
 import { selfIntersections } from "./self-intersect.js";
+import { filletCeiling } from "../src/limits.js";
+import { faceFrames } from "../src/faceframe.js";
 
 await loadCsg();
 
@@ -107,6 +109,26 @@ describe("Through openings", () => {
     const closed = at(0.2015);
     assert.equal(closed.metrics.openingMinDiameterMm, 0);
     assert.ok(closed.validation.warnings.some((w) => /^6 of 6 faces .* stay closed/.test(w.message)));
+  });
+
+  it("leaves a face the nudge keeps closed out of the Fillet slider's maximum", () => {
+    // The narrowest face of this shape is designed 0.205 mm across, and
+    // Through keeps it closed. The Fillet ceiling went by it all the same
+    // and stopped at 0.08 mm; the faces that open take 1.2 mm.
+    const state = {
+      base: "random", seed: 1700, points: 12, circumdiameterMm: 60, wallMm: 0.8, filletMm: 0,
+    };
+    const frames = faceFrames(build({ ...state, openings: false }).skeleton);
+    let narrowest = 0;
+    frames.forEach((f, i) => {
+      if (f.edgeDistMin < frames[narrowest].edgeDistMin) narrowest = i;
+    });
+    const r = build({ ...state, borderMm: frames[narrowest].edgeDistMin - 0.1025, borderFraction: null });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.equal(r.metrics.faceMetrics.find((f) => f.faceIndex === narrowest).openingMinDiameterMm, 0);
+    const counted = filletCeiling(r.skeleton, { ...r.state, openingAxis: "center" }, frames);
+    assert.ok(counted < 0.1, `with the closed face: ${counted}`);
+    assert.ok(r.metrics.limits.filletMmMax > 1, `ceiling ${r.metrics.limits.filletMmMax}`);
   });
 
   it("goes straight through where Normal leans back", () => {

@@ -11,7 +11,7 @@ import { DEFAULT_STATE, SPIKE_T_MAX } from "./schema.js";
 import { evenWallCeiling } from "./solid/offset.js";
 import { buildMacroTopology } from "./solid/macro-topo.js";
 import { shareRunWidths, trimCaps } from "./solid/edgeround.js";
-import { OPENING_MIN_MM } from "./solid/shell.js";
+import { CUTTER_NUDGE, OPENING_MIN_MM } from "./solid/shell.js";
 
 /** Practical FDM floor (≈ 6 lines at 0.4 mm nozzle). */
 export const PRINTABLE_BORDER_MM = 2.5;
@@ -68,9 +68,10 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  * skeleton and the border tell, and one too thin at its inner end, which
  * only the built shell tells (`info.closedAtInnerEnd`). Without a shell
  * the second kind counts as open, and the ceiling can sit below what the
- * faces that open can take.
+ * faces that open can take. Under Through sides the outer face is held to
+ * the floor with the cutter's nudge taken off, as the shell holds it.
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
- * @param {{ borderMm?: number|null, borderFraction?: number|null }} state
+ * @param {{ borderMm?: number|null, borderFraction?: number|null, openingAxis?: string }} state
  * @param {object[]} [frames]  `faceFrames(skeleton)`, if at hand
  * @param {number[]|null} [closedAtInnerEnd]  faces of this skeleton that the
  *   shell built from it keeps closed for an opening under the floor at its
@@ -79,6 +80,9 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  */
 export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), closedAtInnerEnd = null) {
   const closed = closedAtInnerEnd?.length ? new Set(closedAtInnerEnd) : null;
+  const nudged = state.openingAxis === "through"
+    ? 2 * Math.SQRT2 * CUTTER_NUDGE * inradiusRange(frames).max
+    : 0;
   let least = Infinity;
   for (let fi = 0; fi < frames.length; fi++) {
     if (closed?.has(fi)) continue;
@@ -87,7 +91,7 @@ export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), cl
       ? state.borderMm / frame.edgeDistMin
       : state.borderFraction;
     if (!(Number.isFinite(fraction) && fraction >= 0 && fraction < 1)) continue;
-    if (2 * (1 - fraction) * frame.edgeDistMin < OPENING_MIN_MM) continue;
+    if (2 * (1 - fraction) * frame.edgeDistMin - nudged < OPENING_MIN_MM) continue;
     const corners = [];
     for (const vi of skeleton.faces[fi]) {
       corners.push(projectToFrame(

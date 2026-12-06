@@ -61,6 +61,15 @@ export function filletSegmentsFor(edgeDiv) {
 export const OPENING_MIN_MM = 0.2;
 
 /**
+ * Most each point of a Through cutter is nudged along each axis
+ * (`throughCutter`), as a share of the largest inradius. Well above the
+ * boolean's merge tolerance (~1e-5 of the size): a nudge near it creates
+ * the contacts it should remove. It can bring a cutter edge √2 nudges
+ * nearer the face centre, so the cutter is measured that much narrower.
+ */
+export const CUTTER_NUDGE = 1e-4;
+
+/**
  * Inner flat a Normal opening keeps along every inner edge (about one
  * extrusion width), capped at half the outer border so a thin border on a
  * thin wall still goes straight. Rounding does not raise it: a straight
@@ -278,10 +287,7 @@ export function buildShell(skeleton, opts) {
 
   const frames = faceFrames(skeleton);
   const inradius = inradiusRange(frames);
-  // Each point of a Through cutter is nudged by up to this much along each
-  // axis (`throughCutter`). Well above the boolean's merge tolerance (~1e-5
-  // of the size): a nudge near it creates the contacts it should remove.
-  const cutterNudgeMm = 1e-4 * inradius.max;
+  const cutterNudgeMm = CUTTER_NUDGE * inradius.max;
   /** Border that fits every face (the narrowest binds), as `borderMmMax`. */
   const borderFitMm = 0.95 * Math.min(...frames.map((f) => f.edgeDistMin));
 
