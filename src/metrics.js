@@ -83,6 +83,14 @@ export function computeMetrics({ skeleton, info, orientation, watertight, limits
  * @param {Float64Array} matrix column-major 4×4
  * @returns {{ flatEdgeIndices: number[], overhangFaceIndices: number[] }}
  */
+/**
+ * What a shape measures without a shell: edge lengths, and its extents in
+ * the pose `matrix` puts it in. Cut and Fold read these in place of metrics.
+ */
+export function shapeMeasures(skeleton, matrix) {
+  return { edgeMm: edgeLengthStats(skeleton), extentsMm: placedBBox(placePositions(skeleton.positions, matrix)).extents };
+}
+
 export function computePrintRisk(skeleton, matrix) {
   const placed = placePositions(skeleton.positions, matrix);
   return {

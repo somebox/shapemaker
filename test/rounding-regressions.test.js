@@ -124,8 +124,9 @@ const CROSSING = [
   // against the one strip that runs untrimmed to the corner.
   { base: "tetrahedron", wallMm: 4, roundingMm: 0.5, jitter: 8, jitterMode: "radial", truncate: 40, borderFraction: 0.2, filletMm: 0, seed: 4138, wallModes: ["even"] },
   // The same faults with Smooth on, from a sweep of random states with
-  // Smooth 20, 50 or 80: with Rounding and Truncate,
-  { base: "cube", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.36, filletMm: 4.5, openingStyle: "ellipse", seed: 4799, edgeDiv: 4, soften: 80, wallModes: ["even"] },
+  // Smooth 20, 50 or 80: with Rounding and Truncate (a cube that stood
+  // here was clean only because its wall had collapsed: see "does not
+  // draw the inner rounding in to under half the wall" in wall-mode),
   { base: "tetrahedron", wallMm: 4, roundingMm: 1.5, jitter: 8, jitterMode: "both", truncate: 15, borderFraction: 0.36, filletMm: 0, seed: 3982, points: 12, soften: 80, wallModes: ["even"] },
   // with Smooth alone,
   { base: "dodecahedron", wallMm: 4, roundingMm: 0, truncate: 15, borderFraction: 0.2, filletMm: 4.5, seed: 2265, edgeDiv: 4, soften: 50, wallModes: ["even"] },
@@ -150,6 +151,12 @@ const CROSSING = [
   // one point in float32 ("degenerate triangle"). Such a halving is now
   // taken back, and the corner keeps its size.
   { base: "icosahedron", seed: 1795, wallMm: 1.4, roundingMm: 0.5, truncate: 15, borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
+  // A needle face that stays closed among faces with openings: neither
+  // the point carried in with it nor the mean point of its inner outline
+  // sees all of that outline, and the inner fan passed through the next
+  // face. It is fanned from the middle of the part of the outline's
+  // inside that does see all of it.
+  { base: "twistedglobe", wallMm: 2.4, roundingMm: 0.5, jitter: 20, jitterMode: "radial", truncate: 40, borderFraction: 0.36, filletMm: 0, seed: 2190, wallModes: ["even"] },
   // Straight sides on needle faces from Subdivide: the zip centre sits
   // 1.1 mm off the centroid of a face 0.3 mm wide, so the rim lips leave on
   // rays the boundary does not share. The band from the boundary to the

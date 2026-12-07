@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile, compileShape } from "../src/compile.js";
+import { compile, compileShape, compileShapeView } from "../src/compile.js";
+import { followFace } from "../src/orient.js";
 import { DEFAULT_STATE, PRINT_KEYS } from "../src/schema.js";
 import { parseProject, serializeProjectV1 } from "../src/project-format.js";
 import { boardSvg } from "../src/sheet/index.js";
@@ -57,6 +58,111 @@ describe("compileShape", () => {
     assert.equal(r.validation.ok, false);
     assert.equal(r.skeleton, null);
     assert.ok(compileShape({ base: "cube", circumdiameterMm: -1 }).validation.errors.length);
+  });
+});
+
+describe("compileShapeView", () => {
+  it("shows the shape alone: one triangle fan per face, each tagged with its face", () => {
+    const r = compileShapeView(dodeca);
+    assert.equal(r.validation.ok, true);
+    assert.equal(r.metrics, null);
+    assert.equal(r.mesh.faceId.length, 12 * 3);
+    assert.equal(r.mesh.indices.length, r.mesh.faceId.length * 3);
+    assert.deepEqual([...new Set(r.mesh.faceId)].sort((a, b) => a - b), [...Array(12).keys()]);
+    assert.deepEqual(r.orientation, compile(dodeca).orientation);
+    assert.ok(r.limits);
+  });
+
+  it("measures what the shell would, within the wall", () => {
+    const a = compile(dodeca).metrics.extentsMm, b = compileShapeView(dodeca).extentsMm;
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 10, `${a} vs ${b}`);
+  });
+
+  it("measures its edges as compile() does", () => {
+    assert.deepEqual(compileShapeView(dodeca).edgeMm, compile(dodeca).metrics.edgeMm);
+  });
+
+  it("is no printed shell: Print won't make files from it", () => {
+    const r = produce(compileShapeView(dodeca), { process: "print" });
+    assert.equal(r.ok, false);
+  });
+
+    it("builds where only the printed shell fails, and fails where the shape does", () => {
+    assert.equal(compileShapeView({ ...dodeca, wallMm: 0 }).validation.ok, true);
+    const bad = compileShapeView({ base: "nothing" });
+    assert.equal(bad.validation.ok, false);
+    assert.equal(bad.mesh, null);
+  });
+});
+
+describe("followFace", () => {
+  it("keeps the index when the shape is rebuilt unchanged", () => {
+    const a = compileShape(dodeca).skeleton, b = compileShape({ ...dodeca, openings: true }).skeleton;
+    for (let i = 0; i < a.faces.length; i++) assert.equal(followFace(a, i, b), i);
+  });
+
+  it("keeps faces through a resize, coplanar pieces included", () => {
+    const shape = { base: "cube", subdiv: 2, subdivStyle: "grid", ...closed };
+    const a = compileShape({ ...shape, circumdiameterMm: 80 }).skeleton, b = compileShape({ ...shape, circumdiameterMm: 160 }).skeleton;
+    assert.ok(a.faces.length > 6);
+    for (let i = 0; i < a.faces.length; i++) assert.equal(followFace(a, i, b), i);
+  });
+
+    it("finds the face pointing the same way after a renumbering", () => {
+    const a = compileShape(dodeca).skeleton;
+    const order = [...a.faces.keys()].reverse();
+    const b = { ...a, faces: order.map((k) => a.faces[k]) };
+    for (let i = 0; i < a.faces.length; i++) assert.equal(order[followFace(a, i, b)], i);
+  });
+});
+
+describe("history keeps the job", () => {
+  it("carries the job in hand and its saved baseline through Undo", () => {
+    const job = { process: "fold", fold: { join: "flaps" } }, cleanJob = { process: "cut" };
+    const payload = sessionHistoryPayload({ projectName: "a", cleanName: "a", cleanState: {}, depth: 1, production: null, job, cleanJob });
+    const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: payload });
+    assert.deepEqual(r.job, job);
+    assert.deepEqual(r.cleanJob, cleanJob);
+  });
+
+  it("falls back to the opened production for entries from before", () => {
+    const production = { process: "cut" };
+    const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: { shapemaker: true, projectName: "a", cleanName: "a", cleanState: {}, depth: 0, production } });
+    assert.deepEqual(r.job, production);
+    assert.equal(r.cleanJob, undefined);
+    assert.equal(r.openId, undefined);
+  });
+
+  it("keeps a null job and baseline: Print with defaults, not a missing one", () => {
+    const payload = sessionHistoryPayload({ projectName: "a", cleanName: "a", cleanState: {}, depth: 1, production: { process: "cut" }, job: null, cleanJob: null, openId: 7 });
+    const r = restoreSessionFromPopstate({ decoded: { ok: true, state: {} }, historyState: payload });
+    assert.equal(r.job, null);
+    assert.equal(r.cleanJob, null);
+    assert.equal(r.openId, 7);
+  });
+});
+
+describe("Fold's net centre", () => {
+  it("defaults to the resting face, and a pick of its own wins", () => {
+    const state = compileShape(dodeca).state;
+    const at = (rootFace) => sheetOptions(normalizeJob({ process: "fold", fold: { rootFace } }), state).rootFace;
+    assert.equal(at(undefined), state.faceIndex);
+    assert.equal(at(-1), state.faceIndex);
+    assert.equal(at(5), 5);
+    assert.equal(normalizeJob({ fold: { rootFace: 2.5 } }).fold.rootFace, -1);
+  });
+
+  it("refuses a centre the shape doesn't have", () => {
+    const shape = compileShape(dodeca);
+    const r = produce(shape, { process: "fold", fold: { rootFace: 12 } });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /face 12.*0–11/);
+    assert.equal(produce(shape, { process: "fold", fold: { rootFace: 11 } }).ok, true);
+  });
+
+    it("is kept in a saved job only when picked", () => {
+    assert.equal(serializeJob({ process: "cut" }).fold, undefined);
+    assert.deepEqual(serializeJob({ process: "cut", fold: { rootFace: 3 } }).fold, { rootFace: 3 });
   });
 });
 
@@ -411,13 +517,13 @@ describe("layers", () => {
   it("keeps the engine and production free of the DOM and the viewer", () => {
     for (const [file, text] of [...sources("src/sheet"), ...sources("src/production")]) {
       assert.doesNotMatch(text.replace(/^\s*(\*|\/\/).*$/gm, ""), /\b(document|window|localStorage|location)\./, file);
-      assert.doesNotMatch(text, /from ".*(viewer|main|ui|controls|sheet-mockup|flat-view)\.js"/, file);
+      assert.doesNotMatch(text, /from ".*(viewer|main|ui|controls|sheet-mode|flat-view)\.js"/, file);
       assert.doesNotMatch(text, /from "three"/, file);
     }
   });
 
   it("keeps adapters on the production API", () => {
-    for (const file of ["src/sheet-mockup.js", "src/flat-view.js", "src/main.js", "scripts/shapemaker.mjs", "scripts/lib/flags.mjs", "scripts/build-examples.mjs"]) {
+    for (const file of ["src/sheet-mode.js", "src/flat-view.js", "src/main.js", "scripts/shapemaker.mjs", "scripts/lib/flags.mjs", "scripts/build-examples.mjs"]) {
       assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /from "[^"]*\/sheet\//, file);
     }
   });

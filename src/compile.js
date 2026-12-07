@@ -17,7 +17,8 @@
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
 import { runPipeline, hullSkeletonForBase, shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeOrientation, defaultRestingFace } from "./orient.js";
-import { computeMetrics } from "./metrics.js";
+import { toMesh } from "./mesh.js";
+import { computeMetrics, shapeMeasures } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning, filletCeiling } from "./limits.js";
 import { validateState } from "./validate.js";
 import { csgLoadError, csgReady, needsCsg } from "./solid/csg.js";
@@ -98,9 +99,11 @@ export function limitsForState(state) {
  * topology) the shell will actually solidify. Fillet may use the
  * pre-subdivision solid when subdivided: tiny sub-faces would crush that
  * slider to near-zero, and the shell clamps it per-face at solidify time.
+ * With the shell built, the Fillet ceiling also leaves out the faces it
+ * closed at their inner end (`solid.info.closedAtInnerEnd`).
  */
-function limitsFor(skeleton, state) {
-  const limits = computeLimits(skeleton, state);
+function limitsFor(skeleton, state, closedAtInnerEnd = null) {
+  const limits = computeLimits(skeleton, state, closedAtInnerEnd);
   if ((state.subdiv ?? 0) > 0 && state.openings !== false) {
     // Only the Fillet ceiling is wanted of the pre-subdivision solid: its
     // wall and rounding limits are not, and take far longer to work out.
@@ -179,6 +182,30 @@ export function compileShape(partial = {}) {
 }
 
 /**
+ * The shape alone, ready to show: compileShape() plus its faces as a flat
+ * mesh (one fan per face, faceId per triangle, so a face click still finds
+ * its face), the resting orientation, its edge lengths, extents and limits. Cut and Fold
+ * draw their own parts, so this is all the app builds for them.
+ * @param {Partial<typeof DEFAULT_STATE>} [partial]
+ */
+export function compileShapeView(partial = {}) {
+  const shape = compileShape(partial);
+  if (!shape.validation.ok) return { ...shape, mesh: null, metrics: null, orientation: null, limits: null };
+  const { skeleton, state } = shape;
+  const indices = [], faceId = [];
+  skeleton.faces.forEach((f, fi) => {
+    for (let k = 1; k < f.length - 1; k++) {
+      indices.push(f[0], f[k], f[k + 1]);
+      faceId.push(fi);
+    }
+  });
+  const mesh = toMesh(Float64Array.from(skeleton.positions), Uint32Array.from(indices), Uint32Array.from(faceId));
+  const orientation = computeOrientation(skeleton, state.faceIndex);
+  const { edgeMm, extentsMm } = shapeMeasures(skeleton, orientation.matrix);
+  return { ...shape, mesh, orientation, metrics: null, edgeMm, extentsMm, limits: limitsFor(skeleton, state) };
+}
+
+/**
  * @param {number} n  faces that stay closed
  * @param {number} rounded  those of them closed by their rounded outline
  * @param {number} faces  faces on the shape
@@ -196,25 +223,43 @@ function closedMessage(n, rounded, faces, small) {
 
 /**
  * The warning for faces no repair could fit, with advice that names only
- * what the state has on. What helps depends on the wall. Under Even walls
- * most of these are inner faces too small for their rounding, and a
- * thinner wall leaves them larger. A Scaled inner surface is a copy of the
- * outer one, and a solid shape has none: there the outline itself is at
- * fault, which only the rounding (Smooth alone can do it) changes.
+ * what can change them. Under Even walls most of these are inner faces
+ * too small for their rounding, and a thinner wall leaves them larger,
+ * unless every one of them failed on its outer outline, which the wall
+ * leaves as it is. A Scaled inner surface is a copy of the outer one, and
+ * a solid shape has none: there too the outline itself is at fault, which
+ * only the rounding changes. Of Rounding and Smooth, the one that set the
+ * radius of the strips along those faces is named. An edge is rounded by
+ * the larger of the two radii, so the other is not what was built there,
+ * and turning it down changes nothing. Where both set strips there, both
+ * are named, Smooth first: it lowers the count more often. Where the
+ * shell does not say (no strip is built: Smooth under Subdivide shapes
+ * the form), the one that is on is named, Rounding before Smooth.
  * Exported for tests.
  * @param {number} n  faces that could not be fitted
  * @param {number} faces  faces on the shape
  * @param {{ depth: string, wallMode: string, roundingMm: number, soften: number }} state
+ * @param {{ outer?: number, roundedBy?: { rounding: boolean, smooth: boolean } }} [built]
+ *   from the shell: how many of the n failed on their outer outline, and
+ *   which of Rounding and Smooth set the strips along the n
  */
-export function unfitWarning(n, faces, state) {
+export function unfitWarning(n, faces, state, { outer = 0, roundedBy } = {}) {
   const evenWall = state.depth === "hollow" && state.wallMode === "even";
-  const less = state.roundingMm > 0 ? "less rounding" : state.soften > 0 ? "less Smooth" : null;
-  const advice = evenWall
+  const thinner = evenWall && outer < n;
+  const controls = [];
+  if (roundedBy?.smooth) controls.push("soften");
+  if (roundedBy?.rounding) controls.push("roundingMm");
+  if (controls.length === 0) {
+    if (state.roundingMm > 0) controls.push("roundingMm");
+    else if (state.soften > 0) controls.push("soften");
+  }
+  const less = controls.map((key) => (key === "soften" ? "less Smooth" : "less rounding")).join(" or ");
+  const advice = thinner
     ? `; a thinner wall usually helps${less ? `, ${less} sometimes` : ""}`
     : less ? `; ${less} can help` : "";
   return {
     stage: "solid",
-    key: evenWall ? "wallMm" : state.soften > 0 && !(state.roundingMm > 0) ? "soften" : "roundingMm",
+    key: thinner ? "wallMm" : controls[0] ?? "roundingMm",
     message: `${n} of ${faces} faces could not be fitted and may pass through their neighbours${advice}`,
   };
 }
@@ -263,7 +308,7 @@ export function compile(partial = {}) {
   let orientation, metrics;
   try {
     orientation = computeOrientation(restSkeleton, faceIndex);
-    const limits = limitsFor(restSkeleton, state);
+    const limits = limitsFor(restSkeleton, state, solid.info.closedAtInnerEnd);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
     // With every face closed no border was built, and there is none to
@@ -351,7 +396,10 @@ export function compile(partial = {}) {
       });
     }
     if (solid.info.unfitFaces > 0) {
-      validation.warnings.push(unfitWarning(solid.info.unfitFaces, skeleton.faces.length, state));
+      validation.warnings.push(unfitWarning(solid.info.unfitFaces, skeleton.faces.length, state, {
+        outer: solid.info.unfitOuterFaces,
+        roundedBy: solid.info.unfitRoundedBy,
+      }));
     }
     if (solid.info.looseDropped > 0) {
       const v = solid.info.looseVolumeMm3 / 1000;

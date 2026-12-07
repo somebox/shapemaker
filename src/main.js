@@ -3,7 +3,8 @@
  * Must not branch on pipeline stages.
  */
 
-import { compile, limitsForState } from "./compile.js";
+import { compile, compileShapeView, limitsForState } from "./compile.js";
+import { shapeMeasures } from "./metrics.js";
 import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
 import { createPanel, normalizePatch } from "./ui.js";
@@ -25,8 +26,7 @@ import { shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
-import { computeOrientation, nearestFaceByNormal } from "./orient.js";
-import { toFaceFrame } from "./faceframe.js";
+import { computeOrientation, followFace } from "./orient.js";
 import { HEAVY_COMPILE_MS, predictedCompileMs } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
@@ -84,8 +84,29 @@ let sessionPushDepth = 0;
 let splitActive = false;
 /** A project's production block, kept so saving it again doesn't lose it. */
 let openedProduction = null;
-/** The Cut and Fold mockup, with ?sheet in the URL. */
-let sheetMockup = null;
+/** The Cut and Fold modes in the Build and Files tabs. */
+let sheetMode = null;
+/** The job as last saved or opened, so a job edit marks the project modified. */
+let cleanJob = null;
+/** Set while Open or Undo swaps the job: no entry takes it in passing. */
+let swappingJob = false;
+/** Counts Opens, so history knows which entries one separates. */
+// Seeded by the clock: entries from before a reload are another Open.
+let openCount = Date.now();
+let openId = openCount;
+
+/**
+ * A clicked or stepped face: Print turns the model to rest on it, Fold
+ * centres the first net on it and leaves the model where it is, and Cut,
+ * which has no face to choose, ignores it.
+ */
+function pickFace(faceIndex) {
+  // A Fold pick lays out the model on screen: not while the draft fails.
+  if (sheetMode?.takesFace()) {
+    if (draftValid) sheetMode.pickFace(faceIndex);
+  }
+  else if (!sheetMode?.job()) applyPatch({ faceIndex }, true);
+}
 /** @type {{ a: object, b: object, planeZ: number, gapMm: number } | null} */
 let splitData = null;
 /** @type {{ list: object[], index: number } | null} session reorient cycle */
@@ -105,7 +126,7 @@ let pinnedEdgeMm = null;
 const viewer = createViewer(canvasHost, {
   onFacePick(faceIndex) {
     if (splitActive) return;
-    applyPatch({ faceIndex }, true);
+    pickFace(faceIndex);
     viewer.setFocusFaces([faceIndex]);
   },
   onEdgeHover(info) {
@@ -179,6 +200,13 @@ const viewer = createViewer(canvasHost, {
 ui = createPanel(panelEl, {
   onPatch(patch, { commit }) {
     if (splitActive) return;
+    // The face stepper: in Fold it moves the net's centre, not the model.
+    const keys = Object.keys(patch);
+    if (keys.length === 1 && keys[0] === "faceIndex" && sheetMode?.takesFace()) {
+      pickFace(patch.faceIndex);
+      viewer.setFocusFaces([patch.faceIndex]);
+      return;
+    }
     applyPatch(patch, commit);
   },
   onNameChange(name) {
@@ -192,10 +220,11 @@ ui = createPanel(panelEl, {
     const text = serializeProjectV1({
       name: projectName,
       state: last.state,
-      production: sheetMockup ? sheetMockup.savedJob() : openedProduction,
+      production: sheetMode ? sheetMode.savedJob() : openedProduction,
     });
     downloadText(text, `${safeName(projectName)}.shapemaker.json`);
     cleanState = normalizeState(last.state);
+    cleanJob = sheetMode?.savedJob() ?? null;
     cleanName = projectName;
     refreshHistoryPayload();
     updateProjectStatus();
@@ -267,7 +296,7 @@ function viewCamera() {
 
 /** Print's files, fixed to the model and cut on screen. */
 function printFiles() {
-  if (!draftValid || !last?.mesh) return [];
+  if (!draftValid || !last?.metrics) return [];
   const prod = produce(last, { process: "print" });
   return pinnedArtifacts(prod, { split: splitActive ? splitData : null, view: viewCamera }).map((f) => ({
     ...f,
@@ -278,14 +307,14 @@ function printFiles() {
   }));
 }
 
-/** In Cut and Fold the mockup owns the list. */
+/** In Cut and Fold the sheet mode owns the list. */
 function refreshFiles() {
-  if (!sheetMockup?.job()) ui.setFiles({ files: printFiles() });
+  if (!sheetMode?.job()) ui.setFiles({ files: printFiles() });
 }
 
 /** A failed rebuild: no files are offered for the last good model. */
 function dropFiles() {
-  if (sheetMockup?.job()) sheetMockup.onInvalid();
+  if (sheetMode?.job()) sheetMode.onInvalid();
   else refreshFiles();
 }
 
@@ -377,9 +406,16 @@ function applyStart(id) {
   const text = serializeProjectV1({
     name: start.name,
     state: start.state,
-    production: sheetMockup?.job(),
+    // Fold's net centre was a face of the old shape.
+    production: withoutNetCentre(sheetMode?.job()),
   });
   openProjectText(text);
+}
+
+function withoutNetCentre(job) {
+  if (!job?.fold) return job;
+  const { rootFace: _, ...fold } = job.fold;
+  return { ...job, fold };
 }
 
 /**
@@ -388,13 +424,22 @@ function applyStart(id) {
  */
 function openProjectText(text) {
   const parsed = parseProject(text);
-  if (parsed.ok) whenCsgReady(parsed.state, () => openParsed(parsed));
+  // A later Open wins over one still waiting for the Through library.
+  const request = ++openRequest;
+  if (parsed.ok) {
+    whenCsgReady(parsed.state, () => {
+      if (request === openRequest) openParsed(parsed);
+    }, parsed.project.production?.process ?? "print");
+  }
   else openParsed(parsed);
 }
 
 /** @param {ReturnType<typeof parseProject>} parsed */
 function openParsed(parsed) {
-  const check = parsed.ok ? compile(parsed.state) : null;
+  // Check the shape the way its own process builds it: a Cut or Fold
+  // project needs no printable shell.
+  const process = parsed.ok ? parsed.project.production?.process : null;
+  const check = parsed.ok ? (process === "cut" || process === "fold" ? compileShapeView : compile)(parsed.state) : null;
   const decision = classifyOpen({
     parseOk: parsed.ok,
     compileOk: Boolean(check?.validation?.ok),
@@ -427,11 +472,20 @@ function openParsed(parsed) {
   const prevClean = cleanState;
   const prevCleanName = cleanName;
   const prevProduction = openedProduction;
-  const prevJob = sheetMockup?.job();
+  const prevJob = sheetMode?.savedJob() ?? null;
+  const prevCleanJob = cleanJob;
+  // The entry being left keeps the job in hand, so Undo comes back to it.
+  refreshHistoryPayload();
 
+  const prevOpenId = openId;
+  // An edit still waiting for the library was the old design's.
+  csgWaiting = null;
   projectName = parsed.project.name || "Untitled";
+  openId = ++openCount;
   openedProduction = parsed.project.production ?? null;
-  sheetMockup?.setJob(openedProduction);
+  swappingJob = true;
+  sheetMode?.setJob(openedProduction);
+  swappingJob = false;
   draft = normalizeState(parsed.state);
   const depthBefore = sessionPushDepth;
   regenerate({ forceFrame: true, commit: true });
@@ -443,8 +497,9 @@ function openParsed(parsed) {
   ) {
     cleanState = normalizeState(last.state);
     cleanName = projectName;
+    cleanJob = sheetMode?.savedJob() ?? null;
     // Same shape, another job: the URL didn't move, but Undo must still step back.
-    const jobOnly = sessionPushDepth === depthBefore && JSON.stringify(openedProduction) !== JSON.stringify(prevProduction);
+    const jobOnly = sessionPushDepth === depthBefore && JSON.stringify(sheetMode?.savedJob() ?? null) !== JSON.stringify(prevJob);
     if (jobOnly) writeUrl(encodeHash(last.state), "push");
     // regenerate pushed this entry before the baseline existed — rewrite it.
     else refreshHistoryPayload();
@@ -456,7 +511,11 @@ function openParsed(parsed) {
   cleanState = prevClean;
   cleanName = prevCleanName;
   openedProduction = prevProduction;
-  sheetMockup?.setJob(prevJob);
+  openId = prevOpenId;
+  cleanJob = prevCleanJob;
+  swappingJob = true;
+  sheetMode?.setJob(prevJob);
+  swappingJob = false;
   updateProjectStatus();
 }
 
@@ -471,6 +530,12 @@ window.addEventListener("popstate", () => {
     historyState: history.state,
   });
   if (!restored.ok) return;
+  // Across an Open the entry's own job decides what gets built.
+  const process = restored.openId !== undefined && restored.openId !== openId
+    ? restored.job?.process ?? "print"
+    : currentProcess();
+  // An edit still waiting for the library belongs to the entry being left.
+  csgWaiting = null;
   whenCsgReady(restored.draft, () => {
     liveHistoryEdit = false;
     draft = restored.draft;
@@ -479,13 +544,23 @@ window.addEventListener("popstate", () => {
       cleanName = restored.cleanName;
       cleanState = normalizeState(restored.cleanState);
       const production = restored.production ?? null;
-      // Only across an Open: other entries leave the job as it was set.
-      if (JSON.stringify(production) !== JSON.stringify(openedProduction)) sheetMockup?.setJob(production);
+      // Only across an Open: other entries leave the job as it was set. The
+      // entry brings back the job it was left with, and its saved baseline.
+      const acrossOpen = restored.openId !== undefined
+        ? restored.openId !== openId
+        : JSON.stringify(production) !== JSON.stringify(openedProduction);
+      if (acrossOpen) {
+        swappingJob = true;
+        sheetMode?.setJob(restored.job);
+        swappingJob = false;
+        cleanJob = restored.cleanJob !== undefined ? restored.cleanJob : sheetMode?.savedJob() ?? null;
+      }
       openedProduction = production;
+      if (restored.openId !== undefined) openId = restored.openId;
     }
     regenerate({ forceFrame: false, fromHistory: true });
     updateProjectStatus();
-  });
+  }, process);
 });
 
 /**
@@ -511,6 +586,17 @@ const SKELETON_KEYS = [
 
 /** Edits that arrived while the mesh library loads, merged; null when none wait. */
 let csgWaiting = null;
+/** The latest Open; an older one still loading is dropped. */
+let openRequest = 0;
+
+/** Run edits that wait for the library now, and drop the wait: for leaving Print. */
+function drainCsgWaiting() {
+  if (!csgWaiting) return false;
+  const { patch, commit } = csgWaiting;
+  csgWaiting = null;
+  schedulePatch(patch, commit);
+  return true;
+}
 
 function applyPatch(patch, commit) {
   if (splitActive) return;
@@ -523,9 +609,12 @@ function applyPatch(patch, commit) {
     return;
   }
   const prospective = { ...draft, ...normalized };
-  if (needsCsg(prospective) && !csgReady()) {
-    csgWaiting = { patch: normalized, commit };
+  if (needsCsgFor(prospective) && !csgReady()) {
+    const waiting = { patch: normalized, commit };
+    csgWaiting = waiting;
     whenCsgReady(prospective, () => {
+      // Drained already, when Cut or Fold took over meanwhile.
+      if (csgWaiting !== waiting) return;
       const { patch: merged, commit: anyCommit } = csgWaiting;
       csgWaiting = null;
       schedulePatch(merged, anyCommit);
@@ -662,8 +751,18 @@ function deferBehindBadge(run) {
  * @param {object} state
  * @param {() => void} run
  */
-function whenCsgReady(state, run) {
-  if (!needsCsg(state) || csgReady()) {
+/** The process the app builds now: Cut and Fold need no shell. */
+function currentProcess() {
+  return sheetMode?.job()?.process ?? "print";
+}
+
+/** Only Print builds the shell, so only Print waits for Through's library. Anything not Cut or Fold is Print, as normalizeJob() reads it. */
+function needsCsgFor(state, process = currentProcess()) {
+  return process !== "cut" && process !== "fold" && needsCsg(state);
+}
+
+function whenCsgReady(state, run, process = currentProcess()) {
+  if (!needsCsgFor(state, process) || csgReady()) {
     run();
     return;
   }
@@ -704,8 +803,10 @@ function regenerate({
   if (splitActive) disableSplit();
   const t0 = performance.now();
   let next;
+  // Cut and Fold draw their own parts: the shape alone, no printed shell.
+  const shapeOnly = !!sheetMode?.job();
   try {
-    next = compile(draft);
+    next = shapeOnly ? compileShapeView(draft) : compile(draft);
   } catch (err) {
     console.error("compile:", err);
     draftValid = false;
@@ -738,7 +839,7 @@ function regenerate({
   if (!next.validation.ok) {
     draftValid = false;
     viewer.setSplitEnabled(false);
-    ui.setResult(next, { limits: next.limits, invalid: true, warnings });
+    ui.setResult(next, { limits: next.limits ?? limitsForState(draft) ?? lastLimits, invalid: true, warnings });
     // The last good model stays on screen; with none, the viewport says why.
     ui.setEmptyNote(last ? null : next.validation);
     dropFiles();
@@ -775,8 +876,7 @@ function regenerate({
     last.state.faceIndex < last.skeleton.faces.length
   ) {
     // (The faces the shell rests on: `restSkeleton` in compile.js.)
-    const prevN = toFaceFrame(last.restSkeleton ?? last.skeleton, last.state.faceIndex).normal;
-    const mapped = nearestFaceByNormal(next.restSkeleton ?? next.skeleton, prevN);
+    const mapped = followFace(last.restSkeleton ?? last.skeleton, last.state.faceIndex, next.restSkeleton ?? next.skeleton);
     if (mapped !== next.state.faceIndex) {
       const orientation = computeOrientation(next.restSkeleton ?? next.skeleton, mapped);
       // Limits and orientation-dependent metrics deliberately stay from compile.
@@ -785,6 +885,8 @@ function regenerate({
         orientation,
         state: { ...next.state, faceIndex: mapped },
       };
+      // The shape alone was measured in compile's pose; this is another.
+      if (!next.metrics) stable.extentsMm = shapeMeasures(next.skeleton, orientation.matrix).extentsMm;
     }
   }
 
@@ -795,8 +897,8 @@ function regenerate({
   const prevSeed = last?.state?.seed;
   last = stable;
   draft = { ...stable.state };
-  lastLimits = stable.metrics.limits;
-  const [w, d, h] = stable.metrics.extentsMm;
+  lastLimits = stable.metrics?.limits ?? stable.limits ?? lastLimits;
+  const [w, d, h] = stable.metrics?.extentsMm ?? stable.extentsMm;
   viewer.setDimensionCallout({ width: w, depth: d, height: h }, true);
   viewer.setMesh(stable.mesh, stable.orientation, {
     frame: shouldFrame,
@@ -806,18 +908,23 @@ function regenerate({
   });
   // Risk comes from compile; the face-remap path changed the orientation,
   // so only there is it re-derived (via the same metrics scan).
-  const printRisk =
-    stable === next
-      ? stable.metrics.printRisk
-      : computePrintRisk(stable.skeleton, stable.orientation.matrix);
-  viewer.setPrintRisk({
-    skeleton: stable.skeleton,
-    flatEdgeIndices: printRisk.flatEdgeIndices,
-    overhangFaceIndices: printRisk.overhangFaceIndices,
-  });
+  // Print risk is a printed shell's; Cut and Fold have none.
+  if (stable.metrics) {
+    const printRisk =
+      stable === next
+        ? stable.metrics.printRisk
+        : computePrintRisk(stable.skeleton, stable.orientation.matrix);
+    viewer.setPrintRisk({
+      skeleton: stable.skeleton,
+      flatEdgeIndices: printRisk.flatEdgeIndices,
+      overhangFaceIndices: printRisk.overhangFaceIndices,
+    });
+  } else {
+    viewer.setPrintRisk(null);
+  }
   ui.setResult(stable, { limits: lastLimits, warnings, warningKeys: reduced });
   ui.setEmptyNote(null);
-  sheetMockup?.onResult();
+  sheetMode?.onResult();
   // Focus on frame or deliberate face pick — not on distort remaps.
   const facePick =
     prevFace != null &&
@@ -858,6 +965,9 @@ function writeUrl(hash, action) {
     cleanState,
     depth: sessionPushDepth,
     production: openedProduction,
+    job: sheetMode ? sheetMode.savedJob() : openedProduction,
+    cleanJob,
+    openId,
   });
   applyingHistory = true;
   if (action === "push") history.pushState(payload, "", url);
@@ -880,6 +990,9 @@ function refreshHistoryPayload() {
       cleanState,
       depth: sessionPushDepth,
       production: openedProduction,
+      job: sheetMode ? sheetMode.savedJob() : openedProduction,
+      cleanJob,
+      openId,
     }),
     "",
     location.href,
@@ -889,7 +1002,9 @@ function refreshHistoryPayload() {
 
 function updateProjectStatus() {
   const dirty =
-    projectName !== cleanName || !statesEqual(draft, cleanState);
+    projectName !== cleanName ||
+    !statesEqual(draft, cleanState) ||
+    JSON.stringify(sheetMode?.savedJob() ?? null) !== JSON.stringify(cleanJob);
   ui.setProjectStatus({
     name: projectName,
     dirty,
@@ -922,18 +1037,30 @@ function fallbackCopy(url) {
   return ok;
 }
 
-// Cut and Fold mockup over the real panel, only with ?sheet in the URL
-// (docs/PRODUCTION.md).
-if (new URLSearchParams(location.search).has("sheet")) {
-  const { mountSheetMockup } = await import("./sheet-mockup.js");
-  sheetMockup = mountSheetMockup({
+// Cut and Fold in the Build and Files tabs (docs/PRODUCTION.md).
+{
+  const { mountSheetMode } = await import("./sheet-mode.js");
+  sheetMode = mountSheetMode({
     viewer,
     ui,
     getLast: () => last,
-    applyPatch,
     download: downloadBlob,
     printFiles,
+    // Print builds the shell and Cut and Fold the shape alone: a switch rebuilds.
+    // Even after a failed build: the other process may build this draft, and
+    // the URL takes it then. Print may need the Through library first.
+    onProcessChange: () => {
+      // Edits waiting on Print's library build now, the Cut or Fold way.
+      if (currentProcess() !== "print" && drainCsgWaiting()) return;
+      whenCsgReady(draft, () => regenerate({ forceFrame: false, commit: true }));
+    },
+    isDraftValid: () => draftValid,
+    onJobChange: () => {
+      if (!swappingJob) refreshHistoryPayload();
+      updateProjectStatus();
+    },
   });
+  cleanJob = sheetMode.savedJob();
 }
 
 // Boot: prefer URL hash, else defaults. Seed the URL without a live-edit entry.
@@ -984,6 +1111,8 @@ try {
   });
 }
 updateProjectStatus();
+// The entry this visit landed on takes its job and baseline, not the last visit's.
+refreshHistoryPayload();
 // A shared link means the visitor came to see a specific shape — never
 // interpose the tutorial over it. The header "?" still offers it.
 if (!boot.ok) maybeShowFirstVisit(() => chrome.openOnboarding());

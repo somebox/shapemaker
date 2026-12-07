@@ -164,6 +164,24 @@ describe("ellipse width and the opening floor", () => {
     assert.equal(insetFillet.generate(quad, 0.3, 0).minWidth, undefined);
   });
 
+  it("measures a long ellipse's width to a billionth of it", () => {
+    // A rectangle's ellipse touches the middle of each side, so it is as
+    // wide as the rectangle. The width comes from sums over the corners
+    // that lose digits as the face gets longer for its width. On a face
+    // 200 mm long with an opening at the 0.2 mm floor that is a tenth of
+    // a billionth of the width: nothing that could close an opening that
+    // prints, or open one that does not.
+    for (const [long, wide] of [[20, 0.2], [60, 0.2], [200, 0.2], [200, 0.25], [300, 0.2], [60, 2]]) {
+      for (const turn of [0, 0.3, 0.7, 1.1, 2.9, 4.4]) {
+        const c = Math.cos(turn), s = Math.sin(turn);
+        const rect = centred([[0, 0], [long, 0], [long, wide], [0, wide]]
+          .map(([x, y]) => [41 + x * c - y * s, -17 + x * s + y * c]));
+        const width = ellipseMinorAxis(inscribedMomentEllipse(rect), 1);
+        assert.ok(Math.abs(width - wide) < 1e-9 * wide, `${width} across for ${wide}, ${long} long`);
+      }
+    }
+  });
+
   it("keeps a face closed when its ellipse is under 0.2 mm across", async () => {
     // The floor was measured on the inset polygon alone. On two long faces
     // of this shape the polygon passes it and the ellipse inside does not.

@@ -1,6 +1,6 @@
 /**
- * Clickable mockup of the Cut and Fold modes, mounted over the real app
- * when the URL carries ?sheet. It adds the switch to the Build tab, swaps the
+ * The Cut and Fold modes in the panel. It adds the Print / Cut / Fold switch
+ * to the Build tab, swaps the
  * rows each mode doesn't use for its own, shows the cut parts put together
  * in the viewer, adds a Flat view of the boards, and lists each mode's files
  * in the Files tab.
@@ -8,19 +8,20 @@
  * This file is only the panel. The rows come from JOB_DEFS and everything
  * they make comes from src/production/, the same path the CLI runs. It
  * touches only the DOM the app already built, and keeps its settings in
- * localStorage, so the app itself is unchanged without the flag. Design and
+ * localStorage. Each visit starts in Print; a project with a job opens into it. Design and
  * what ships: docs/PRODUCTION.md.
  */
 
 import {
   produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, serializeJob,
-  settingsOf, settingApplies, boardOf, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS, PLATE_CLIP,
+  settingsOf, settingApplies, boardOf, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
+import { followFace } from "./orient.js";
 import { el, isWideField } from "./controls.js";
 
-const STORE_KEY = "shapemaker.sheetMockup";
+const STORE_KEY = "shapemaker.sheetMockup"; // old name kept: settings survive
 
 const COLORS = {
   panel: 0xcfa874,
@@ -38,7 +39,7 @@ const COLORS = {
   pick: 0xffcc44,
 };
 
-/** The job, plus which view of it the mockup shows. */
+/** The job, plus which view of it the panel shows. */
 function loadSettings() {
   let saved = null;
   try {
@@ -46,8 +47,11 @@ function loadSettings() {
   } catch {
     /* private window, blocked storage or bad JSON: defaults */
   }
-  const job = normalizeJob(saved?.job);
-  return { job, flat: saved?.flat === true && job.process !== "print" };
+  // Settings are remembered; the process isn't, so a visit starts in Print,
+  // and nor is Fold's net centre, a face of whatever shape was last open.
+  const job = normalizeJob({ ...saved?.job, process: "print" });
+  job.fold.rootFace = -1;
+  return { job, flat: false };
 }
 
 function saveSettings(s) {
@@ -63,18 +67,18 @@ function saveSettings(s) {
  *   viewer: ReturnType<import("./viewer.js").createViewer>,
  *   ui: ReturnType<import("./ui.js").createPanel>,
  *   getLast: () => any,
- *   applyPatch: (patch: object, commit: boolean) => void,
  *   download: (data: BlobPart, filename: string, mime: string) => void,
  *   printFiles: () => object[],
+ *   onProcessChange: () => void,
+ *   onJobChange: () => void,
+ *   isDraftValid: () => boolean,
  * }} app
  */
-export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, printFiles }) {
+export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onProcessChange, onJobChange, isDraftValid }) {
   const S = loadSettings();
   /** The latest production; null in Print. @type {any} */
   let prod = null;
   let buildTimer = null;
-
-  injectStyles();
 
   const panelEl = document.getElementById("panel");
   const canvasHost = document.getElementById("canvas-host");
@@ -98,17 +102,21 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
   const overlayInputs = ["[data-print-risk]", "[data-section-on]", "[data-split-on]"].map((q) => hud?.querySelector(q)).filter(Boolean);
   let printOverlays = [];
 
-  // ── Header chip ──
-  const header = document.querySelector("#app > header, #app header");
-  const chip = el("span", { className: "sheet-chip", textContent: "Sheet mockup", title: "Cut and Fold modes, mocked up over the real app (?sheet)" });
-  header?.querySelector("h1, .brand, .title")?.after(chip) ?? header?.prepend(chip);
-
   // ── Build: the switch and each mode's rows ──
   const buildRow = segControl("Build", PROCESSES.map((p) => [p, p[0].toUpperCase() + p.slice(1)]), () => S.job.process, (v) => {
     if (v === S.job.process) return;
     switchOverlays(S.job.process, v);
     S.job.process = v;
-    changed();
+    // The last layout was another process's: no build of it may land, and
+    // none of its files may be offered meanwhile. A failed Print build must
+    // not leave the parts on screen either.
+    clearTimeout(buildTimer);
+    prod = null;
+    if (v === "print") viewer.setAltModel(null);
+    changed(false);
+    // Print builds the shell, Cut and Fold the shape alone; the rebuild lays
+    // the parts out again through onResult.
+    onProcessChange();
   });
   buildRow.root.classList.add("sheet-build");
   buildRow.root.dataset.wide = "1";
@@ -176,6 +184,13 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
     syncPanel();
     if (rebuild) scheduleBuild();
     else render();
+    onJobChange();
+  }
+
+  /** The face Fold's first net centres on: its own pick, else the resting face. */
+  function rootFace() {
+    const pick = S.job.fold.rootFace;
+    return pick >= 0 ? pick : getLast()?.state?.faceIndex ?? null;
   }
 
   function syncPanel() {
@@ -193,6 +208,7 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
     faceRow.hidden = process === "cut";
     faceLabel.textContent = process === "fold" ? "Net centres on" : "Rests on";
     faceHint.textContent = process === "fold" ? "Click a face on the model to centre the first net on it." : faceHintPrint;
+    ui.showFace(process === "fold" ? rootFace() : null);
     hud?.classList.toggle("sheet-mode", sheetMode);
     flatInput.checked = S.flat;
     buildRow.sync();
@@ -208,6 +224,12 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
       render();
       return;
     }
+    // The last good shape is still on screen, but its files aren't this draft's.
+    if (!isDraftValid()) {
+      prod = { ok: false, error: "Fix the shape to lay it out" };
+      render();
+      return;
+    }
     ui.setJobStatus({ headline: "laying out…", warnings: [], fixes: [], geometry: [] });
     buildTimer = setTimeout(build, 60);
   }
@@ -218,7 +240,7 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
     try {
       viewer.setAltModel(prod.ok ? assemblyModel(prod) : null);
     } catch (err) {
-      console.error("sheet mockup:", err);
+      console.error("sheet:", err);
       prod = { ...prod, ok: false, error: `Couldn't put this shape together: ${err.message}` };
       viewer.setAltModel(null);
     }
@@ -267,6 +289,9 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
   function assemblyModel(production) {
     const { solids } = assemblyOf(production);
     const linePts = [];
+    // A panel's part answers a face click with a face of that panel, so a
+    // click through an opening finds the panel behind it.
+    const panels = production.sheet?.extracted?.panels ?? [];
     const parts = solids.map((s) => {
       const positions = new Float32Array(s.tris.length * 9);
       let o = 0;
@@ -282,6 +307,7 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
         color: COLORS[s.tag] ?? COLORS.panel,
         opacity: s.tag === "tape" ? 0.8 : 1,
         key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : null,
+        faceId: s.panel != null ? panels.find((p) => p.id === s.panel)?.faces?.[0] ?? null : null,
       };
     });
     return { parts, lines: new Float32Array(linePts), lineColor: 0x3a2a1a };
@@ -456,12 +482,42 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
     };
   }
 
+  /** The shape the net centre was picked on, to follow it through rebuilds. */
+  let shownSkel = null, shownBase = null;
+
   syncPanel();
   ui.setJob(S.job);
   return {
     /** Called after every rebuild of the model. */
     onResult() {
+      // Fold's net centre follows its face: by its normal when the faces are
+      // renumbered (jitter, a finer split), and back to the resting face on a
+      // new base or when the face is gone.
+      const last = getLast(), skel = last?.skeleton;
+      const root = S.job.fold.rootFace;
+      if (root >= 0 && skel && shownSkel && skel !== shownSkel) {
+        let next = -1;
+        if (last.state.base === shownBase && root < shownSkel.faces.length) {
+          next = followFace(shownSkel, root, skel);
+        }
+        if (!(next >= 0 && next < skel.faces.length)) next = -1;
+        if (next !== root) {
+          S.job.fold.rootFace = next;
+          saveSettings(S);
+        }
+      }
+      shownSkel = skel ?? null;
+      shownBase = last?.state?.base ?? null;
       if (S.job.process !== "print") scheduleBuild();
+      syncPanel();
+    },
+    /** Whether a face click belongs to the job: Fold's net centre. */
+    takesFace: () => S.job.process === "fold",
+    /** Centre Fold's first net on this face; the model stays as it rests. */
+    pickFace(faceIndex) {
+      if (S.job.process !== "fold" || !Number.isInteger(faceIndex)) return;
+      S.job.fold.rootFace = faceIndex;
+      changed();
     },
     /** Called when a rebuild fails: the last layout's files go, and so does any build or weld still on its way. */
     onInvalid() {
@@ -477,7 +533,7 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
       return Object.keys(saved).length > 1 || saved.process !== "print" ? saved : null;
     },
     /**
-     * A project's job; none means Print, as it does without the mockup. The
+     * A project's job; none means Print, as in a file without one. The
      * file decides its own process and whatever it sets of the others; the
      * browser keeps the rest.
      */
@@ -485,76 +541,15 @@ export function mountSheetMockup({ viewer, ui, getLast, applyPatch, download, pr
       const { process } = normalizeJob(job);
       const merged = { ...job, process };
       for (const p of PROCESSES) if (p !== process && S.job[p]) merged[p] = { ...S.job[p], ...job?.[p] };
+      // A net centre belongs to the design that picked it: only the file's own.
+      if (merged.fold) merged.fold = { ...merged.fold, rootFace: job?.fold?.rootFace ?? -1 };
       const next = normalizeJob(merged);
       switchOverlays(S.job.process, next.process);
       S.job = next;
+      // Another design: its net centre is a face of its own shape.
+      shownSkel = null;
+      shownBase = null;
       changed();
     },
   };
-}
-
-function injectStyles() {
-  const style = document.createElement("style");
-  style.textContent = `
-#panel .control[hidden], #panel .control-cluster[hidden], #panel .control-row[hidden], #panel p[hidden],
-.sheet-control[hidden], .sheet-custom[hidden], .sheet-flat[hidden], .sheet-flat-tip[hidden],
-.section-hud.sheet-mode > :not(.sheet-flat-toggle), .section-hud:not(.sheet-mode) > .sheet-flat-toggle,
-.sheet-material[hidden] { display: none; }
-@media (max-width: 899px) { .sheet-chip { display: none; } }
-.sheet-chip {
-  margin-left: 10px; padding: 1px 7px; border: 1px solid var(--accent); border-radius: 3px;
-  font: 500 0.62rem var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent);
-}
-.sheet-build .control-row { margin-bottom: 2px; }
-.sheet-material { margin: 0 0 6px; }
-.sheet-custom { grid-template-columns: 4.5rem 1fr auto 1fr auto; align-items: center; gap: 6px; margin-top: 4px; }
-.sheet-num {
-  width: 100%; min-width: 0; padding: 3px 6px; font: 0.75rem var(--font-mono); color: var(--text);
-  background: var(--panel-inset); border: 1px solid var(--line); border-radius: 3px;
-}
-#canvas-host .section-hud { z-index: 2; }
-.sheet-flat {
-  position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column;
-  background: var(--bg); padding: 12px 12px 60px;
-}
-.sheet-flat-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.sheet-flat-tabs { display: flex; gap: 4px; }
-.sheet-tab {
-  font: 500 0.68rem var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-dim);
-  background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 3px 9px; cursor: pointer;
-}
-.sheet-tab[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
-.sheet-flat-legend { display: flex; gap: 12px; margin-left: auto; font: 0.68rem var(--font-mono); color: var(--text-dim); }
-.sheet-legend-item::before {
-  content: ""; display: inline-block; width: 14px; height: 0; margin-right: 5px; vertical-align: middle;
-  border-top: 2px solid var(--c);
-}
-.sheet-flat-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
-.sheet-board { width: 100%; height: 100%; }
-.sheet-board-bg { stroke: rgba(0,0,0,0.25); stroke-width: 0.6; }
-.sheet-part { cursor: pointer; }
-.sheet-part-hit { fill: transparent; stroke: none; pointer-events: fill; }
-.sheet-part-fill { fill: rgba(0,0,0,0.04); stroke: none; pointer-events: none; transition: fill 120ms ease; }
-.sheet-line { pointer-events: none; }
-.sheet-part:hover .sheet-part-fill,
-.sheet-part:focus-visible .sheet-part-fill { fill: color-mix(in srgb, #ffcc44 45%, transparent); }
-.sheet-part:focus { outline: none; }
-.sheet-part--coupon { cursor: help; }
-.sheet-part--printed .sheet-part-fill { fill: ${PLATE_CLIP}; }
-.sheet-part--printed .sheet-line--cut { stroke: #8a4a20; }
-.sheet-part--printed:hover .sheet-part-fill,
-.sheet-part--printed:focus-visible .sheet-part-fill { fill: #ffcc44; }
-.sheet-line { fill: none; stroke-width: 0.45; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.sheet-line--cut { stroke-width: 1.2; }
-.sheet-line--mark { stroke-width: 0.8; opacity: 0.75; }
-.sheet-line--valley, .sheet-line--mountain, .sheet-line--score { stroke-width: 1.1; }
-.sheet-line--mountain { stroke-dasharray: 6 3; }
-.sheet-line--valley { stroke-dasharray: 6 2 1.5 2; }
-.sheet-flat-tip {
-  position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 3px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent); font: 500 0.72rem var(--font-mono); color: var(--accent);
-  pointer-events: none;
-}
-`;
-  document.head.append(style);
 }
