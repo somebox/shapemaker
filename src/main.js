@@ -27,7 +27,7 @@ import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
 import { computeOrientation, followFace } from "./orient.js";
-import { HEAVY_COMPILE_MS, predictedCompileMs } from "./perf.js";
+import { HEAVY_COMPILE_MS, createBadgeQueue, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
 import { csgReady, loadCsg, needsCsg } from "./solid/csg.js";
@@ -478,8 +478,8 @@ function openParsed(parsed) {
   refreshHistoryPayload();
 
   const prevOpenId = openId;
-  // An edit still waiting for the library was the old design's.
-  csgWaiting = null;
+  // An edit still waiting was the old design's.
+  dropWaitingEdits();
   projectName = parsed.project.name || "Untitled";
   openId = ++openCount;
   openedProduction = parsed.project.production ?? null;
@@ -534,10 +534,13 @@ window.addEventListener("popstate", () => {
   const process = restored.openId !== undefined && restored.openId !== openId
     ? restored.job?.process ?? "print"
     : currentProcess();
-  // An edit still waiting for the library belongs to the entry being left.
-  csgWaiting = null;
+  // An edit still waiting belongs to the entry being left.
+  dropWaitingEdits();
   whenCsgReady(restored.draft, () => {
     liveHistoryEdit = false;
+    // The old draft stayed editable if this waited for the library, and an
+    // edit made meanwhile may still be waiting too.
+    dropWaitingEdits();
     draft = restored.draft;
     if (restored.projectName != null) {
       projectName = restored.projectName;
@@ -589,6 +592,18 @@ let csgWaiting = null;
 /** The latest Open; an older one still loading is dropped. */
 let openRequest = 0;
 
+/**
+ * Drop every edit that has not run yet: one waiting for the library, the
+ * ones behind the busy badge, and what the panel still holds of a drag. For
+ * when an Open, a start or a step in history replaces the design they were
+ * made on; they would otherwise land on the new one.
+ */
+function dropWaitingEdits() {
+  csgWaiting = null;
+  badgeQueue.drop();
+  ui.dropPendingEdits();
+}
+
 /** Run edits that wait for the library now, and drop the wait: for leaving Print. */
 function drainCsgWaiting() {
   if (!csgWaiting) return false;
@@ -624,7 +639,10 @@ function applyPatch(patch, commit) {
   schedulePatch(normalized, commit);
 }
 
-/** Run the edit now, or behind the busy badge when it is predicted heavy. */
+/**
+ * Run the edit now, or behind the busy badge: when it is predicted heavy,
+ * or the draft is refused after a slow compile (runsBehindBadge in perf.js).
+ */
 function schedulePatch(normalized, commit) {
   // Predict cost BEFORE the adaptation probe: the probe builds the real next
   // skeleton, which for heavy configs is most of the freeze — the busy badge
@@ -642,7 +660,7 @@ function schedulePatch(normalized, commit) {
       last?.skeleton?.faces?.length ?? 0,
     ) * (reshapes ? 2 : 1);
   const run = () => applyEdit(normalized, commit);
-  if (est > HEAVY_COMPILE_MS) deferBehindBadge(run);
+  if (runsBehindBadge(est, lastCompileMs, draftValid)) badgeQueue.defer(run);
   else run();
 }
 
@@ -702,47 +720,30 @@ function applyEdit(patchIn, commit) {
   draft = { ...draft, ...normalized };
   regenerate({ commit, warnings, reduced });
 }
-/** Last measured valid-compile duration; drives the heavy-config policy. */
+/**
+ * Last measured compile duration; drives the heavy-config policy. A build
+ * sets it; a refusal only raises it (measuredCompileMs in perf.js).
+ */
 let lastCompileMs = 0;
-/** @type {Array<() => void>|null} edits queued behind the busy badge */
-let heavyQueue = null;
+
+/** Feed a finished compile's duration to the heavy-config policy. */
+function noteCompileMs(ms, built) {
+  lastCompileMs = measuredCompileMs(ms, built, lastCompileMs);
+  ui.setHeavy(lastCompileMs > HEAVY_COMPILE_MS);
+  ui.setCompileMs?.(lastCompileMs);
+}
 const busyEl = document.getElementById("busy");
 
 function setBusy(on) {
   if (busyEl) busyEl.hidden = !on;
 }
 
-/**
- * Show the busy badge, let it paint, then run the queued work. Edits that
- * arrive while a launch is pending run in order in the same batch. rAF lands
- * before the paint and the timeout inside launch() lands behind one, so the
- * badge is visible before the blocking work; rAF never fires in hidden
- * tabs, so a plain timeout backstops it.
- */
-function deferBehindBadge(run) {
-  if (heavyQueue) {
-    heavyQueue.push(run);
-    return;
-  }
-  heavyQueue = [run];
-  setBusy(true);
-  let launched = false;
-  const launch = () => {
-    if (launched) return;
-    launched = true;
-    setTimeout(() => {
-      const queue = heavyQueue;
-      heavyQueue = null;
-      try {
-        for (const fn of queue) fn();
-      } finally {
-        setBusy(false);
-      }
-    }, 0);
-  };
-  requestAnimationFrame(launch);
-  setTimeout(launch, 150);
-}
+/** Edits queued behind the busy badge (createBadgeQueue in perf.js). */
+const badgeQueue = createBadgeQueue({
+  setBusy,
+  requestFrame: (fn) => requestAnimationFrame(fn),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+});
 
 /**
  * Run `run` now, or once the mesh library has loaded when `state` cuts. The
@@ -837,6 +838,9 @@ function regenerate({
     return;
   }
   if (!next.validation.ok) {
+    // Most refusals stop before the shell and cost little; one that was
+    // slow all the same makes the next edits wait like a slow build.
+    noteCompileMs(performance.now() - t0, false);
     draftValid = false;
     viewer.setSplitEnabled(false);
     ui.setResult(next, { limits: next.limits ?? limitsForState(draft) ?? lastLimits, invalid: true, warnings });
@@ -847,11 +851,7 @@ function regenerate({
     // Do not write an invalid hash.
     return;
   }
-  // Only valid compiles carry geometry cost; invalid ones return early and
-  // must not clear heavy mode.
-  lastCompileMs = performance.now() - t0;
-  ui.setHeavy(lastCompileMs > HEAVY_COMPILE_MS);
-  ui.setCompileMs?.(lastCompileMs);
+  noteCompileMs(performance.now() - t0, true);
 
   // Do not reframe on jitter/seed-only edits. Reframe on force, first mesh,
   // base change, or size change.

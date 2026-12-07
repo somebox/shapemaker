@@ -178,6 +178,7 @@ export function createDragScheduler({
       lastLiveAt = now();
       commit(p);
     },
+    /** Drop pending live work and commit nothing: its design was replaced. */
     cancel() {
       clearThrottle();
       clearSettle();

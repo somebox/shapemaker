@@ -256,7 +256,14 @@ function createPipeline() {
       return layoutOf(base, state) ?? unit(base, state).skeleton;
     },
 
-    run(state) {
+    /**
+     * @param {object} state
+     * @param {{ store?: boolean }} [opts]  `store: false` builds the shell
+     *   without keeping it, for a trial of a state the user has not asked
+     *   for: the two cached models stay, and building that state later is
+     *   a build with its own cost. A shell already cached is still used.
+     */
+    run(state, { store = true } = {}) {
       const soften = state.soften ?? 0;
       const { skeleton: unitSkeleton, hullKey } = unit(state.base, state);
       // Smooth on a subdivided shape moves its skeleton's corners and
@@ -294,14 +301,14 @@ function createPipeline() {
       };
       const solidKey = JSON.stringify(solidParams);
 
-      return remember(solids, solidKey, () => {
+      const build = () => {
         const R = state.circumdiameterMm / 2;
         const skeleton = scaleSkeleton(unitSkeleton, R);
-        const throughMemory = remember(
-          throughMemories,
-          JSON.stringify({ ...solidParams, soften: undefined }),
-          createThroughMemory,
-        );
+        // (A trial keeps no new Through memory either.)
+        const throughKey = JSON.stringify({ ...solidParams, soften: undefined });
+        const throughMemory = store
+          ? remember(throughMemories, throughKey, createThroughMemory)
+          : throughMemories.get(throughKey) ?? createThroughMemory();
         const shell = (on, more) => buildShell(on, {
           wallMm: state.wallMm,
           borderMm: state.borderMm,
@@ -340,7 +347,8 @@ function createPipeline() {
           // does not hold.
           return facets("facets");
         }
-      });
+      };
+      return store ? remember(solids, solidKey, build) : solids.get(solidKey) ?? build();
     },
 
     clear() {
@@ -370,9 +378,12 @@ export function scaleSkeleton(unit, radius) {
 
 const shared = createPipeline();
 
-/** @param {object} state */
-export function runPipeline(state) {
-  return shared.run(state);
+/**
+ * @param {object} state
+ * @param {{ store?: boolean }} [opts]  see `run`
+ */
+export function runPipeline(state, opts) {
+  return shared.run(state, opts);
 }
 
 /** Normalized unit hull for a base (shared cache). */
