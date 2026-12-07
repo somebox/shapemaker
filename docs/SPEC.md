@@ -991,8 +991,9 @@ are an aesthetic preference when area is similar — they are not a trump
 over a much larger cut. The HUD cut-height slider walks that plane list;
 it is a seam/shape knob, not a second overhang ranking. Ranked planes
 are tried until one seals; both halves are capped and must pass mesh
-invariants. A failed plane or orientation leaves the last sealed preview
-in place.
+invariants, also as their STLs hold them, resting on the cut. A failed
+plane or orientation, ranked or picked on the slider, leaves the last
+sealed preview in place.
 
 ### Export
 

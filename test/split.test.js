@@ -139,6 +139,31 @@ describe("splitMeshAtPlane", () => {
     assert.deepEqual([...b.surface].sort(), [0, 0, 0, 2, 2, 2]);
   });
 
+  it("refuses a plane whose half cannot be written resting on its cut", () => {
+    // A tetrahedron A B D E with its top A B D at z = 0 and E 200 mm
+    // below. Its side A B E is split at 4, 2 nm below the middle of A B.
+    // Cut at z = −100, half A is moved up 100 mm to rest on its cut,
+    // where a float32 step is 7.6 µm: 4 lands on A B, and A B 4 has no
+    // area. The plane fails here, as the slider picks it too, rather than
+    // giving a half whose STL fails.
+    const indices = Uint32Array.from([0, 1, 2, 1, 0, 4, 0, 3, 4, 4, 3, 1, 2, 1, 3, 0, 2, 3]);
+    const at = (surface) => placeMesh({
+      positions: Float64Array.from([0, 0, 0, 2, 0, 0, 1, 2, 0, 1, 0, -200, 1, 0, -2e-9]),
+      indices,
+      faceId: new Uint32Array(6),
+      ...(surface ? { surface } : {}),
+    }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const { matrixA } = halfExportMatrices(-100);
+    // With no surfaces named the flat triangle cannot be repaired.
+    const unnamed = at(null);
+    assert.equal(assertMeshInvariants(unnamed).triangleCount, 6);
+    assert.throws(() => splitMeshAtPlane(unnamed, -100), /degenerate triangle/);
+    // On one surface its edge A B is flipped, and the half is written.
+    const { a } = splitMeshAtPlane(at(new Uint8Array(5)), -100);
+    const stl = writeBinaryStl(a, { matrix: matrixA });
+    assert.equal(new DataView(stl).getUint32(80, true), a.indices.length / 3);
+  });
+
   it("icosidodeca hollow closed (annulus caps)", () => {
     const r = compileFresh({
       base: "icosidodeca",

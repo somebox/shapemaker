@@ -458,7 +458,11 @@ export function findSplitPlane(placedMesh, opts) {
 }
 
 /**
- * Split a placed mesh at z = zMm into upper (A) and lower (B) watertight halves.
+ * Split a placed mesh at z = zMm into upper (A) and lower (B) watertight
+ * halves. Each half is checked as its STL holds it, resting on its cut
+ * ({@link halfExportMatrices}, {@link placeForStl}): this throws where a
+ * half cannot be written so, whether the plane was ranked or picked by
+ * hand.
  * @param {import('./mesh.js').Mesh} placedMesh
  * @param {number} zMm
  * @returns {{ a: import('./mesh.js').Mesh, b: import('./mesh.js').Mesh, planeZ: number, cutArea: number, volumeMm3A: number, volumeMm3B: number }}
@@ -467,6 +471,9 @@ export function splitMeshAtPlane(placedMesh, zMm) {
   const cut = cutMesh(placedMesh, zMm);
   const a = finalizeHalf(cut, "a");
   const b = finalizeHalf(cut, "b");
+  const { matrixA, matrixB } = halfExportMatrices(zMm);
+  placeForStl(a.mesh, matrixA);
+  placeForStl(b.mesh, matrixB);
   return {
     a: a.mesh,
     b: b.mesh,
@@ -611,11 +618,8 @@ export function splitAtOrientation(mesh, skeleton, matrix) {
     for (let i = 0; i < ranked.length; i++) {
       try {
         const { a, b, planeZ, cutArea, volumeMm3A, volumeMm3B } = splitMeshAtPlane(placed, ranked[i].planeZ);
+        // A half that cannot be written resting on its cut fails this plane.
         const { matrixA, matrixB } = halfExportMatrices(planeZ);
-        // Each half as its STL holds it, resting on its cut: a half that
-        // cannot be written so fails this plane.
-        placeForStl(a, matrixA);
-        placeForStl(b, matrixB);
         return {
           a,
           b,
