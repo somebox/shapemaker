@@ -77,7 +77,7 @@ for (const shape of shapes) {
       const b = buildFor(shape, { soften: s, openings, edgeDiv, layout });
       const mesh = b.solid.mesh;
       const { outer, inner } = skinsFor(shape, s, { edgeDiv });
-      const { vk, tk } = classify(mesh, outer, inner);
+      const { vk, tk } = classify(mesh, outer, inner, b.solid.info.field?.rescale ?? 1);
       row.tris = tk.length;
       row.field = b.solid.info.field;
       row.wallSamples = b.solid.info.wall;
@@ -90,7 +90,7 @@ for (const shape of shapes) {
         row.openings = { open: ops.size, plain: plainOps.size, width: least(ops, "width"), border: least(ops, "border"),
           plainWidth: least(plainOps, "width"), plainBorder: least(plainOps, "border") };
         const w = lean ? b : buildFor(shape, { soften: s, openings, edgeDiv, borders: "widen" });
-        const wt = classify(w.solid.mesh, outer, inner).tk;
+        const wt = classify(w.solid.mesh, outer, inner, w.solid.info.field?.rescale ?? 1).tk;
         const wops = openingsOf(w.solid.mesh, wt);
         row.widen = { open: wops.size, width: least(wops, "width"), border: least(wops, "border"),
           widened: w.solid.info.field.widenedFaces, closed: w.solid.info.field.narrowClosedFaces };

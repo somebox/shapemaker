@@ -128,7 +128,10 @@ export function createViewer(container, opts = {}) {
    * Replace geometry and placement.
    * @param {object} mesh
    * @param {object} orientation
-   * @param {{ frame?: boolean, skeleton?: { positions: Float64Array, edges: number[][] }, depth?: string, heightMm?: number }} [opts]
+   * @param {{ frame?: boolean, skeleton?: { positions: Float64Array, edges: number[][] }, edgesAt?: Float64Array, depth?: string, heightMm?: number }} [opts]
+   *   `edgesAt`: where the skeleton's corners are on the print, where that
+   *   is not the skeleton (a print on a form). Edges are picked and lit
+   *   there; their lengths stay the shape's.
    */
   /** Dispose every geometry/material at or below `obj` (Groups included). */
   function disposeObject3D(obj) {
@@ -158,7 +161,7 @@ export function createViewer(container, opts = {}) {
     return verts;
   }
 
-  function setMesh(mesh, orientation, { frame = false, skeleton = null, depth = "hollow", heightMm = null } = {}) {
+  function setMesh(mesh, orientation, { frame = false, skeleton = null, edgesAt = null, depth = "hollow", heightMm = null } = {}) {
     // Defensive: drop any live split preview when the underlying mesh
     // changes, and tell the session adapter so its lock state follows —
     // regenerate() normally disables split first, but this must hold even
@@ -212,11 +215,12 @@ export function createViewer(container, opts = {}) {
       edgeLengths = new Float64Array(skeleton.edges.length);
       const pts = [];
       const pos = skeleton.positions;
+      const at = edgesAt ?? pos;
       for (let e = 0; e < skeleton.edges.length; e++) {
         const [i, j] = skeleton.edges[e];
         const ax = pos[i * 3], ay = pos[i * 3 + 1], az = pos[i * 3 + 2];
         const bx = pos[j * 3], by = pos[j * 3 + 1], bz = pos[j * 3 + 2];
-        pts.push(ax, ay, az, bx, by, bz);
+        pts.push(at[i * 3], at[i * 3 + 1], at[i * 3 + 2], at[j * 3], at[j * 3 + 1], at[j * 3 + 2]);
         edgeLengths[e] = Math.hypot(bx - ax, by - ay, bz - az);
       }
       const eg = new THREE.BufferGeometry();

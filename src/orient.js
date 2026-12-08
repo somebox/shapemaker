@@ -29,21 +29,51 @@ export function computeOrientation(skeleton, faceIndex) {
 /**
  * The resting pose of a printed shell: face `faceIndex` of `rest`, the
  * faces the shell was laid out on, turned down to the bed. Where the shell
- * is where those faces are, that is computeOrientation. Smooth on a
- * subdivided shape lays the shell out on flat faces and then moves it onto
- * a curved form (`layoutOf` in pipeline.js), which can lie well inside
- * them: the pose stays the layout face's, and the shell is put down on its
- * own lowest point (`onForm`, its mesh), not on the layout's.
+ * is where those faces are, that is computeOrientation. Smooth moves the
+ * shell onto a curved form, which can lie well inside those faces (a
+ * spiked one, or a subdivided shape's layout), and whose flat middle an
+ * opening can take away: the pose stays the face's, and the shell is put
+ * down on its own lowest point (`onForm`, its mesh), not on the face.
  *
  * @param {{ positions: Float64Array, faces: number[][] }} rest
  * @param {number} faceIndex
- * @param {{ positions: ArrayLike<number>, positions64?: Float64Array } | null} [onForm]
+ * @param {MeshLike | null} [onForm]
  * @returns {{ faceIndex: number, matrix: Float64Array }}
  */
 export function shellOrientation(rest, faceIndex, onForm = null) {
   const orientation = computeOrientation(rest, faceIndex);
-  if (onForm) orientation.matrix[14] = -lowestZ(orientation.matrix, onForm.positions64 ?? onForm.positions);
+  if (onForm) orientation.matrix = groundOn(orientation.matrix, onForm);
   return orientation;
+}
+
+/**
+ * @typedef {{ positions: ArrayLike<number>, positions64?: Float64Array, indices?: ArrayLike<number> }} MeshLike
+ */
+
+/**
+ * `matrix` (column-major, a placement) moved up or down so the lowest
+ * point of `mesh` that a triangle uses is on the bed: a buffer can keep
+ * points no triangle uses.
+ * @param {ArrayLike<number>} matrix
+ * @param {MeshLike} mesh
+ * @returns {Float64Array}
+ */
+export function groundOn(matrix, mesh) {
+  const M = Float64Array.from(matrix);
+  const P = mesh.positions64 ?? mesh.positions;
+  const I = mesh.indices;
+  let zMin = Infinity;
+  if (I) {
+    for (let k = 0; k < I.length; k++) {
+      const i = I[k] * 3;
+      const zp = M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2];
+      if (zp < zMin) zMin = zp;
+    }
+  } else {
+    zMin = lowestZ(M, P);
+  }
+  M[14] = -zMin;
+  return M;
 }
 
 /**

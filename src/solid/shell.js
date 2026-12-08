@@ -573,7 +573,11 @@ export function buildShell(skeleton, opts) {
         formHeldProud: false,
         formHoldSmooth: null,
         formFallback: null,
-        field: { ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples", wallHeld: built.wall },
+        formCorners: cornersOnto(skeleton.positions, shaper, built.rescale),
+        field: {
+          ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples", wallHeld: built.wall,
+          rescale: built.rescale,
+        },
         volume: inv.volume,
         triangleCount: inv.triangleCount,
         watertight: inv.ok,
@@ -3222,10 +3226,10 @@ export function buildShell(skeleton, opts) {
       // Radius of the form Smooth moved the shell onto (null on the
       // fillet path and when Smooth is off).
       formRadiusMm: shaper ? shaper.radiusMm : null,
-      // A shell laid out on flat faces and moved onto a form: where the
-      // corners of those faces landed on it, in their order (null
-      // elsewhere). The print is placed and marked by these.
-      formCorners: shaper && formSkeleton ? cornersOnto(skeleton.positions, shaper) : null,
+      // A shell moved onto a form: where the corners of the faces it was
+      // laid out on landed on it, in their order (null off the form). The
+      // print is measured and marked by these.
+      formCorners: shaper ? cornersOnto(skeleton.positions, shaper) : null,
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
@@ -3254,14 +3258,14 @@ export function buildShell(skeleton, opts) {
   return solid;
 }
 
-/** Each of `positions` (xyz triples) where it lands on the shaper's outer form. */
-function cornersOnto(positions, shaper) {
+/** Each of `positions` (xyz triples) where it lands on the shaper's outer form, then scaled as the shell was. */
+function cornersOnto(positions, shaper, scale = 1) {
   const out = new Float64Array(positions.length);
   for (let i = 0; i < positions.length; i += 3) {
     const q = shaper.outerPoint([positions[i], positions[i + 1], positions[i + 2]]);
-    out[i] = q[0];
-    out[i + 1] = q[1];
-    out[i + 2] = q[2];
+    out[i] = q[0] * scale;
+    out[i + 1] = q[1] * scale;
+    out[i + 2] = q[2] * scale;
   }
   return out;
 }

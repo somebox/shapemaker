@@ -7,6 +7,7 @@ import { BASES } from "../src/bases.js";
 import { hullToSkeleton } from "../src/hull.js";
 import { faceFrames } from "../src/faceframe.js";
 import { compile } from "../src/compile.js";
+import { shellOrientation } from "../src/orient.js";
 import { clearPipelineCache, hullSkeletonForBase, runPipeline, scaleSkeleton, shellSkeletonForBase } from "../src/pipeline.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
@@ -2276,29 +2277,56 @@ describe("Smooth as a form (subdivided shapes)", () => {
     assert.notEqual(shellSkeletonForBase(held.base, held), hullSkeletonForBase(held.base, held));
   });
 
-  it("puts a shell that lies inside its layout down on the bed, and marks its print risk where it is", () => {
-    // A spiked form lies far inside the flat faces the shell was laid out
-    // on (this one floated 19 mm placed by them), and a ball between the
-    // corners of the faces it rests on (0.27 mm).
-    for (const state of [{ base: "icosahedron", spike: 0.5, subdiv: 1, soften: 60 }, { base: "icosahedron", subdiv: 1, soften: 100 }]) {
+  it("puts a print on Smooth's form down on the bed, measures it, and marks its print risk where it is", () => {
+    // A spiked form lies far inside the faces the shell was laid out on
+    // (these floated 19 and 11.7 mm placed by them), a ball between the
+    // corners of the faces it rests on (0.27 mm), and an opening takes the
+    // flat middle of a convex form's face away (1.1 mm). The radius field
+    // can stand out past them (0.42 mm under the bed).
+    for (const state of [
+      { base: "icosahedron", spike: 0.5, subdiv: 1, soften: 60 }, { base: "icosahedron", subdiv: 1, soften: 100 },
+      { base: "icosahedron", spike: 0.5, soften: 60 }, { base: "icosahedron", spike: 2, soften: 40, depth: "solid", openings: false },
+      { base: "cube", soften: 60 }, { base: "icosahedron", spike: 2, soften: 40, smoothEngine: "field" },
+    ]) {
       const r = compile(state);
       const label = JSON.stringify(state);
       assert.ok(r.validation.ok, label);
       const M = r.orientation.matrix;
-      const lowest = (P) => {
-        let low = Infinity;
-        for (let i = 0; i < P.length; i += 3) low = Math.min(low, M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]);
-        return low;
+      const heights = (P) => {
+        let low = Infinity, top = -Infinity;
+        for (let i = 0; i < P.length; i += 3) {
+          const z = M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14];
+          low = Math.min(low, z);
+          top = Math.max(top, z);
+        }
+        return [low, top];
       };
-      assert.ok(Math.abs(lowest(r.mesh.positions64)) < 1e-9, `${label}: lowest point at ${lowest(r.mesh.positions64)}`);
-      // The corners the risk is read at and drawn on are the shell's, on
-      // the form: none under the bed, and the height is the shell's.
-      assert.ok(lowest(r.printSkeleton.positions) > -1e-6, label);
-      let top = -Infinity;
-      const P = r.mesh.positions64;
-      for (let i = 0; i < P.length; i += 3) top = Math.max(top, M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]);
-      assert.ok(r.metrics.heightMm <= top + 1e-6 && r.metrics.heightMm > 0.9 * top, `${label}: height ${r.metrics.heightMm} of ${top}`);
+      const [low, top] = heights(r.mesh.positions64);
+      assert.ok(Math.abs(low) < 1e-9, `${label}: lowest point at ${low}`);
+      // Its size is the mesh's, and the corners the risk is read at and
+      // drawn on are the print's, on the form: none under the bed.
+      assert.ok(Math.abs(r.metrics.heightMm - top) < 1e-9, `${label}: height ${r.metrics.heightMm} of ${top}`);
+      assert.ok(heights(r.printSkeleton.positions)[0] > -1e-6, label);
     }
+    // Smooth 0 rests on its skeleton as ever.
+    const plain = compile({ base: "cube" });
+    assert.equal(plain.printSkeleton, plain.skeleton);
+  });
+
+  it("sets a print down on the points its triangles use", () => {
+    // A buffer can keep a point no triangle uses; one under the print does not lift it.
+    const r = compile({ base: "cube", soften: 60 });
+    const P = r.mesh.positions64;
+    const a = shellOrientation(r.restSkeleton, r.state.faceIndex, r.mesh).matrix;
+    const z = (x, y, w) => a[2] * x + a[6] * y + a[10] * w + a[14];
+    let at = 0;
+    for (let i = 3; i < P.length; i += 3) if (z(P[i], P[i + 1], P[i + 2]) < z(P[at], P[at + 1], P[at + 2])) at = i;
+    const extra = [P[at] * 3, P[at + 1] * 3, P[at + 2] * 3];
+    assert.ok(z(...extra) < -10, "this test needs a point under the print");
+    const low = Float64Array.from([...P, ...extra]);
+    const padded = { positions64: low, positions: Float32Array.from(low), indices: r.mesh.indices };
+    const b = shellOrientation(r.restSkeleton, r.state.faceIndex, padded).matrix;
+    assert.deepEqual(b, a);
   });
 
   it("says which way the outer skin faces", () => {

@@ -71,20 +71,23 @@ onward every release gets a full entry here, and breaking changes to the
   still fit and the status says which: the shape stops changing there (a
   cube with the default border holds at 87%), and Smooth moved further past
   it is answered from the shell already built. Shapes spiked on some faces
-  and dimpled on others keep the fillet.
+  and dimpled on others keep the fillet. A print on the form is turned as
+  its resting face asks and set down on its own lowest point (the form can
+  lie inside that face, and an opening takes its flat middle away); its
+  size is the mesh's, and its print-risk marks and edges are where its
+  corners lie on the form. Split cuts it in the middle of that height.
 
 - **Smooth curves the print of a subdivided shape too.** With Subdivide
   Once or Twice, Smooth moved the corners and left flat facets between them.
   A print now lies on the same form as with Subdivide None, with the
   sub-faces' borders and openings on it: an icosahedron cut twice is a ball
   at Smooth 100, not a faceted one. Straight sides run down the form's own
-  normal at each opening. The print is turned as its resting face asks and
-  set down on its own lowest point, and its size and print-risk marks are
-  read where its corners lie on the form. The shape itself has not
-  changed: sheets are cut from the faceted skeleton as before, and face
-  numbers, saved designs and links keep their meaning. Through sides on a
-  subdivided shape keep the flat facets, and the status says so. Such a
-  print has about three times the triangles it had.
+  normal at each opening. It rests, and is measured, on its form as above.
+  The shape itself has not changed: sheets are cut from the faceted
+  skeleton as before, and face numbers, saved designs and links keep their
+  meaning. Through sides on a subdivided shape keep the flat facets, and
+  the status says so. Such a print has about three times the triangles it
+  had.
 
 - **Subdivide moves to Openings**, after Fillet, since it mostly sets how
   many openings there are. Pattern goes with it and is now **Split**

@@ -6,7 +6,7 @@
  * lower. Export helpers flip both cut-face-down.
  */
 
-import { transformPoint, orientationForDirection } from "./orient.js";
+import { groundOn, transformPoint, orientationForDirection } from "./orient.js";
 import { toFaceFrame } from "./faceframe.js";
 import { toMesh, assertMeshInvariants } from "./mesh.js";
 import { triangulateRegions, shoelace, segmentsCross } from "./geom/capfill.js";
@@ -595,12 +595,26 @@ function accumulateOverhang(pos, idx) {
  */
 export function splitAtOrientation(mesh, skeleton, matrix) {
   try {
-    const placed = placeMesh(mesh, matrix);
+    let placed = placeMesh(mesh, matrix);
     let zLo = Infinity, zHi = -Infinity;
-    const p = placed.positions64;
+    let p = placed.positions64;
     for (let i = 2; i < p.length; i += 3) {
       if (p[i] < zLo) zLo = p[i];
       if (p[i] > zHi) zHi = p[i];
+    }
+    // A pose found on the skeleton puts its corners on the bed. A print on
+    // Smooth's form can lie off them, above or below: it is put down on its
+    // own lowest point, where the plane band below starts.
+    if (Math.abs(zLo) > 1e-6) {
+      matrix = groundOn(matrix, mesh);
+      placed = placeMesh(mesh, matrix);
+      p = placed.positions64;
+      zLo = Infinity;
+      zHi = -Infinity;
+      for (let i = 2; i < p.length; i += 3) {
+        if (p[i] < zLo) zLo = p[i];
+        if (p[i] > zHi) zHi = p[i];
+      }
     }
     const heightMm = zHi - zLo;
     const ranked = rankSplitPlanes(placed, {

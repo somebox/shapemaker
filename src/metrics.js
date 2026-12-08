@@ -32,16 +32,19 @@ const BED_EPS_MM = 0.01;
  * @param {{ positions: Float64Array, faces: number[][], edges: number[][] }} args.skeleton
  * @param {{ positions: Float64Array, faces: number[][], edges: number[][] }} [args.printed]
  *   where the print's corners are, where that is not the skeleton (a shell
- *   moved onto a form): its extents and print risk are read there
+ *   moved onto a form): its print risk is read there
+ * @param {{ positions: ArrayLike<number>, positions64?: Float64Array, indices: ArrayLike<number> }} [args.printedMesh]
+ *   the print itself, where its size is not the skeleton's (on a form):
+ *   its box and height are read from it
  * @param {{ triangleCount: number, volume: number, wall: {min: number|null, max: number|null}, borderMm: object }} args.info
  * @param {{ matrix: Float64Array }} args.orientation
  * @param {boolean} args.watertight
  * @param {{ wallMmMax: number|null, borderMmMax: number|null, filletMmMax: number|null, roundingMmMax?: number|null }} [args.limits]
  */
-export function computeMetrics({ skeleton, printed = skeleton, info, orientation, watertight, limits }) {
+export function computeMetrics({ skeleton, printed = skeleton, printedMesh = null, info, orientation, watertight, limits }) {
   const edgeStats = edgeLengthStats(skeleton);
   const placed = placePositions(printed.positions, orientation.matrix);
-  const bbox = placedBBox(placed);
+  const bbox = printedMesh ? placedMeshBBox(printedMesh, orientation.matrix) : placedBBox(placed);
   const flat = flatEdgeScan(printed.edges, placed);
 
   return {
@@ -171,6 +174,26 @@ function edgeLengthStats(skeleton) {
     sum += L;
   }
   return { min, mean: sum / edges.length, max };
+}
+
+/** The box of the points of `mesh` that its triangles use, placed by `M` (column-major). */
+function placedMeshBBox(mesh, M) {
+  const P = mesh.positions64 ?? mesh.positions;
+  const I = mesh.indices;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < I.length; k++) {
+    const i = I[k] * 3;
+    const x = P[i], y = P[i + 1], z = P[i + 2];
+    for (let c = 0; c < 3; c++) {
+      const v = M[c] * x + M[4 + c] * y + M[8 + c] * z + M[12 + c];
+      if (v < lo[c]) lo[c] = v;
+      if (v > hi[c]) hi[c] = v;
+    }
+  }
+  return {
+    bbox: { min: lo, max: hi },
+    extents: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]],
+  };
 }
 
 function placedBBox(placed) {

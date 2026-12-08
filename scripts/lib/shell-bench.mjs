@@ -53,18 +53,19 @@ export function skinsFor(shape, soften, { edgeDiv = 10, wallMm = WALL_MM } = {})
  * fieldshell.js's holdWall) or 2 (between them: a rim roundover), by its
  * radius against the skins along its ray;
  * each triangle as 0 or 1 when all its corners are on that skin, else 2 (a
- * rim).
+ * rim). `scale`: what the shell was scaled by once laid on the skins
+ * (`info.field.rescale`), which the skins are scaled by too.
  */
-export function classify(mesh, outer, inner) {
+export function classify(mesh, outer, inner, scale = 1) {
   const P = mesh.positions64;
   const V = P.length / 3, T = mesh.indices.length / 3;
   const vk = new Uint8Array(V);
   for (let i = 0; i < V; i++) {
     const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
     const l = Math.hypot(x, y, z);
-    const ro = outer.exit(x / l, y / l, z / l);
+    const ro = scale * outer.exit(x / l, y / l, z / l);
     if (Math.abs(ro - l) < 1e-7 * ro) { vk[i] = 0; continue; }
-    const ri = inner ? inner.exit(x / l, y / l, z / l) : -1;
+    const ri = inner ? scale * inner.exit(x / l, y / l, z / l) : -1;
     vk[i] = inner && l < ri + 1e-7 * ro ? 1 : 2;
   }
   const tk = new Uint8Array(T);

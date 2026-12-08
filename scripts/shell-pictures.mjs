@@ -68,7 +68,7 @@ function shellOf(shape, soften, engine, { edgeDiv = 10, openings = true, borders
   if (soften === 0) tk = classifyPlain(mesh, faceFrames(b.layout ?? b.skeleton)).tk;
   else if (engine === "field") {
     const { outer, inner } = skinsFor(shape, soften, { edgeDiv });
-    tk = classify(mesh, outer, inner).tk;
+    tk = classify(mesh, outer, inner, b.solid.info.field?.rescale ?? 1).tk;
   } else {
     const exit = todayForm(shape, soften / 100);
     tk = exit && !b.solid.info.formFallback ? classifyForm(mesh, exit).tk : new Uint8Array(mesh.indices.length / 3);

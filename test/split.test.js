@@ -118,6 +118,22 @@ describe("splitMeshAtPlane", () => {
     assert.ok(volumeOf(split.b) > 0);
   });
 
+  it("cuts a print on Smooth's form in the middle of its own height, set down on its lowest point", () => {
+    // A pose found on the skeleton puts its corners on the bed; this spiked
+    // form lies well inside them, and would be cut below its middle.
+    const r = compileFresh({ base: "icosahedron", spike: 2, soften: 40 });
+    assert.ok(r.validation.ok);
+    const rank = rankSplitOrientations(r.skeleton, { mesh: r.mesh, canonicalMatrix: r.orientation.matrix });
+    const { matrix } = rank.find((o) => o.kind === "face");
+    assert.ok(heightOf(placeMesh(r.mesh, matrix)).lo > 1, "this test needs a pose that lifts the print");
+    const split = splitAtOrientation(r.mesh, r.skeleton, matrix);
+    assert.ok(split, "a ranked plane seals");
+    const { lo, heightMm } = heightOf(placeMesh(r.mesh, split.matrix));
+    assert.ok(Math.abs(lo) < 1e-9, `lowest point at ${lo}`);
+    assert.ok(Math.abs(split.heightMm - heightMm) < 1e-9);
+    assert.ok(split.planeZ >= 0.35 * heightMm - 1e-6 && split.planeZ <= 0.65 * heightMm + 1e-6, `plane ${split.planeZ} of ${heightMm}`);
+  });
+
   it("icosidodeca hollow closed (annulus caps)", () => {
     const r = compileFresh({
       base: "icosidodeca",

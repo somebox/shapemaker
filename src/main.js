@@ -878,8 +878,8 @@ function regenerate({
     // (The faces the shell rests on: `restSkeleton` in compile.js.)
     const mapped = followFace(last.restSkeleton ?? last.skeleton, last.state.faceIndex, next.restSkeleton ?? next.skeleton);
     if (mapped !== next.state.faceIndex) {
-      // (As compile places it: a shell moved off its layout rests on its form.)
-      const onForm = next.restSkeleton && next.restSkeleton !== next.skeleton ? next.mesh : null;
+      // (As compile places it: a print on a form rests on its mesh.)
+      const onForm = next.printSkeleton && next.printSkeleton !== next.skeleton ? next.mesh : null;
       const orientation = shellOrientation(next.restSkeleton ?? next.skeleton, mapped, onForm);
       // Limits and orientation-dependent metrics deliberately stay from compile.
       stable = {
@@ -905,6 +905,8 @@ function regenerate({
   viewer.setMesh(stable.mesh, stable.orientation, {
     frame: shouldFrame,
     skeleton: stable.skeleton,
+    // (Picked and lit where they are on the print: compile.js.)
+    edgesAt: stable.printSkeleton?.positions,
     depth: stable.state.depth,
     heightMm: h,
   });

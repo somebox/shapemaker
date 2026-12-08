@@ -613,9 +613,10 @@ export function fieldShell(skeleton, frames, shaper, opts) {
   // is a point of none.)
   let most = 0;
   for (const i of tris) most = Math.max(most, Math.hypot(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]));
+  let rescale = 1;
   if (most > shaper.outer.rMax) {
-    const k = shaper.outer.rMax / most;
-    for (let j = 0; j < positions.length; j++) positions[j] *= k;
+    rescale = shaper.outer.rMax / most;
+    for (let j = 0; j < positions.length; j++) positions[j] *= rescale;
   }
   const wall = hollow ? holdWall(positions, P, tris, wallMm) : null;
   const indices = [];
@@ -652,6 +653,8 @@ export function fieldShell(skeleton, frames, shaper, opts) {
     sampleOf,
     /** The wall from the inner skin's vertices to the outer skin's triangles, as built (`holdWall`). */
     wall,
+    /** What the shell was scaled by after it was laid on the skins (1: not at all). */
+    rescale,
   };
 }
 
