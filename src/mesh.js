@@ -284,8 +284,11 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
  * there. A mesh that names no surfaces is not repaired, for the same
  * reason. The result must pass the mesh check, or this throws, also where
  * no triangle loses its area: a wall thinner than a float32 step has its
- * two surfaces on one set of points there, and no volume. A mesh where no
- * triangle loses its area comes back moved and otherwise as it is.
+ * two surfaces on one set of points there, and no volume. Where only some
+ * of the walls are that thin the solid still has volume, so where placing
+ * brings the inner surface within a float32 step of the outer one
+ * ({@link assertSurfacesApart}) this throws too. A mesh where no triangle
+ * loses its area comes back moved and otherwise as it is.
  * @param {{ positions: ArrayLike<number>, indices: Uint32Array, faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
  * @param {ArrayLike<number>|null} [matrix]  column-major 4×4
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceId?: Uint32Array, collapsed: number, flipped?: number }}
@@ -310,6 +313,7 @@ export function placeForStl(mesh, matrix = null) {
   const F0 = new Float32Array(placed);
   if (!losesArea(F0, indices)) {
     assertMeshInvariants({ positions: F0, indices });
+    if (mesh.surface) assertSurfacesApart(F0, placed, indices, mesh.surface);
     return { positions: placed, indices, faceId: mesh.faceId, collapsed: 0 };
   }
   const faceId = mesh.faceId ?? new Uint32Array(indices.length / 3);
@@ -323,6 +327,7 @@ export function placeForStl(mesh, matrix = null) {
   const F = new Float32Array(out.positions);
   if (losesArea(F, tris)) ({ indices: tris, faceId: ids, flipped } = flipCaps(F, tris, ids, out.group));
   assertMeshInvariants(toMesh(out.positions, tris, ids));
+  assertSurfacesApart(F, out.positions, tris, out.group);
   return {
     positions: out.positions,
     indices: tris,
@@ -330,6 +335,323 @@ export function placeForStl(mesh, matrix = null) {
     collapsed: out.collapsed,
     flipped,
   };
+}
+
+/** Triangles under each leaf of the trees {@link assertSurfacesApart} builds. */
+const APART_LEAF = 8;
+
+/**
+ * Refuse a placed mesh where rounding to float32 brings its inner surface
+ * within a float32 step of its outer one. It can put the inner face of a
+ * wall thinner than a step on the outer face, or through it, and the solid
+ * still has volume where its other walls are whole: the mesh check
+ * passes, and the STL has a wall with no thickness there. Only triangles
+ * with all three corners on one surface are measured (`surface` 0 outer,
+ * 1 inner): one through the wall, at a rim or on a cut, meets both. The
+ * step is the one at the mesh's largest coordinate, 7.6 nm at 100 mm from
+ * the origin. Two triangles that already touch or cross as built, before
+ * the rounding (a fold that Smooth leaves, which the build warns of), are
+ * not placing's doing and are left as they are.
+ *
+ * Each surface's triangles get a tree of boxes ({@link boxTree}), and the
+ * two trees are walked together: only triangles under two boxes within a
+ * step of each other are measured.
+ * @param {Float32Array} F  positions as the STL holds them
+ * @param {Float64Array} P  the same points placed but not rounded, as built
+ * @param {Uint32Array} indices
+ * @param {ArrayLike<number>} surface  per point
+ */
+function assertSurfacesApart(F, P, indices, surface) {
+  const nT = indices.length / 3;
+  // 0 outer, 1 inner, 2 neither.
+  const kind = new Uint8Array(nT);
+  let nIn = 0, nOut = 0;
+  for (let t = 0; t < nT; t++) {
+    const s = surface[indices[t * 3]];
+    const k = s <= 1 && s === surface[indices[t * 3 + 1]] && s === surface[indices[t * 3 + 2]] ? s : 2;
+    kind[t] = k;
+    if (k === 1) nIn++;
+    else if (k === 0) nOut++;
+  }
+  if (!nIn || !nOut) return;
+
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < F.length; i += 3) {
+    for (let d = 0; d < 3; d++) {
+      if (F[i + d] < lo[d]) lo[d] = F[i + d];
+      if (F[i + d] > hi[d]) hi[d] = F[i + d];
+    }
+  }
+  const big = Math.max(-lo[0], -lo[1], -lo[2], hi[0], hi[1], hi[2]);
+  const gap = big > 0 ? 2 ** (Math.floor(Math.log2(big)) - 23) : 0;
+
+  const O = boxTree(F, indices, kind, 0, nOut, lo, hi);
+  const I = boxTree(F, indices, kind, 1, nIn, lo, hi);
+  const normals = { outer: new Float64Array(APART_LEAF * 4), inner: new Float64Array(APART_LEAF * 4), leaf: 0 };
+  // Pairs of nodes, the outer one first. Of two that are near, the one
+  // over more triangles is opened.
+  const stack = new Int32Array(512);
+  let top = 0;
+  stack[top++] = 1;
+  stack[top++] = 1;
+  while (top) {
+    const i = stack[--top], o = stack[--top];
+    if (boxesApart(O.box, o * 6, I.box, i * 6, gap)) continue;
+    const oLeaf = o >= O.size, iLeaf = i >= I.size;
+    if (!oLeaf && (iLeaf || O.size >> (31 - Math.clz32(o)) >= I.size >> (31 - Math.clz32(i)))) {
+      stack[top++] = 2 * o; stack[top++] = i;
+      stack[top++] = 2 * o + 1; stack[top++] = i;
+    } else if (!iLeaf) {
+      stack[top++] = o; stack[top++] = 2 * i;
+      stack[top++] = o; stack[top++] = 2 * i + 1;
+    } else {
+      leavesApart(F, P, indices, O, o, I, i, gap, normals);
+    }
+  }
+}
+
+/**
+ * Measure the triangles under leaf o of the outer tree and leaf i of the
+ * inner one, and throw at the first two within `gap` on F that did not
+ * touch on P (to a millionth of `gap`). A triangle's normal
+ * and its length are found once a pair needs them, into `normals` (the
+ * walk meets one outer leaf with many inner ones in turn, so the outer
+ * leaf's are kept).
+ */
+function leavesApart(F, P, indices, O, o, I, i, gap, normals) {
+  const { outer, inner } = normals;
+  const k0 = (o - O.size) * APART_LEAF, kEnd = Math.min(O.order.length, k0 + APART_LEAF);
+  const j0 = (i - I.size) * APART_LEAF, jEnd = Math.min(I.order.length, j0 + APART_LEAF);
+  if (normals.leaf !== o) {
+    outer.fill(NaN);
+    normals.leaf = o;
+  }
+  inner.fill(NaN);
+  for (let k = k0; k < kEnd; k++) {
+    if (boxesApart(O.tri, k * 6, I.box, i * 6, gap)) continue;
+    const t = O.order[k], s = (k - k0) * 4;
+    for (let j = j0; j < jEnd; j++) {
+      if (boxesApart(O.tri, k * 6, I.tri, j * 6, gap)) continue;
+      const u = I.order[j], r = (j - j0) * 4;
+      if (Number.isNaN(outer[s + 3])) normalInto(F, indices, t, outer, s);
+      if (clearOfPlane(F, indices, t, outer, s, u, gap)) continue;
+      if (Number.isNaN(inner[r + 3])) normalInto(F, indices, u, inner, r);
+      if (clearOfPlane(F, indices, u, inner, r, t, gap)) continue;
+      const A = [0, 1, 2].map((e) => indices[t * 3 + e] * 3), B = [0, 1, 2].map((e) => indices[u * 3 + e] * 3);
+      if (trianglesWithin(F, A, B, gap) && !trianglesWithin(P, A, B, gap * 2 ** -20)) {
+        throw new Error(
+          `placing brings the inner surface within a float32 step (${(gap * 1e6).toPrecision(2)} nm) ` +
+          `of the outer one at triangles ${u} and ${t}: a wall too thin for the STL to hold there`,
+        );
+      }
+    }
+  }
+}
+
+/** Triangle t's normal and its length into out at s. */
+function normalInto(F, indices, t, out, s) {
+  const a = indices[t * 3] * 3, b = indices[t * 3 + 1] * 3, c = indices[t * 3 + 2] * 3;
+  const e1x = F[b] - F[a], e1y = F[b + 1] - F[a + 1], e1z = F[b + 2] - F[a + 2];
+  const e2x = F[c] - F[a], e2y = F[c + 1] - F[a + 1], e2z = F[c + 2] - F[a + 2];
+  const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+  out[s] = nx;
+  out[s + 1] = ny;
+  out[s + 2] = nz;
+  out[s + 3] = Math.sqrt(nx * nx + ny * ny + nz * nz);
+}
+
+/** Whether boxes P at i and Q at j (low x y z, high x y z) are more than `gap` apart along an axis. */
+function boxesApart(P, i, Q, j, gap) {
+  return P[i] > Q[j + 3] + gap || P[i + 3] < Q[j] - gap
+    || P[i + 1] > Q[j + 4] + gap || P[i + 4] < Q[j + 1] - gap
+    || P[i + 2] > Q[j + 5] + gap || P[i + 5] < Q[j + 2] - gap;
+}
+
+/**
+ * Whether every corner of triangle u is more than `gap` to one side of the
+ * plane of triangle t, whose normal and its length are in N at s.
+ */
+function clearOfPlane(F, indices, t, N, s, u, gap) {
+  const a = indices[t * 3] * 3;
+  const nx = N[s], ny = N[s + 1], nz = N[s + 2], lim = gap * N[s + 3];
+  let above = 0, below = 0;
+  for (let e = 0; e < 3; e++) {
+    const p = indices[u * 3 + e] * 3;
+    const h = (F[p] - F[a]) * nx + (F[p + 1] - F[a + 1]) * ny + (F[p + 2] - F[a + 2]) * nz;
+    if (h > lim) above++;
+    else if (h < -lim) below++;
+  }
+  return above === 3 || below === 3;
+}
+
+/**
+ * A tree of boxes over the `n` triangles of one kind: the triangles sorted
+ * along a Morton curve through their centres (10 bits an axis, in the box
+ * lo–hi), {@link APART_LEAF} of them under each leaf, and each one's own
+ * box kept in that order (`tri`). A complete binary tree: node 1 the root,
+ * node m's children 2m and 2m + 1, leaf l at size + l. A box (low x y z,
+ * high x y z) holds float32 positions, so a Float32Array keeps it exactly;
+ * a leaf past the last triangle has an empty box, which nothing comes
+ * near.
+ * @returns {{ order: Uint32Array, box: Float32Array, tri: Float32Array, size: number }}
+ */
+function boxTree(F, indices, kind, want, n, lo, hi) {
+  let order = new Uint32Array(n), code = new Uint32Array(n);
+  const spread = (v) => {
+    v = (v | (v << 16)) & 0x030000ff;
+    v = (v | (v << 8)) & 0x0300f00f;
+    v = (v | (v << 4)) & 0x030c30c3;
+    return (v | (v << 2)) & 0x09249249;
+  };
+  const scale = [0, 1, 2].map((d) => 1024 / (hi[d] - lo[d] || 1));
+  for (let t = 0, k = 0; k < n; t++) {
+    if (kind[t] !== want) continue;
+    const a = indices[t * 3] * 3, b = indices[t * 3 + 1] * 3, c = indices[t * 3 + 2] * 3;
+    let m = 0;
+    for (let d = 0; d < 3; d++) {
+      const x = Math.floor(((F[a + d] + F[b + d] + F[c + d]) / 3 - lo[d]) * scale[d]);
+      m |= spread(x < 0 ? 0 : x > 1023 ? 1023 : x) << d;
+    }
+    order[k] = t;
+    code[k++] = m;
+  }
+  // A radix sort, 15 bits a pass.
+  let orderTo = new Uint32Array(n), codeTo = new Uint32Array(n);
+  const count = new Uint32Array(32769);
+  for (let shift = 0; shift < 30; shift += 15) {
+    count.fill(0);
+    for (let k = 0; k < n; k++) count[((code[k] >>> shift) & 32767) + 1]++;
+    for (let v = 0; v < 32768; v++) count[v + 1] += count[v];
+    for (let k = 0; k < n; k++) {
+      const at = count[(code[k] >>> shift) & 32767]++;
+      orderTo[at] = order[k];
+      codeTo[at] = code[k];
+    }
+    [order, orderTo] = [orderTo, order];
+    [code, codeTo] = [codeTo, code];
+  }
+
+  const tri = new Float32Array(n * 6);
+  for (let k = 0; k < n; k++) {
+    const t = order[k] * 3, a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+    for (let d = 0; d < 3; d++) {
+      const x = F[a + d], y = F[b + d], z = F[c + d];
+      tri[k * 6 + d] = x < y ? (x < z ? x : z) : (y < z ? y : z);
+      tri[k * 6 + 3 + d] = x > y ? (x > z ? x : z) : (y > z ? y : z);
+    }
+  }
+  const leaves = Math.ceil(n / APART_LEAF);
+  let size = 1;
+  while (size < leaves) size *= 2;
+  const box = new Float32Array(2 * size * 6);
+  for (let l = 0; l < size; l++) {
+    const nb = (size + l) * 6;
+    box.fill(Infinity, nb, nb + 3);
+    box.fill(-Infinity, nb + 3, nb + 6);
+    for (let k = l * APART_LEAF, end = Math.min(n, k + APART_LEAF); k < end; k++) {
+      for (let d = 0; d < 3; d++) {
+        if (tri[k * 6 + d] < box[nb + d]) box[nb + d] = tri[k * 6 + d];
+        if (tri[k * 6 + 3 + d] > box[nb + 3 + d]) box[nb + 3 + d] = tri[k * 6 + 3 + d];
+      }
+    }
+  }
+  for (let m = size - 1; m >= 1; m--) {
+    const nb = m * 6, l = 2 * m * 6, r = l + 6;
+    for (let d = 0; d < 3; d++) {
+      box[nb + d] = Math.min(box[l + d], box[r + d]);
+      box[nb + 3 + d] = Math.max(box[l + 3 + d], box[r + 3 + d]);
+    }
+  }
+  return { order, box, tri, size };
+}
+
+const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+/** p + s·d */
+const along = (p, d, s) => [p[0] + d[0] * s, p[1] + d[1] * s, p[2] + d[2] * s];
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+
+/**
+ * Whether two triangles come within `gap` of each other: an edge of one
+ * passes through the other, or a corner of one is that near the other, or
+ * an edge of each is (the nearest points of two triangles apart are one
+ * of those).
+ * @param {ArrayLike<number>} F
+ * @param {number[]} A  three offsets into F
+ * @param {number[]} B  three offsets into F
+ * @param {number} gap
+ */
+function trianglesWithin(F, A, B, gap) {
+  const S = A.map((i) => [F[i], F[i + 1], F[i + 2]]);
+  const T = B.map((i) => [F[i], F[i + 1], F[i + 2]]);
+  const g2 = gap * gap;
+  for (let e = 0; e < 3; e++) {
+    if (segmentThrough(S[e], S[(e + 1) % 3], T) || segmentThrough(T[e], T[(e + 1) % 3], S)) return true;
+    if (pointTriangle2(S[e], T) < g2 || pointTriangle2(T[e], S) < g2) return true;
+    for (let f = 0; f < 3; f++) {
+      if (segmentSegment2(S[e], S[(e + 1) % 3], T[f], T[(f + 1) % 3]) < g2) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether segment p q meets triangle (a b c) where it crosses the triangle's plane. */
+function segmentThrough(p, q, [a, b, c]) {
+  const n = cross(sub(b, a), sub(c, a));
+  const sp = dot(sub(p, a), n), sq = dot(sub(q, a), n);
+  if ((sp > 0 && sq > 0) || (sp < 0 && sq < 0) || sp === sq) return false;
+  const x = along(p, sub(q, p), sp / (sp - sq));
+  return dot(cross(sub(b, a), sub(x, a)), n) >= 0
+    && dot(cross(sub(c, b), sub(x, b)), n) >= 0
+    && dot(cross(sub(a, c), sub(x, c)), n) >= 0;
+}
+
+/** Squared distance from p to triangle (a b c) (Ericson, Real-Time Collision Detection, 5.1.5). */
+function pointTriangle2(p, [a, b, c]) {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return dot(ap, ap);
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return dot(bp, bp);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const x = sub(p, along(a, ab, d1 / (d1 - d3)));
+    return dot(x, x);
+  }
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return dot(cp, cp);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const x = sub(p, along(a, ac, d2 / (d2 - d6)));
+    return dot(x, x);
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const x = sub(p, along(b, sub(c, b), (d4 - d3) / (d4 - d3 + d5 - d6)));
+    return dot(x, x);
+  }
+  // Over the face: the height above its plane.
+  const n = cross(ab, ac), h = dot(ap, n);
+  return (h * h) / dot(n, n);
+}
+
+/** Squared distance between segments p1 q1 and p2 q2 (Ericson, 5.1.9). */
+function segmentSegment2(p1, q1, p2, q2) {
+  const d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2);
+  const a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2);
+  const denom = a * e - b * b;
+  let s = denom > 0 ? clamp01((b * f - c * e) / denom) : 0;
+  let t = (b * s + f) / e;
+  if (t < 0) {
+    t = 0;
+    s = clamp01(-c / a);
+  } else if (t > 1) {
+    t = 1;
+    s = clamp01((b - c) / a);
+  }
+  const x = sub(along(p1, d1, s), along(p2, d2, t));
+  return dot(x, x);
 }
 
 /**

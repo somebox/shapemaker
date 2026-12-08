@@ -194,7 +194,7 @@ describe("Stage-2 rounding does not fold through itself", () => {
 });
 
 describe("edges float32 cannot hold", () => {
-  // A tetrahedron whose edge 1–3 is split at vertex 4, a nanometre from 3:
+  // A tetrahedron whose edge 1–3 is split at vertex 4, a picometre from 3:
   // closed, but its two triangles on edge 4–3 have no area in float32.
   const positions = Float64Array.from([
     0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10,
@@ -266,7 +266,7 @@ describe("edges float32 cannot hold", () => {
 
   it("stay where collapsing them would leave a triangle wound both ways", () => {
     // The tetrahedron above, with a tetrahedral cavity whose edge 4–5 is
-    // a nanometre long. The edge meets the link condition (its ends share
+    // a picometre long. The edge meets the link condition (its ends share
     // only 6 and 7), but collapsed it left the cavity's other two
     // triangles on the same three corners, facing opposite ways: a sheet
     // with no thickness, which the mesh check passed.
@@ -320,9 +320,9 @@ describe("edges float32 cannot hold", () => {
 
   // Placing a shape on its face turns and moves it, and the STL rounds it to
   // float32 again: ends a float32 step apart where the mesh was checked can
-  // be one point in the file. Here the tetrahedron's vertex 4 is 2 µm from
+  // be one point in the file. Here the tetrahedron's vertex 4 is 2 nm from
   // 3 along x, where x is 0 and a float32 step is far finer; moved 100 mm
-  // along each axis, where a step is 7.6 µm, they are one point.
+  // along each axis, where a step is 7.6 nm, they are one point.
   const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
   const near = Float64Array.from([...positions.slice(0, 12), 2e-6, 0, 10]);
 
@@ -353,8 +353,8 @@ describe("edges float32 cannot hold", () => {
   });
 
   it("that placing lays a corner on are flipped", () => {
-    // A tetrahedron A B D E whose face A B E is split at 4, a nanometre
-    // off the middle of A B towards E: a flat triangle A B 4 and two
+    // A tetrahedron A B D E whose face A B E is split at 4, two
+    // picometres off the middle of A B towards E: a flat triangle A B 4 and two
     // halves. Placed 100 mm along each axis, 4 is on A B in float32 and
     // A B 4 has no area. The base A D B beside that edge is split at 4
     // instead, and A B 4 goes; the surface is where it was.
@@ -374,7 +374,7 @@ describe("edges float32 cannot hold", () => {
   });
 
   it("that placing brings to one point and cannot go refuse the STL", () => {
-    // The cavity above with its edge 4–5 2 µm long, eight float32 steps
+    // The cavity above with its edge 4–5 2 nm long, eight float32 steps
     // at 2 mm: placed, collapsing it would leave a triangle wound both ways.
     const pos = Float64Array.from([
       ...positions.slice(0, 12),
@@ -391,23 +391,26 @@ describe("edges float32 cannot hold", () => {
 });
 
 describe("a wall thinner than a float32 step", () => {
-  // A 1 mm hollow cube whose wall is `wall` thick. Placed 100 mm along each
-  // axis, where a float32 step is 7.6 µm, a 2 nm wall has its inner points
-  // on its outer ones: no triangle loses its area, but the solid has no
-  // volume.
-  const cube = (wall) => {
+  // A 1 mm hollow cube whose wall is `wall` thick, and `top` at its top.
+  // Placed 100 mm along each axis, where a float32 step is 7.6 nm, a 2 nm
+  // wall has its inner points on its outer ones: no triangle loses its
+  // area, but the solid has no volume.
+  const cube = (wall, top = wall, peak = 0) => {
     const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
     const pos = [], idx = [];
-    for (const [lo, hi, at, inward] of [[0, 1, 0, false], [wall, 1 - wall, 8, true]]) {
-      for (let i = 0; i < 8; i++) pos.push(i & 1 ? hi : lo, i & 2 ? hi : lo, i & 4 ? hi : lo);
+    const boxes = [[[0, 0, 0], [1, 1, 1], 0, false], [[wall, wall, wall], [1 - wall, 1 - wall, 1 - top], 8, true]];
+    for (const [lo, hi, at, inward] of boxes) {
+      for (let i = 0; i < 8; i++) pos.push(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]);
       for (const [a, b, c, d] of quads) {
         idx.push(...(inward ? [a, c, b, a, d, c] : [a, b, c, a, c, d]).map((v) => v + at));
       }
     }
+    pos[(8 + 7) * 3 + 2] += peak; // the inner top corner at x = y = 1 − wall
     const surface = Uint8Array.from({ length: 16 }, (_, v) => (v < 8 ? 0 : 1));
     return { ...toMesh(Float64Array.from(pos), Uint32Array.from(idx), new Uint32Array(24)), surface };
   };
   const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
+  const moved = (mesh) => ({ positions: mesh.positions.map((v) => v + 100), indices: mesh.indices });
 
   it("refuses the STL, where its surfaces are one there", () => {
     const thin = cube(2e-6);
@@ -417,9 +420,43 @@ describe("a wall thinner than a float32 step", () => {
     assert.throws(() => writeBinaryStl(thin, { matrix: up }), /signed volume is not positive/);
   });
 
+  it("refuses the STL where it is one wall, though the solid has volume", () => {
+    // The other walls 0.1 mm: placed, the inner top face is on the outer
+    // one, and the mesh check passes.
+    const thin = cube(0.1, 2e-6);
+    assert.equal(flatInStl(writeBinaryStl(thin)), 0);
+    assert.ok(assertMeshInvariants(moved(thin)).volume > 0);
+    assert.throws(() => placeForStl(thin, up), /inner surface within a float32 step \(7\.6 nm\)/);
+    assert.throws(() => writeBinaryStl(thin, { matrix: up }), /inner surface within a float32 step/);
+    // Turned as well, its inner points land a little either side of the
+    // outer face, and some of its inner edges pass through it.
+    const c = Math.cos(0.3), s = Math.sin(0.3);
+    const turned = [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 100, 100, 100, 1];
+    const at = (P) => P.map((v, i) => {
+      const p = i - (i % 3), d = i % 3;
+      return turned[d] * P[p] + turned[4 + d] * P[p + 1] + turned[8 + d] * P[p + 2] + turned[12 + d];
+    });
+    assert.equal(selfIntersections({ positions: at(new Float64Array(thin.positions)), indices: thin.indices }).length, 0);
+    assert.ok(selfIntersections({ positions: at(thin.positions), indices: thin.indices }).length > 0);
+    assert.throws(() => placeForStl(thin, turned), /inner surface within a float32 step/);
+  });
+
+  it("leaves surfaces that cross as built, as a fold the build warns of", () => {
+    // An inner top corner 0.05 mm out through the top: placing did not
+    // bring the surfaces together, so the STL is written as the shape is.
+    const through = cube(0.1, 0.1, 0.15);
+    assert.ok(selfIntersections(through).length > 0);
+    assert.equal(new DataView(writeBinaryStl(through, { matrix: up })).getUint32(80, true), 24);
+  });
+
   it("is written where its surfaces stay apart", () => {
     const stl = writeBinaryStl(cube(0.1), { matrix: up });
     assert.equal(new DataView(stl).getUint32(80, true), 24);
+    // A top wall of 20 nm, under three float32 steps there, keeps two.
+    const top = cube(0.1, 2e-5);
+    assert.equal(new DataView(writeBinaryStl(top, { matrix: up })).getUint32(80, true), 24);
+    const z = new Float32Array(placeForStl(top, up).positions);
+    assert.equal((z[4 * 3 + 2] - z[(8 + 4) * 3 + 2]) / 2 ** -17, 3);
   });
 });
 

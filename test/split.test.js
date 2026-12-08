@@ -141,9 +141,9 @@ describe("splitMeshAtPlane", () => {
 
   it("refuses a plane whose half cannot be written resting on its cut", () => {
     // A tetrahedron A B D E with its top A B D at z = 0 and E 200 mm
-    // below. Its side A B E is split at 4, 2 nm below the middle of A B.
+    // below. Its side A B E is split at 4, 2 pm below the middle of A B.
     // Cut at z = −100, half A is moved up 100 mm to rest on its cut,
-    // where a float32 step is 7.6 µm: 4 lands on A B, and A B 4 has no
+    // where a float32 step is 7.6 nm: 4 lands on A B, and A B 4 has no
     // area. The plane fails here, as the slider picks it too, rather than
     // giving a half whose STL fails.
     const indices = Uint32Array.from([0, 1, 2, 1, 0, 4, 0, 3, 4, 4, 3, 1, 2, 1, 3, 0, 2, 3]);

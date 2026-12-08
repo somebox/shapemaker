@@ -677,13 +677,26 @@ point on an edge through the wall is on neither. A mesh that names none
 (Through's boolean) is not repaired. A print-clip plate is solid, one
 surface, with its triangles sharing their points. Every placed mesh is
 checked, not only one with a triangle of no area: a wall thinner than a
-float32 step (2 nm, 100 mm from the origin) has its two surfaces on one
-set of points there, and no volume. A placed mesh that still
-fails the check is refused when the shape is built, and a split plane whose
-half fails is passed over. Of the 68 regression states, 2
-had such edges: 1 and 6 of them, whose 2 and 12 triangles had no area in
-the STL. One state in the wall-mode tests had such a corner, 2 nm off its
-edge, and so did a plate of welded corner clips in the sheet tests.
+float32 step (7.6 nm, 100 mm from the origin) has its two surfaces on one
+set of points there, and no volume. Where only some walls are that thin
+the solid keeps its volume, so the inner surface is also measured against
+the outer one, triangle by triangle: where placing brings the two within
+a float32 step (at the mesh's largest coordinate), on or through each
+other, the STL has a wall of no thickness there, and the shape is
+refused. Two triangles that already touch or cross as built are left:
+placing did not bring them together. The folds Smooth leaves, which the
+build warns of, are such: 13, 12, 130 and 101 pairs on four shapes in
+the wall-mode and recovery tests. A triangle through the wall, at a rim
+or on a cut, meets both surfaces and is not measured. Triangles are
+mostly wider than the wall, so their boxes overlap across it and each
+such pair is tested against the other's plane: about 20 ms on a shell of
+95,000 triangles and 60 ms on one of 575,000, each time a shape is placed
+(built, written, or split on a plane). A placed mesh that still fails the check is refused
+when the shape is built, and a split plane whose half fails is passed
+over. Of the 68 regression states, 2 had edges that placing makes one
+point: 1 and 6 of them, whose 2 and 12 triangles had no area in the STL.
+One state in the wall-mode tests had such a corner, 2 nm off its edge,
+and so did a plate of welded corner clips in the sheet tests.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the
