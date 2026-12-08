@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { BASES } from "../src/bases.js";
 import { hullToSkeleton } from "../src/hull.js";
 import { faceFrames } from "../src/faceframe.js";
-import { compile } from "../src/compile.js";
-import { shellOrientation } from "../src/orient.js";
+import { compile, compileShapeView, faceSkeletons } from "../src/compile.js";
+import { followFace, shellOrientation } from "../src/orient.js";
 import { clearPipelineCache, hullSkeletonForBase, runPipeline, scaleSkeleton, shellSkeletonForBase } from "../src/pipeline.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
@@ -80,6 +80,9 @@ function deepestDentDeg(mesh) {
   }
   return worst;
 }
+
+/** Where face f of the first of a pair of skeletons lands on the second. */
+const follow = ([from, to], f) => followFace(from, f, to);
 
 describe("rolling-ball form", () => {
   it("rounds a cube exactly: flat faces, cylinder edges, sphere corners", () => {
@@ -2311,6 +2314,28 @@ describe("Smooth as a form (subdivided shapes)", () => {
     // Smooth 0 rests on its skeleton as ever.
     const plain = compile({ base: "cube" });
     assert.equal(plain.printSkeleton, plain.skeleton);
+  });
+
+  it("keeps the face a print rests on when switching to Cut or Fold and back", () => {
+    // The print rests on its flat layout; Cut and Fold show the curved
+    // shape. Carried between those two, most faces would land on another.
+    clearPipelineCache();
+    const print = compile({ base: "cube", subdiv: 2, soften: 100 });
+    assert.ok(print.validation.ok);
+    assert.notEqual(print.restSkeleton, print.skeleton, "the print is laid out");
+    const shape = compileShapeView(print.state);
+    const n = print.skeleton.faces.length;
+    let movedOnLayout = 0;
+    for (let f = 0; f < n; f++) {
+      assert.equal(follow(faceSkeletons(print, shape), f), f, `face ${f}, Print to Cut`);
+      assert.equal(follow(faceSkeletons(shape, print), f), f, `face ${f}, Cut to Print`);
+      if (followFace(print.restSkeleton, f, shape.skeleton) !== f) movedOnLayout++;
+    }
+    assert.ok(movedOnLayout > n / 2, "the layout against the shape moves most faces");
+    // Two prints on layouts are carried across those.
+    const [from, to] = faceSkeletons(print, print);
+    assert.equal(from, print.restSkeleton);
+    assert.equal(to, print.restSkeleton);
   });
 
   it("closes an opening that curving onto the form brings under the 0.2 mm floor", () => {

@@ -470,6 +470,24 @@ export function restOnFace(result, faceIndex) {
   return { ...result, orientation, state: { ...result.state, faceIndex } };
 }
 
+/**
+ * The two skeletons to carry a resting face across, when a rebuild may
+ * number the faces anew (main.js, with `followFace`). Where both builds
+ * were laid out on flat faces and moved onto Smooth's form, those faces
+ * (`restSkeleton`); otherwise the shapes themselves. A layout's flat faces
+ * and a curved shape's do not compare: switching Print to Cut or Fold on a
+ * cube at Subdivide Twice and Smooth 100 would move 144 of its 192 faces.
+ * @param {{ skeleton: object, restSkeleton?: object }} last
+ * @param {{ skeleton: object, restSkeleton?: object }} next
+ * @returns {[object, object]}
+ */
+export function faceSkeletons(last, next) {
+  const laidOut = (r) => Boolean(r.restSkeleton) && r.restSkeleton !== r.skeleton;
+  return laidOut(last) && laidOut(next)
+    ? [last.restSkeleton, next.restSkeleton]
+    : [last.skeleton, next.skeleton];
+}
+
 /** The Wall control's step. A wall offered under it is hundredths of a millimetre. */
 const WALL_STEP_MM = 0.1;
 

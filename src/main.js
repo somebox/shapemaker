@@ -3,7 +3,7 @@
  * Must not branch on pipeline stages.
  */
 
-import { compile, compileShapeView, limitsForState, restOnFace } from "./compile.js";
+import { compile, compileShapeView, faceSkeletons, limitsForState, restOnFace } from "./compile.js";
 import { shapeMeasures } from "./metrics.js";
 import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
@@ -879,8 +879,9 @@ function regenerate({
     last.state.faceIndex >= 0 &&
     last.state.faceIndex < last.skeleton.faces.length
   ) {
-    // (The faces the shell rests on: `restSkeleton` in compile.js.)
-    const mapped = followFace(last.restSkeleton ?? last.skeleton, last.state.faceIndex, next.restSkeleton ?? next.skeleton);
+    // (Layouts with layouts, shapes with shapes: `faceSkeletons`.)
+    const [from, to] = faceSkeletons(last, next);
+    const mapped = followFace(from, last.state.faceIndex, to);
     if (mapped !== next.state.faceIndex) {
       // Limits and orientation-dependent metrics deliberately stay from
       // compile. A printed shell's STL is written in this pose, so it is
