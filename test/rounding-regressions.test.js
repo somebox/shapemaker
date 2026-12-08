@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compile.js";
-import { assertMeshInvariants, collapseFloat32Edges, placeForStl, toMesh } from "../src/mesh.js";
+import { assertMeshInvariants, collapseFloat32Edges, placeForStl, toMesh, trianglesWithin } from "../src/mesh.js";
 import { writeBinaryStl } from "../src/export/stl.js";
 import { selfIntersections } from "./self-intersect.js";
 
@@ -426,8 +426,8 @@ describe("a wall thinner than a float32 step", () => {
     const thin = cube(0.1, 2e-6);
     assert.equal(flatInStl(writeBinaryStl(thin)), 0);
     assert.ok(assertMeshInvariants(moved(thin)).volume > 0);
-    assert.throws(() => placeForStl(thin, up), /inner surface within a float32 step \(7\.6 nm\)/);
-    assert.throws(() => writeBinaryStl(thin, { matrix: up }), /inner surface within a float32 step/);
+    assert.throws(() => placeForStl(thin, up), /placing closes the wall .* within 0\.48 nm/);
+    assert.throws(() => writeBinaryStl(thin, { matrix: up }), /placing closes the wall/);
     // Turned as well, its inner points land a little either side of the
     // outer face, and some of its inner edges pass through it.
     const c = Math.cos(0.3), s = Math.sin(0.3);
@@ -438,7 +438,7 @@ describe("a wall thinner than a float32 step", () => {
     });
     assert.equal(selfIntersections({ positions: at(new Float64Array(thin.positions)), indices: thin.indices }).length, 0);
     assert.ok(selfIntersections({ positions: at(thin.positions), indices: thin.indices }).length > 0);
-    assert.throws(() => placeForStl(thin, turned), /inner surface within a float32 step/);
+    assert.throws(() => placeForStl(thin, turned), /placing closes the wall/);
   });
 
   it("leaves surfaces that cross as built, as a fold the build warns of", () => {
@@ -449,6 +449,49 @@ describe("a wall thinner than a float32 step", () => {
     assert.equal(new DataView(writeBinaryStl(through, { matrix: up })).getUint32(80, true), 24);
   });
 
+  it("leaves surfaces that touch as built", () => {
+    // The inner top face on the outer one: placing moves both alike.
+    const flush = cube(0.1, 0);
+    assert.equal(new DataView(writeBinaryStl(flush)).getUint32(80, true), 24);
+    assert.equal(new DataView(writeBinaryStl(flush, { matrix: up })).getUint32(80, true), 24);
+  });
+
+  it("leaves a wall thinner than a step at the far end, where rounding keeps it", () => {
+    // 100 mm long, with a 0.95 nm top wall at z = 1, where float32 holds it
+    // exactly: under a step at x = 100 (7.6 nm), but placing changes nothing.
+    const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    const pos = [], idx = [];
+    const boxes = [[[0, 0, 0], [100, 1, 1], 0, false], [[0.1, 0.1, 0.1], [99.9, 0.9, 1 - 2 ** -20], 8, true]];
+    for (const [lo, hi, at, inward] of boxes) {
+      for (let i = 0; i < 8; i++) pos.push(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]);
+      for (const [a, b, c, d] of quads) {
+        idx.push(...(inward ? [a, c, b, a, d, c] : [a, b, c, a, c, d]).map((v) => v + at));
+      }
+    }
+    const surface = Uint8Array.from({ length: 16 }, (_, v) => (v < 8 ? 0 : 1));
+    const long = { ...toMesh(Float64Array.from(pos), Uint32Array.from(idx), new Uint32Array(24)), surface };
+    assert.equal(placeForStl(long).indices.length, 72);
+  });
+
+  it("refuses a cavity that placing brings out through a face it merges", () => {
+    // A tetrahedron whose corner 4 is 2 nm from 3: placed, they are one
+    // point and the face 0 1 4 becomes 0 1 3. The cavity's corner 5 pokes
+    // 0.2 nm out through the sliver 0 4 3 as built, a fold that is left;
+    // the merge drops that sliver and puts 0 1 4, 1.9 nm from 5 as built,
+    // across it. The check measures 0 1 4 as built, not 0 1 3.
+    const pos = Float64Array.from([
+      0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10, 2e-6, 0, 10,
+      1e-7, -2e-7, 9.9, 0.4, 0.3, 9, 0.1, 0.4, 9.2, 0.6, 0.2, 9.1,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 4, 0, 4, 3, 1, 2, 4, 4, 2, 3, 2, 0, 3,
+      5, 7, 6, 5, 8, 7, 5, 6, 8, 6, 7, 8,
+    ]);
+    const mesh = { ...toMesh(pos, idx, new Uint32Array(10)), surface: Uint8Array.from([0, 0, 0, 0, 0, 1, 1, 1, 1]) };
+    assert.ok(assertMeshInvariants(mesh).volume > 0);
+    assert.throws(() => placeForStl(mesh, up), /placing closes the wall .* at triangles 4 and 1/);
+  });
+
   it("is written where its surfaces stay apart", () => {
     const stl = writeBinaryStl(cube(0.1), { matrix: up });
     assert.equal(new DataView(stl).getUint32(80, true), 24);
@@ -457,6 +500,19 @@ describe("a wall thinner than a float32 step", () => {
     assert.equal(new DataView(writeBinaryStl(top, { matrix: up })).getUint32(80, true), 24);
     const z = new Float32Array(placeForStl(top, up).positions);
     assert.equal((z[4 * 3 + 2] - z[(8 + 4) * 3 + 2]) / 2 ** -17, 3);
+  });
+});
+
+describe("the wall check's distance test", () => {
+  it("finds slivers whose edges cross, with no corner in the other", () => {
+    // Two coplanar slivers 10 nm high, crossing like a star of David.
+    const h = Math.fround(1e-8);
+    const P = Float64Array.from([0, 0, 0, 1, 0, 0, 0.5, h, 0, 0, 0.6 * h, 0, 0.5, -0.4 * h, 0, 1, 0.6 * h, 0]);
+    for (const k of [-20, -30, -40, -50]) assert.ok(trianglesWithin(P, [0, 3, 6], [9, 12, 15], 2 ** k), `2^${k}`);
+    // Lifted 1 µm off the plane, they are not.
+    const L = Float64Array.from(P.map((x, i) => (i >= 9 && i % 3 === 2 ? 1e-6 : x)));
+    assert.ok(trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2e-6));
+    assert.ok(!trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2 ** -30));
   });
 });
 

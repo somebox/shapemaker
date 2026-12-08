@@ -145,8 +145,9 @@ export function assertMeshInvariants(mesh) {
  * @param {ArrayLike<number>} [group]  per vertex: an edge between two
  *   groups is never collapsed (a shell's outer and inner surfaces)
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array,
- *   group: ArrayLike<number>|null, collapsed: number }}  `group` per vertex
- *   of the result
+ *   group: ArrayLike<number>|null, collapsed: number, from: Int32Array|null }}
+ *   `group` per vertex of the result; `from`, where an edge collapsed, the
+ *   triangle of `indices` each one is
  */
 export function collapseFloat32Edges(positions64, indices, faceId, group = null) {
   const P = positions64;
@@ -165,7 +166,7 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
     end[a] = end[b] = 1;
     any = true;
   }
-  if (!any) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0 };
+  if (!any) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0, from: null };
   const near = (t) => end[indices[t * 3]] || end[indices[t * 3 + 1]] || end[indices[t * 3 + 2]];
   let m = 0;
   for (let t = 0; t < nT; t++) if (near(t)) m++;
@@ -229,7 +230,7 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
       }
     }
   }
-  if (!collapsed) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0 };
+  if (!collapsed) return { positions: positions64, indices, faceIds: faceId, group, collapsed: 0, from: null };
   /** Each triangle that stays, in mesh order, with the corners it has now. */
   const eachKept = (visit) => {
     for (let t = 0, i = 0; t < nT; t++) {
@@ -259,14 +260,16 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
   }
   const indicesOut = new Uint32Array(kept * 3);
   const faceIds = new Uint32Array(kept);
+  const from = new Int32Array(kept);
   let o = 0;
   eachKept((t, C, c) => {
     indicesOut[o * 3] = remap[C[c * 3]];
     indicesOut[o * 3 + 1] = remap[C[c * 3 + 1]];
     indicesOut[o * 3 + 2] = remap[C[c * 3 + 2]];
+    from[o] = t;
     faceIds[o++] = faceId[t];
   });
-  return { positions, indices: indicesOut, faceIds, group: groupOut, collapsed };
+  return { positions, indices: indicesOut, faceIds, group: groupOut, collapsed, from };
 }
 
 /**
@@ -286,7 +289,7 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
  * no triangle loses its area: a wall thinner than a float32 step has its
  * two surfaces on one set of points there, and no volume. Where only some
  * of the walls are that thin the solid still has volume, so where placing
- * brings the inner surface within a float32 step of the outer one
+ * closes the wall between the inner and outer surfaces
  * ({@link assertSurfacesApart}) this throws too. A mesh where no triangle
  * loses its area comes back moved and otherwise as it is.
  * @param {{ positions: ArrayLike<number>, indices: Uint32Array, faceId?: Uint32Array, surface?: ArrayLike<number> }} mesh
@@ -313,7 +316,7 @@ export function placeForStl(mesh, matrix = null) {
   const F0 = new Float32Array(placed);
   if (!losesArea(F0, indices)) {
     assertMeshInvariants({ positions: F0, indices });
-    if (mesh.surface) assertSurfacesApart(F0, placed, indices, mesh.surface);
+    if (mesh.surface) assertSurfacesApart(F0, indices, mesh.surface, { P: placed, indices, from: null });
     return { positions: placed, indices, faceId: mesh.faceId, collapsed: 0 };
   }
   const faceId = mesh.faceId ?? new Uint32Array(indices.length / 3);
@@ -322,12 +325,12 @@ export function placeForStl(mesh, matrix = null) {
     assertMeshInvariants(toMesh(placed, indices, faceId));
   }
   const out = collapseFloat32Edges(placed, indices, faceId, mesh.surface);
-  let { indices: tris, faceIds: ids } = out;
+  let { indices: tris, faceIds: ids, from } = out;
   let flipped = 0;
   const F = new Float32Array(out.positions);
-  if (losesArea(F, tris)) ({ indices: tris, faceId: ids, flipped } = flipCaps(F, tris, ids, out.group));
+  if (losesArea(F, tris)) ({ indices: tris, faceId: ids, flipped, from } = flipCaps(F, tris, ids, out.group, from));
   assertMeshInvariants(toMesh(out.positions, tris, ids));
-  assertSurfacesApart(F, out.positions, tris, out.group);
+  assertSurfacesApart(F, tris, out.group, { P: placed, indices, from });
   return {
     positions: out.positions,
     indices: tris,
@@ -341,27 +344,35 @@ export function placeForStl(mesh, matrix = null) {
 const APART_LEAF = 8;
 
 /**
- * Refuse a placed mesh where rounding to float32 brings its inner surface
- * within a float32 step of its outer one. It can put the inner face of a
- * wall thinner than a step on the outer face, or through it, and the solid
- * still has volume where its other walls are whole: the mesh check
+ * Refuse a placed mesh where rounding to float32 closes the wall between
+ * its inner and outer surfaces. It can put the inner face of a wall
+ * thinner than a float32 step on the outer face, or through it, and the
+ * solid still has volume where its other walls are whole: the mesh check
  * passes, and the STL has a wall with no thickness there. Only triangles
  * with all three corners on one surface are measured (`surface` 0 outer,
- * 1 inner): one through the wall, at a rim or on a cut, meets both. The
- * step is the one at the mesh's largest coordinate, 7.6 nm at 100 mm from
- * the origin. Two triangles that already touch or cross as built, before
- * the rounding (a fold that Smooth leaves, which the build warns of), are
- * not placing's doing and are left as they are.
+ * 1 inner): one through the wall, at a rim or on a cut, meets both.
+ *
+ * An outer and an inner triangle are refused where they come within a
+ * sixteenth of the float32 step at the mesh's largest coordinate (0.48 nm
+ * 100 mm from the origin) as placed, and were not that near as built: the
+ * same two triangles before any repair, at their points placed but not
+ * rounded (`built`). Both are measured the same way, so where rounding
+ * moves no point nothing is refused, and two that already touch or cross
+ * as built (a fold that Smooth leaves, which the build warns of) are not
+ * placing's doing. A triangle a flip made was not there as built, and is
+ * refused wherever it comes that near.
  *
  * Each surface's triangles get a tree of boxes ({@link boxTree}), and the
- * two trees are walked together: only triangles under two boxes within a
- * step of each other are measured.
+ * two trees are walked together: only triangles under two boxes that near
+ * are measured.
  * @param {Float32Array} F  positions as the STL holds them
- * @param {Float64Array} P  the same points placed but not rounded, as built
  * @param {Uint32Array} indices
  * @param {ArrayLike<number>} surface  per point
+ * @param {{ P: Float64Array, indices: Uint32Array, from: Int32Array|null }} built
+ *   the points placed but not rounded, the triangles as built, and for
+ *   each triangle of `indices` the one it was (−1 none, or null: itself)
  */
-function assertSurfacesApart(F, P, indices, surface) {
+function assertSurfacesApart(F, indices, surface, built) {
   const nT = indices.length / 3;
   // 0 outer, 1 inner, 2 neither.
   const kind = new Uint8Array(nT);
@@ -383,7 +394,7 @@ function assertSurfacesApart(F, P, indices, surface) {
     }
   }
   const big = Math.max(-lo[0], -lo[1], -lo[2], hi[0], hi[1], hi[2]);
-  const gap = big > 0 ? 2 ** (Math.floor(Math.log2(big)) - 23) : 0;
+  const near = big > 0 ? 2 ** (Math.floor(Math.log2(big)) - 27) : 0;
 
   const O = boxTree(F, indices, kind, 0, nOut, lo, hi);
   const I = boxTree(F, indices, kind, 1, nIn, lo, hi);
@@ -396,7 +407,7 @@ function assertSurfacesApart(F, P, indices, surface) {
   stack[top++] = 1;
   while (top) {
     const i = stack[--top], o = stack[--top];
-    if (boxesApart(O.box, o * 6, I.box, i * 6, gap)) continue;
+    if (boxesApart(O.box, o * 6, I.box, i * 6, near)) continue;
     const oLeaf = o >= O.size, iLeaf = i >= I.size;
     if (!oLeaf && (iLeaf || O.size >> (31 - Math.clz32(o)) >= I.size >> (31 - Math.clz32(i)))) {
       stack[top++] = 2 * o; stack[top++] = i;
@@ -405,20 +416,19 @@ function assertSurfacesApart(F, P, indices, surface) {
       stack[top++] = o; stack[top++] = 2 * i;
       stack[top++] = o; stack[top++] = 2 * i + 1;
     } else {
-      leavesApart(F, P, indices, O, o, I, i, gap, normals);
+      leavesApart(F, indices, O, o, I, i, near, built, normals);
     }
   }
 }
 
 /**
  * Measure the triangles under leaf o of the outer tree and leaf i of the
- * inner one, and throw at the first two within `gap` on F that did not
- * touch on P (to a millionth of `gap`). A triangle's normal
- * and its length are found once a pair needs them, into `normals` (the
- * walk meets one outer leaf with many inner ones in turn, so the outer
- * leaf's are kept).
+ * inner one, and throw at the first two within `near` on F that were not
+ * as built. A triangle's normal and its length are found once a pair
+ * needs them, into `normals` (the walk meets one outer leaf with many
+ * inner ones in turn, so the outer leaf's are kept).
  */
-function leavesApart(F, P, indices, O, o, I, i, gap, normals) {
+function leavesApart(F, indices, O, o, I, i, near, built, normals) {
   const { outer, inner } = normals;
   const k0 = (o - O.size) * APART_LEAF, kEnd = Math.min(O.order.length, k0 + APART_LEAF);
   const j0 = (i - I.size) * APART_LEAF, jEnd = Math.min(I.order.length, j0 + APART_LEAF);
@@ -427,23 +437,24 @@ function leavesApart(F, P, indices, O, o, I, i, gap, normals) {
     normals.leaf = o;
   }
   inner.fill(NaN);
+  const corners = (T, t) => [T[t * 3] * 3, T[t * 3 + 1] * 3, T[t * 3 + 2] * 3];
   for (let k = k0; k < kEnd; k++) {
-    if (boxesApart(O.tri, k * 6, I.box, i * 6, gap)) continue;
+    if (boxesApart(O.tri, k * 6, I.box, i * 6, near)) continue;
     const t = O.order[k], s = (k - k0) * 4;
     for (let j = j0; j < jEnd; j++) {
-      if (boxesApart(O.tri, k * 6, I.tri, j * 6, gap)) continue;
+      if (boxesApart(O.tri, k * 6, I.tri, j * 6, near)) continue;
       const u = I.order[j], r = (j - j0) * 4;
       if (Number.isNaN(outer[s + 3])) normalInto(F, indices, t, outer, s);
-      if (clearOfPlane(F, indices, t, outer, s, u, gap)) continue;
+      if (clearOfPlane(F, indices, t, outer, s, u, near)) continue;
       if (Number.isNaN(inner[r + 3])) normalInto(F, indices, u, inner, r);
-      if (clearOfPlane(F, indices, u, inner, r, t, gap)) continue;
-      const A = [0, 1, 2].map((e) => indices[t * 3 + e] * 3), B = [0, 1, 2].map((e) => indices[u * 3 + e] * 3);
-      if (trianglesWithin(F, A, B, gap) && !trianglesWithin(P, A, B, gap * 2 ** -20)) {
-        throw new Error(
-          `placing brings the inner surface within a float32 step (${(gap * 1e6).toPrecision(2)} nm) ` +
-          `of the outer one at triangles ${u} and ${t}: a wall too thin for the STL to hold there`,
-        );
-      }
+      if (clearOfPlane(F, indices, u, inner, r, t, near)) continue;
+      if (!trianglesWithin(F, corners(indices, t), corners(indices, u), near)) continue;
+      const tb = built.from ? built.from[t] : t, ub = built.from ? built.from[u] : u;
+      if (tb >= 0 && ub >= 0 && trianglesWithin(built.P, corners(built.indices, tb), corners(built.indices, ub), near)) continue;
+      throw new Error(
+        `placing closes the wall between the inner and outer surfaces at triangles ${u} and ${t}: ` +
+        `they come within ${(near * 1e6).toPrecision(2)} nm, and were farther apart as built`,
+      );
     }
   }
 }
@@ -576,21 +587,22 @@ const clamp01 = (x) => Math.min(1, Math.max(0, x));
  * Whether two triangles come within `gap` of each other: an edge of one
  * passes through the other, or a corner of one is that near the other, or
  * an edge of each is (the nearest points of two triangles apart are one
- * of those).
+ * of those). Exported for tests.
  * @param {ArrayLike<number>} F
  * @param {number[]} A  three offsets into F
  * @param {number[]} B  three offsets into F
  * @param {number} gap
  */
-function trianglesWithin(F, A, B, gap) {
+export function trianglesWithin(F, A, B, gap) {
   const S = A.map((i) => [F[i], F[i + 1], F[i + 2]]);
   const T = B.map((i) => [F[i], F[i + 1], F[i + 2]]);
   const g2 = gap * gap;
+  const n = cross(sub(S[1], S[0]), sub(S[2], S[0]));
   for (let e = 0; e < 3; e++) {
     if (segmentThrough(S[e], S[(e + 1) % 3], T) || segmentThrough(T[e], T[(e + 1) % 3], S)) return true;
     if (pointTriangle2(S[e], T) < g2 || pointTriangle2(T[e], S) < g2) return true;
     for (let f = 0; f < 3; f++) {
-      if (segmentSegment2(S[e], S[(e + 1) % 3], T[f], T[(f + 1) % 3]) < g2) return true;
+      if (segmentSegment2(S[e], S[(e + 1) % 3], T[f], T[(f + 1) % 3], n) < g2) return true;
     }
   }
   return false;
@@ -636,8 +648,15 @@ function pointTriangle2(p, [a, b, c]) {
   return (h * h) / dot(n, n);
 }
 
-/** Squared distance between segments p1 q1 and p2 q2 (Ericson, 5.1.9). */
-function segmentSegment2(p1, q1, p2, q2) {
+/**
+ * Squared distance between segments p1 q1 and p2 q2 (Ericson, 5.1.9). For
+ * two all but parallel, that solve is ill-conditioned and can miss where
+ * they cross by far more than the rounding of their points; so where the
+ * two cross seen along `n` (a normal of the plane they nearly share), the
+ * points they cross at, found from signed areas, are measured as well.
+ * Each way gives two points on the segments, so the nearer pair is right.
+ */
+function segmentSegment2(p1, q1, p2, q2, n) {
   const d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2);
   const a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2);
   const denom = a * e - b * b;
@@ -651,7 +670,14 @@ function segmentSegment2(p1, q1, p2, q2) {
     s = clamp01((b - c) / a);
   }
   const x = sub(along(p1, d1, s), along(p2, d2, t));
-  return dot(x, x);
+  let best = dot(x, x);
+  const s1 = dot(cross(d1, sub(p2, p1)), n), s2 = dot(cross(d1, sub(q2, p1)), n);
+  const s3 = dot(cross(d2, sub(p1, p2)), n), s4 = dot(cross(d2, sub(q1, p2)), n);
+  if (s1 * s2 < 0 && s3 * s4 < 0) {
+    const y = sub(along(p1, d1, s3 / (s3 - s4)), along(p2, d2, s1 / (s1 - s2)));
+    best = Math.min(best, dot(y, y));
+  }
+  return best;
 }
 
 /**
@@ -681,12 +707,16 @@ function area2Of(P, a, b, c) {
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
  * @param {ArrayLike<number>} surface  per point
- * @returns {{ indices: Uint32Array, faceId: Uint32Array, flipped: number }}
+ * @param {Int32Array|null} [from]  per triangle, the one it was before
+ *   (null: itself)
+ * @returns {{ indices: Uint32Array, faceId: Uint32Array, flipped: number, from: Int32Array }}
+ *   `from` with −1 for each triangle a flip made
  */
-function flipCaps(F, indices, faceId, surface) {
+function flipCaps(F, indices, faceId, surface, from = null) {
   const T = Uint32Array.from(indices);
   const ids = Uint32Array.from(faceId);
   const nT = T.length / 3;
+  const was = from ? Int32Array.from(from) : Int32Array.from({ length: nT }, (_, t) => t);
   const flat = [];
   for (let t = 0; t < nT; t++) {
     if (area2Of(F, T[t * 3], T[t * 3 + 1], T[t * 3 + 2]) < DEGENERATE_AREA2) flat.push(t);
@@ -742,12 +772,13 @@ function flipCaps(F, indices, faceId, surface) {
       T.set([a, d, c], t * 3);
       T.set([d, b, c], u * 3);
       ids[t] = ids[u];
+      was[t] = was[u] = -1;
       about.get(d)?.push(t);
       about.get(c).push(u);
       flipped++;
     }
   }
-  return { indices: T, faceId: ids, flipped };
+  return { indices: T, faceId: ids, flipped, from: was };
 }
 
 /** Whether a triangle has no area on these positions, as the mesh check measures it. */

@@ -375,6 +375,21 @@ export function compile(partial = {}) {
   };
 }
 
+/**
+ * A built shell rested on another of its faces (main.js keeps the
+ * underside when an edit numbers the faces anew). The STL holds the shell
+ * in that pose, so it is checked there as compile checks its own
+ * ({@link placeForStl}): this throws where the shell cannot be written so.
+ * Limits and the metrics stay as compile found them.
+ * @param {{ skeleton: object, mesh: import('./mesh.js').Mesh, state: object }} result  from compile()
+ * @param {number} faceIndex
+ */
+export function restOnFace(result, faceIndex) {
+  const orientation = computeOrientation(result.skeleton, faceIndex);
+  placeForStl(result.mesh, orientation.matrix);
+  return { ...result, orientation, state: { ...result.state, faceIndex } };
+}
+
 /** The Wall control's step. A wall offered under it is hundredths of a millimetre. */
 const WALL_STEP_MM = 0.1;
 

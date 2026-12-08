@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile } from "../src/compile.js";
+import { compile, restOnFace } from "../src/compile.js";
 import { clearPipelineCache } from "../src/pipeline.js";
 import { writeBinaryStl } from "../src/export/stl.js";
 
@@ -61,6 +61,28 @@ describe("compile", () => {
       matrix: result.orientation.matrix,
     });
     assert.equal(buf.byteLength, 84 + 50 * ref.triangleCount);
+  });
+});
+
+describe("restOnFace", () => {
+  clearPipelineCache();
+  const result = compile();
+  const other = result.skeleton.faces.findIndex((f, i) => f.length === 5 && i !== result.orientation.faceIndex);
+
+  it("rests the shell as compile would on that face", () => {
+    const moved = restOnFace(result, other);
+    const direct = compile({ faceIndex: other });
+    assert.equal(moved.state.faceIndex, other);
+    assert.equal(moved.orientation.faceIndex, other);
+    assert.deepEqual(Array.from(moved.orientation.matrix), Array.from(direct.orientation.matrix));
+    assert.equal(moved.mesh, result.mesh);
+  });
+
+  it("throws where the shell cannot be written in that pose", () => {
+    // Turned inside out, the placed mesh has no volume to write.
+    const { indices } = result.mesh;
+    const inside = Uint32Array.from(indices, (_, i) => indices[i - (i % 3) + [0, 2, 1][i % 3]]);
+    assert.throws(() => restOnFace({ ...result, mesh: { ...result.mesh, indices: inside } }, other), /signed volume/);
   });
 });
 

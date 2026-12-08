@@ -214,13 +214,16 @@ onward every release gets a full entry here, and breaking changes to the
     the wall (a split half keeps which surface each point is on), and a
     shape whose placed mesh still fails is refused when it is built (and a
     split plane whose half fails is not used, also one picked on the
-    cut-height slider), rather than written with triangles of no area (2
+    cut-height slider, and a resting face kept across an edit is checked
+    too), rather than written with triangles of no area (2
     and 12 of them on two of the regression shapes, 1 on a third, and 1
     on a plate of welded corner clips, whose triangles now share their
     points), or, where a wall is thinner than a float32 step (7.6 nm
-    100 mm from the origin), with no volume or with placing putting the
-    inner surface on or through the outer one. Surfaces that already
-    cross as built, at the folds the warning names, are left as before.
+    100 mm from the origin), with no volume or with placing closing the
+    wall: bringing the inner surface within 0.48 nm of the outer one
+    there, or through it, where they were farther apart as built.
+    Surfaces that already touch or cross as built, at the folds the
+    warning names, are left as before.
   - The 2 still failing are the Even-wall fault above. It also lets 3 more
     states build with walls hundredths of a millimetre thick, as 3 others
     already did.
