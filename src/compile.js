@@ -308,7 +308,9 @@ export function compile(partial = {}) {
   // the faces it was laid out on, where the shell landed (same faces and
   // edges). A print on a form rests, and is measured, on its mesh.
   const onForm = Boolean(solid.info.formCorners);
-  const printSkeleton = onForm ? { ...skeleton, positions: solid.info.formCorners } : skeleton;
+  const printSkeleton = onForm
+    ? { ...skeleton, positions: solid.info.formCorners, edgePaths: solid.info.formEdges }
+    : skeleton;
 
   let orientation, metrics;
   try {

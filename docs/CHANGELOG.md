@@ -74,8 +74,9 @@ onward every release gets a full entry here, and breaking changes to the
   and dimpled on others keep the fillet. A print on the form is turned as
   its resting face asks and set down on its own lowest point (the form can
   lie inside that face, and an opening takes its flat middle away); its
-  size is the mesh's, and its print-risk marks and edges are where its
-  corners lie on the form. Split cuts it in the middle of that height.
+  size is the mesh's, and its print-risk marks and edges run along the
+  form between where its corners lie on it. Split cuts it in the middle of
+  that height.
 
 - **Smooth curves the print of a subdivided shape too.** With Subdivide
   Once or Twice, Smooth moved the corners and left flat facets between them.

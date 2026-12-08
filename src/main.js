@@ -905,8 +905,8 @@ function regenerate({
   viewer.setMesh(stable.mesh, stable.orientation, {
     frame: shouldFrame,
     skeleton: stable.skeleton,
-    // (Picked and lit where they are on the print: compile.js.)
-    edgesAt: stable.printSkeleton?.positions,
+    // (Picked and lit where they run on the print: compile.js.)
+    edgePaths: stable.printSkeleton?.edgePaths,
     depth: stable.state.depth,
     heightMm: h,
   });

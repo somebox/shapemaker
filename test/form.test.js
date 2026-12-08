@@ -2313,6 +2313,41 @@ describe("Smooth as a form (subdivided shapes)", () => {
     assert.equal(plain.printSkeleton, plain.skeleton);
   });
 
+  it("traces each edge of a print on a form along the form, not across it", () => {
+    // A cube at Smooth 100: the straight line between two corners runs 5 mm
+    // inside the surface at its middle. Tight bends (a spike's tip) take
+    // more points than gentle ones.
+    for (const state of [{ base: "cube", soften: 100 }, { base: "icosahedron", spike: 0.5, subdiv: 1, soften: 60 },
+      { base: "icosahedron", spike: 2, soften: 40, smoothEngine: "field" }]) {
+      const r = compile(state);
+      const label = JSON.stringify(state);
+      const { offsets, points } = r.printSkeleton.edgePaths;
+      const C = r.printSkeleton.positions;
+      assert.equal(offsets.length, r.skeleton.edges.length + 1, label);
+      let off = 0, fewest = Infinity, most = 0;
+      r.skeleton.edges.forEach(([a, b], e) => {
+        const first = offsets[e] * 3, last = (offsets[e + 1] - 1) * 3;
+        for (let c = 0; c < 3; c++) {
+          assert.ok(Math.abs(points[first + c] - C[a * 3 + c]) < 1e-9, label);
+          assert.ok(Math.abs(points[last + c] - C[b * 3 + c]) < 1e-9, label);
+        }
+        const n = offsets[e + 1] - offsets[e];
+        fewest = Math.min(fewest, n);
+        most = Math.max(most, n);
+        // How far the path stands off the straight line between the corners.
+        for (let p = first; p <= last; p += 3) {
+          const ab = [0, 1, 2].map((c) => C[b * 3 + c] - C[a * 3 + c]);
+          const ap = [0, 1, 2].map((c) => points[p + c] - C[a * 3 + c]);
+          const t = (ab[0] * ap[0] + ab[1] * ap[1] + ab[2] * ap[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2);
+          off = Math.max(off, Math.hypot(...[0, 1, 2].map((c) => ap[c] - t * ab[c])));
+        }
+      });
+      assert.ok(fewest >= 5, `${label}: ${fewest} points on an edge`);
+      if (state.base === "cube") assert.ok(off > 5, `${label}: the curve stands ${off} mm off the chord`);
+      if (state.spike === 2) assert.ok(most > fewest, `${label}: every edge has ${most} points`);
+    }
+  });
+
   it("sets a print down on the points its triangles use", () => {
     // A buffer can keep a point no triangle uses; one under the print does not lift it.
     const r = compile({ base: "cube", soften: 60 });

@@ -574,6 +574,7 @@ export function buildShell(skeleton, opts) {
         formHoldSmooth: null,
         formFallback: null,
         formCorners: cornersOnto(skeleton.positions, shaper, built.rescale),
+        formEdges: edgesOnto(skeleton, shaper, built.rescale),
         field: {
           ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples", wallHeld: built.wall,
           rescale: built.rescale,
@@ -3230,6 +3231,8 @@ export function buildShell(skeleton, opts) {
       // laid out on landed on it, in their order (null off the form). The
       // print is measured and marked by these.
       formCorners: shaper ? cornersOnto(skeleton.positions, shaper) : null,
+      // And each of their edges, as the curve it follows there.
+      formEdges: shaper ? edgesOnto(skeleton, shaper) : null,
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
@@ -3268,6 +3271,59 @@ function cornersOnto(positions, shaper, scale = 1) {
     out[i + 2] = q[2] * scale;
   }
   return out;
+}
+
+/** How far a drawn piece of an edge on a form may run off the curve it stands for (mm). */
+const FORM_EDGE_TOL_MM = 0.05;
+/** Pieces each edge starts as, and how many times one may be halved. */
+const FORM_EDGE_START = 4;
+const FORM_EDGE_HALVINGS = 4;
+
+/**
+ * Each edge of `skeleton` as the curve it follows on the shaper's outer
+ * form, as points along it, each where it lands on the form (scaled as the
+ * shell was). A straight line between the corners would run inside a
+ * curved form, by 5 mm on a 100 mm cube at Smooth 100. Each edge starts in
+ * FORM_EDGE_START pieces, and a piece whose middle lands further than
+ * FORM_EDGE_TOL_MM off it is halved, up to FORM_EDGE_HALVINGS times.
+ * @returns {{ offsets: Uint32Array, points: Float64Array }}  edge e's points are offsets[e] … offsets[e+1] − 1
+ */
+function edgesOnto(skeleton, shaper, scale = 1) {
+  const P = skeleton.positions;
+  const edges = skeleton.edges ?? edgeList(skeleton.faces);
+  const out = [];
+  const offsets = new Uint32Array(edges.length + 1);
+  let a = 0, b = 0;
+  /** The point at `t` along the current edge, on the form (exactly its corners at 0 and 1). */
+  const land = (t) => {
+    const q = shaper.outerPoint([0, 1, 2].map((c) => (1 - t) * P[a * 3 + c] + t * P[b * 3 + c]));
+    return [q[0] * scale, q[1] * scale, q[2] * scale];
+  };
+  /** The points strictly between t0 and t1 that keep each piece within the tolerance. */
+  const between = (t0, p0, t1, p1, halvings) => {
+    if (halvings >= FORM_EDGE_HALVINGS) return;
+    const tm = (t0 + t1) / 2;
+    const pm = land(tm);
+    const off = Math.hypot(pm[0] - (p0[0] + p1[0]) / 2, pm[1] - (p0[1] + p1[1]) / 2, pm[2] - (p0[2] + p1[2]) / 2);
+    if (off <= FORM_EDGE_TOL_MM) return;
+    between(t0, p0, tm, pm, halvings + 1);
+    out.push(...pm);
+    between(tm, pm, t1, p1, halvings + 1);
+  };
+  for (let e = 0; e < edges.length; e++) {
+    [a, b] = edges[e];
+    offsets[e] = out.length / 3;
+    let p0 = land(0);
+    out.push(...p0);
+    for (let k = 1; k <= FORM_EDGE_START; k++) {
+      const p1 = land(k / FORM_EDGE_START);
+      between((k - 1) / FORM_EDGE_START, p0, k / FORM_EDGE_START, p1, 0);
+      out.push(...p1);
+      p0 = p1;
+    }
+  }
+  offsets[edges.length] = out.length / 3;
+  return { offsets, points: Float64Array.from(out) };
 }
 
 /**
