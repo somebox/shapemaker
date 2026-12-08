@@ -65,6 +65,25 @@ export function placeMesh(mesh, matrix) {
 }
 
 /**
+ * The lowest and highest z of the points a placed mesh's triangles use. A
+ * point in the buffer that no triangle uses (a field shell can keep one) is
+ * not part of the print, and would stretch its height and the plane band.
+ * @param {{ positions64: Float64Array, indices: ArrayLike<number> }} placed
+ * @returns {{ zLo: number, zHi: number }}
+ */
+function usedZRange(placed) {
+  const p = placed.positions64;
+  const I = placed.indices;
+  let zLo = Infinity, zHi = -Infinity;
+  for (let k = 0; k < I.length; k++) {
+    const z = p[I[k] * 3 + 2];
+    if (z < zLo) zLo = z;
+    if (z > zHi) zHi = z;
+  }
+  return { zLo, zHi };
+}
+
+/**
  * The distinct z values of a mesh's vertices, lowest first: the levels a
  * cut plane has to keep clear of. Reading and sorting them is the costly
  * part of placing a plane on a dense mesh (a subdivided globe has 186,000
@@ -201,14 +220,9 @@ export function rankSplitOrientations(skeleton, opts = {}) {
     let support = null;
     if (mesh) {
       const placed = placeMesh(mesh, matrix);
-      let zLo = Infinity, zHi = -Infinity;
-      const p = placed.positions64;
-      for (let i = 2; i < p.length; i += 3) {
-        if (p[i] < zLo) zLo = p[i];
-        if (p[i] > zHi) zHi = p[i];
-      }
+      const { zLo, zHi } = usedZRange(placed);
       const planeZ = snapPlaneZInBand(
-        vertexLevels(p), (zLo + zHi) * 0.5, zLo + (zHi - zLo) * band[0], zLo + (zHi - zLo) * band[1],
+        vertexLevels(placed.positions64), (zLo + zHi) * 0.5, zLo + (zHi - zLo) * band[0], zLo + (zHi - zLo) * band[1],
       );
       support = planeZ == null
         ? Infinity
@@ -596,25 +610,14 @@ function accumulateOverhang(pos, idx) {
 export function splitAtOrientation(mesh, skeleton, matrix) {
   try {
     let placed = placeMesh(mesh, matrix);
-    let zLo = Infinity, zHi = -Infinity;
-    let p = placed.positions64;
-    for (let i = 2; i < p.length; i += 3) {
-      if (p[i] < zLo) zLo = p[i];
-      if (p[i] > zHi) zHi = p[i];
-    }
+    let { zLo, zHi } = usedZRange(placed);
     // A pose found on the skeleton puts its corners on the bed. A print on
     // Smooth's form can lie off them, above or below: it is put down on its
     // own lowest point, where the plane band below starts.
     if (Math.abs(zLo) > 1e-6) {
       matrix = groundOn(matrix, mesh);
       placed = placeMesh(mesh, matrix);
-      p = placed.positions64;
-      zLo = Infinity;
-      zHi = -Infinity;
-      for (let i = 2; i < p.length; i += 3) {
-        if (p[i] < zLo) zLo = p[i];
-        if (p[i] > zHi) zHi = p[i];
-      }
+      ({ zLo, zHi } = usedZRange(placed));
     }
     const heightMm = zHi - zLo;
     const ranked = rankSplitPlanes(placed, {

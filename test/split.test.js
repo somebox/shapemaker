@@ -134,6 +134,35 @@ describe("splitMeshAtPlane", () => {
     assert.ok(split.planeZ >= 0.35 * heightMm - 1e-6 && split.planeZ <= 0.65 * heightMm + 1e-6, `plane ${split.planeZ} of ${heightMm}`);
   });
 
+  it("reads a print's height from the points its triangles use, not a spare one in the buffer", () => {
+    // A field shell can keep a point no triangle uses. Here one sits 100 mm
+    // under the bed: counted, it would stretch the height and put the whole
+    // plane band above the print, so no cut would be found.
+    const r = compileFresh({ base: "cube", depth: "solid", openings: false });
+    const M = r.orientation.matrix;
+    const plain = placeMesh(r.mesh, M);
+    const { heightMm } = heightOf(plain);
+    const P = r.mesh.positions64 ?? Float64Array.from(r.mesh.positions);
+    const n = P.length / 3;
+    const c = [0, 1, 2].map((k) => { let s = 0; for (let i = 0; i < n; i++) s += P[i * 3 + k]; return s / n; });
+    const down = [M[2], M[6], M[10]];
+    const t = transformPoint(M, c[0], c[1], c[2])[2] + 100;
+    const spare = c.map((v, k) => v - t * down[k]);
+    assert.ok(Math.abs(transformPoint(M, ...spare)[2] + 100) < 1e-9, "the spare point lies 100 mm under the bed");
+    const positions64 = Float64Array.from([...P, ...spare]);
+    const padded = { ...r.mesh, positions64, positions: new Float32Array(positions64) };
+
+    const split = splitAtOrientation(padded, r.skeleton, M);
+    assert.ok(split, "a plane is found");
+    assert.ok(Math.abs(split.heightMm - heightMm) < 1e-9, `height ${split.heightMm}, print ${heightMm}`);
+    assert.ok(split.planeZ >= 0.35 * heightMm - 1e-6 && split.planeZ <= 0.65 * heightMm + 1e-6, `plane ${split.planeZ} of ${heightMm}`);
+    assert.deepEqual(Array.from(split.matrix), Array.from(splitAtOrientation(r.mesh, r.skeleton, M).matrix));
+
+    // Ranking poses reads the same band on each.
+    const supports = (mesh) => rankSplitOrientations(r.skeleton, { mesh, canonicalMatrix: M }).map((o) => o.support);
+    assert.deepEqual(supports(padded), supports(r.mesh));
+  });
+
   it("icosidodeca hollow closed (annulus caps)", () => {
     const r = compileFresh({
       base: "icosidodeca",
