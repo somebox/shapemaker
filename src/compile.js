@@ -472,20 +472,33 @@ export function restOnFace(result, faceIndex) {
 
 /**
  * The two skeletons to carry a resting face across, when a rebuild may
- * number the faces anew (main.js, with `followFace`). Where both builds
- * were laid out on flat faces and moved onto Smooth's form, those faces
- * (`restSkeleton`); otherwise the shapes themselves. A layout's flat faces
- * and a curved shape's do not compare: switching Print to Cut or Fold on a
- * cube at Subdivide Twice and Smooth 100 would move 144 of its 192 faces.
- * @param {{ skeleton: object, restSkeleton?: object }} last
- * @param {{ skeleton: object, restSkeleton?: object }} next
+ * number the faces anew (main.js, with `followFace`). Where both are
+ * prints with flat faces under them, those (`flatFaces`): a subdivided
+ * print at Smooth 0 and its layout at any Smooth have their corners in the
+ * same places. Otherwise the shapes themselves. Flat faces and a curved
+ * shape's do not compare: switching Print to Cut or Fold on a cube at
+ * Subdivide Twice and Smooth 100 would move 144 of its 192 faces, and so
+ * would moving Smooth up from 0 against the curved shape.
+ * @param {{ skeleton: object, restSkeleton?: object, state?: object }} last
+ * @param {{ skeleton: object, restSkeleton?: object, state?: object }} next
  * @returns {[object, object]}
  */
 export function faceSkeletons(last, next) {
-  const laidOut = (r) => Boolean(r.restSkeleton) && r.restSkeleton !== r.skeleton;
-  return laidOut(last) && laidOut(next)
-    ? [last.restSkeleton, next.restSkeleton]
-    : [last.skeleton, next.skeleton];
+  const a = flatFaces(last), b = flatFaces(next);
+  return a && b ? [a, b] : [last.skeleton, next.skeleton];
+}
+
+/**
+ * A print's faces with no corner moved by Smooth: the layout it was laid
+ * out on, or its own skeleton where Smooth moved none. Null for a
+ * subdivided print on its smoothed facets (a form that does not hold),
+ * and for Cut and Fold, which have no `restSkeleton` and show the shape.
+ */
+function flatFaces(result) {
+  if (!result.restSkeleton) return null;
+  if (result.restSkeleton !== result.skeleton) return result.restSkeleton;
+  const { subdiv = 0, soften = 0 } = result.state ?? {};
+  return subdiv > 0 && soften > 0 ? null : result.skeleton;
 }
 
 /** The Wall control's step. A wall offered under it is hundredths of a millimetre. */

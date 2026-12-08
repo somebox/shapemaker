@@ -2338,6 +2338,29 @@ describe("Smooth as a form (subdivided shapes)", () => {
     assert.equal(to, print.restSkeleton);
   });
 
+  it("keeps the face a print rests on when Smooth moves up from 0 and back", () => {
+    // At Smooth 0 the print rests on the shape's own flat faces; above it,
+    // on its layout, whose corners are the same but whose faces are listed
+    // in another order. Carried against the curved shape instead, most
+    // faces would land on another.
+    clearPipelineCache();
+    const flat = compile({ base: "cube", subdiv: 2, soften: 0 });
+    const curved = compile({ base: "cube", subdiv: 2, soften: 100 });
+    assert.ok(flat.validation.ok && curved.validation.ok);
+    assert.equal(flat.restSkeleton, flat.skeleton);
+    assert.notEqual(curved.restSkeleton, curved.skeleton);
+    /** The corners of face f of a print, which is the same face on both. */
+    const corners = (r, f) => [...r.restSkeleton.faces[f]].sort((x, y) => x - y).join(" ");
+    const n = flat.skeleton.faces.length;
+    let movedOnShapes = 0;
+    for (let f = 0; f < n; f++) {
+      assert.equal(corners(curved, follow(faceSkeletons(flat, curved), f)), corners(flat, f), `face ${f}, Smooth 0 to 100`);
+      assert.equal(corners(flat, follow(faceSkeletons(curved, flat), f)), corners(curved, f), `face ${f}, Smooth 100 to 0`);
+      if (corners(curved, followFace(flat.skeleton, f, curved.skeleton)) !== corners(flat, f)) movedOnShapes++;
+    }
+    assert.ok(movedOnShapes > n / 2, "the flat faces against the curved shape move most faces");
+  });
+
   it("closes an opening that curving onto the form brings under the 0.2 mm floor", () => {
     // Laid out on the flat faces each opening is 0.22 mm across; on this
     // tightly curved form it would be 0.17 mm.
