@@ -14,6 +14,7 @@ import { faceFrames } from "../src/faceframe.js";
 import { clearPipelineCache } from "../src/pipeline.js";
 import { loadCsg, subtractAll } from "../src/solid/csg.js";
 import { selfIntersections } from "./self-intersect.js";
+import { filletCeiling } from "../src/limits.js";
 
 await loadCsg();
 
@@ -73,19 +74,63 @@ describe("Through openings", () => {
     // the middle of a side, where a square opening comes nearest its
     // centre: the nearest sample read 0.3% over the opening's width. The
     // cutter's edge there lies along the inset's own, so the figure is the
-    // inset's width, twice the edge distance less the border.
+    // inset's width, twice the edge distance less the border, less what
+    // the nudge on the cutter's points can take off it (√2 nudges a side).
     const r = build({ base: "cube" });
     assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
     const frac = r.state.borderFraction;
+    // A 100 mm cube's face centre is 50/√3 mm from each edge, its inradius.
+    const nudged = 2 * Math.SQRT2 * 1e-4 * (50 / Math.sqrt(3));
     for (const f of r.metrics.faceMetrics) {
       const designed = 2 * f.borderMinMm * (1 / frac - 1);
       assert.ok(
-        Math.abs(f.openingMinDiameterMm - designed) < 1e-9 * designed,
+        Math.abs(f.openingMinDiameterMm - (designed - nudged)) < 1e-9 * designed,
         `face ${f.faceIndex}: ${f.openingMinDiameterMm} mm, designed ${designed}`,
       );
     }
-    // A 100 mm cube's face centre is 50/√3 mm from each edge; the border takes 36%.
-    assert.ok(Math.abs(r.metrics.openingMinDiameterMm - 2 * (50 / Math.sqrt(3)) * 0.64) < 1e-9);
+    // The border takes 36%.
+    assert.ok(Math.abs(r.metrics.openingMinDiameterMm - (2 * (50 / Math.sqrt(3)) * 0.64 - nudged)) < 1e-9);
+  });
+
+  it("holds the floor to the cutter as nudged", () => {
+    // Each cutter point is nudged by up to 1e-4 of the largest inradius
+    // along each axis, which can bring an edge √2 nudges nearer the face
+    // centre: 1.2 µm a side on a 30 mm cube. An opening designed 1.5 µm
+    // over the 0.2 mm floor read 0.2015 mm and was cut, where its cutter
+    // can be narrower than the floor.
+    const D = 30;
+    const edgeDist = D / (2 * Math.sqrt(3));
+    const nudged = 2 * Math.SQRT2 * 1e-4 * edgeDist;
+    const at = (w) => build({
+      base: "cube", circumdiameterMm: D, borderFraction: 1 - w / (2 * edgeDist), filletMm: 0, wallMm: 0.4,
+    });
+    const open = at(0.2035);
+    assert.equal(open.validation.ok, true, open.validation.errors[0]?.message);
+    const got = open.metrics.openingMinDiameterMm;
+    assert.ok(Math.abs(got - (0.2035 - nudged)) < 1e-9, `reports ${got}`);
+    const closed = at(0.2015);
+    assert.equal(closed.metrics.openingMinDiameterMm, 0);
+    assert.ok(closed.validation.warnings.some((w) => /^6 of 6 faces .* stay closed/.test(w.message)));
+  });
+
+  it("leaves a face the nudge keeps closed out of the Fillet slider's maximum", () => {
+    // The narrowest face of this shape is designed 0.205 mm across, and
+    // Through keeps it closed. The Fillet ceiling went by it all the same
+    // and stopped at 0.08 mm; the faces that open take 1.2 mm.
+    const state = {
+      base: "random", seed: 1700, points: 12, circumdiameterMm: 60, wallMm: 0.8, filletMm: 0,
+    };
+    const frames = faceFrames(build({ ...state, openings: false }).skeleton);
+    let narrowest = 0;
+    frames.forEach((f, i) => {
+      if (f.edgeDistMin < frames[narrowest].edgeDistMin) narrowest = i;
+    });
+    const r = build({ ...state, borderMm: frames[narrowest].edgeDistMin - 0.1025, borderFraction: null });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.equal(r.metrics.faceMetrics.find((f) => f.faceIndex === narrowest).openingMinDiameterMm, 0);
+    const counted = filletCeiling(r.skeleton, { ...r.state, openingAxis: "center" }, frames);
+    assert.ok(counted < 0.1, `with the closed face: ${counted}`);
+    assert.ok(r.metrics.limits.filletMmMax > 1, `ceiling ${r.metrics.limits.filletMmMax}`);
   });
 
   it("goes straight through where Normal leans back", () => {

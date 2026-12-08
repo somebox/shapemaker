@@ -583,8 +583,8 @@ ellipse, and the face takes the bare inset polygon, whose straight edges
 are built exactly. A face whose built rim would still come within 0.1 mm
 of the centroid stays closed. The smallest opening reported, per face and
 for the shape, is this same measure: twice the built rim's distance from the
-centroid (under Through sides, the cutter's), not twice its nearest
-sample's. It is never over the opening as designed, and falls short of it
+centroid (under Through sides, the cutter's, less the most the nudge on its
+points, below, can bring an edge in), not twice its nearest sample's. It is never over the opening as designed, and falls short of it
 by what the rim's straight segments cut off a curved outline. Where the
 opening is round at the middle of a side (an ellipse, or a small triangle
 whose fillet fills it) that is about 3% at Normal quality, 10% at Draft
@@ -677,7 +677,8 @@ such a face, each of the 35 with the warning below. Closed, 29 of the 35
 cross in fewer places, one of them nowhere, and none of the 101 in more;
 the warning names fewer faces on 40 of them, on five of those none. The
 Fillet slider's ceiling leaves these faces out, as it leaves out a face
-too thin on the outer face. On 37 of the 101 states one of them had the
+too thin on the outer face (under Through sides, with the cutter's nudge
+taken off, as the shell measures it). On 37 of the 101 states one of them had the
 least room, and the ceiling now goes by the faces left: it is 1.3 times
 as high at the median and 4.3 times at most, was at most 0.29 mm on those
 states and is at most 0.43 mm. No mesh, warning or other limit changes
@@ -776,8 +777,12 @@ surface one wall inside a ridge rounded by r ≤ wall — rather than a copy of
 the rounded outside. A copy would round the cavity's ridges and spike tips
 with the full radius, leaving material along them that the cutters trim into
 thin rods or loose pieces. Larger radii keep the copied cavity. Cutter
-vertices get a fixed nudge of 1e-4 × the largest inradius so cutter features
-never coincide exactly with shell planes. The boolean output then has edges
+vertices get a fixed nudge of up to 1e-4 × the largest inradius along each
+axis so cutter features never coincide exactly with shell planes. That can
+bring a cutter edge up to √2 nudges nearer the face centroid (5.7 µm on a
+shape whose largest inradius is 40 mm), and the cutter's clearance from the
+centroid is taken that much less, for the 0.2 mm floor and for the opening
+reported. The boolean output then has edges
 shorter than 1e-5 × the part size collapsed (only where the collapse fuses no
 other edges and turns no triangle by more than 60°), and flat triangles — a
 corner within that distance of the opposite edge — removed (`collapseCoincident`,
@@ -821,7 +826,11 @@ wind against the face rings beside it, not by their own normal: Truncate
 and Distort can leave a run a few microns long under a band half a
 millimetre wide, and a knee mitre or an end-row merge can move its end
 column past its first sample, which turns that quad over. (Such a strip
-still folds, and the shape may cross itself there.) As a safety net any
+still folds, and the shape may cross itself there. It is built, not
+refused: on the two regression shapes the end goes back 0.05–0.39 µm, and
+of the pairs of triangles that cross, 44 of 3,428 are at such folds. The
+rest lie elsewhere on those shapes, and both carry the "could not be
+fitted" warning.) As a safety net any
 crease whose rolling-ball band would be narrower than 0.1 % of the
 circumradius stays sharp (a micrometre strip is degenerate in float32). Rim
 lips are rolling-ball fillets between the face plane and the actual opening
@@ -845,15 +854,63 @@ parent face Smooth has bent, two strips' ends at a corner can stay microns
 apart on nearly one ray from the face centre, and the opening's points on
 those two rays then coincide. Only along one surface: an edge through the
 wall with no length means a wall that is not there, and that mesh is still
-refused. Through's boolean makes its own mesh and is not touched.
+refused. And only where the edge's two ends share no neighbour but the
+corners opposite it, as in the boolean's own collapse below: elsewhere it
+would fuse two other edges, or pinch the surface to one point that two
+sheets meet at, which the edge checks do not see. Such an edge stays, and
+the mesh is refused. Through's boolean makes its own mesh and is not
+touched.
+The STL holds the shell placed on its resting face, or a split half on its
+cut, and placing turns and moves it before the file rounds it to float32
+again, so two ends a float32 step apart where the mesh was checked can be
+one point there. The placed mesh is checked too: such an edge becomes one
+point in the same way and within the same surface. A corner a few
+nanometres off the long edge of its triangle can also land on that edge;
+where the corner and the edge are on one surface the edge is flipped, so
+the triangle on its other side is split at that corner and the flat one
+goes, with the surface where it was. Across the wall either would leave a
+wall with no thickness, and stays to be refused. The shell names each
+point's surface (outer, inner); a split half keeps the names, and a cut
+point on an edge through the wall is on neither. A mesh that names none
+(Through's boolean) is not repaired. A print-clip plate is solid, one
+surface, with its triangles sharing their points. Every placed mesh is
+checked, not only one with a triangle of no area: a wall thinner than a
+float32 step (7.6 nm, 100 mm from the origin) has its two surfaces on one
+set of points there, and no volume. Where only some walls are that thin
+the solid keeps its volume, so the inner surface is also measured against
+the outer one, triangle by triangle: where two come within a sixteenth of
+a float32 step at the mesh's largest coordinate (0.48 nm, 100 mm from
+the origin), on or through each other, and were farther apart than that
+as built, placing closed the wall, and the shape is refused. As built is
+measured on the triangles the shell had before placing, not on repaired
+ones, since a merged edge makes a triangle that was not built; a
+triangle a flip made is always measured. With one test on both sides, a
+pair that placing does not move apart is never refused, such as a wall
+of 0.95 nm at z = 1, which float32 holds exactly. Two triangles that
+already touch or cross as built are left. The folds Smooth leaves, which
+the build warns of, are such: 13, 12, 130 and 101 pairs on four shapes in
+the wall-mode and recovery tests. A triangle through the wall, at a rim
+or on a cut, meets both surfaces and is not measured. Triangles are
+mostly wider than the wall, so their boxes overlap across it and each
+such pair is tested against the other's plane: about 20 ms on a shell of
+95,000 triangles and 60 ms on one of 575,000, each time a shape is placed
+(built, written, or split on a plane). A placed mesh that still fails the check is refused
+when the shape is built, and a split plane whose half fails is passed
+over. Where an edit numbers the faces anew and the app keeps the shell on
+the face it rested on, that pose is checked the same way (`restOnFace`).
+Of the 68 regression states, 2 had edges that placing makes one point: 1
+and 6 of them, whose 2 and 12 triangles had no area in the STL.
+One state in the wall-mode tests had such a corner, 2 nm off its edge,
+and so did a plate of welded corner clips in the sheet tests.
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the
 border band along that edge on open faces, 80% of the centroid–edge distance on
-closed ones) and corner trim ($0.45 \cdot \text{len}$, and short of the
-edge's first subdivision vertex from that corner: that vertex is a corner of
-the faces beside the edge and needs its own strip column, and at Subdivide 2
-it sits a quarter of the way along, within reach of a needle corner's trim),
+closed ones) and corner trim ($0.45 \cdot \text{len}$, and a millionth of
+the edge short of its first subdivision vertex from that corner: that vertex
+is a corner of the faces beside the edge and needs its own strip column, and
+at Subdivide 2 it sits a quarter of the way along, within reach of a needle
+corner's trim; a trim that ended on the vertex would drop its column),
 and each rim to its face's remaining flat and wall — one small feature never
 caps the whole model. The applied range is reported as `metrics.roundingMm` {min,max}; the
 slider ceiling (`limits.roundingMmMax`) is computed over the macro-edge graph
@@ -1152,8 +1209,9 @@ are an aesthetic preference when area is similar — they are not a trump
 over a much larger cut. The HUD cut-height slider walks that plane list;
 it is a seam/shape knob, not a second overhang ranking. Ranked planes
 are tried until one seals; both halves are capped and must pass mesh
-invariants. A failed plane or orientation leaves the last sealed preview
-in place.
+invariants, also as their STLs hold them, resting on the cut. A failed
+plane or orientation, ranked or picked on the slider, leaves the last
+sealed preview in place.
 
 ### Export
 

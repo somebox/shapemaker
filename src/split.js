@@ -8,7 +8,7 @@
 
 import { groundOn, transformPoint, orientationForDirection } from "./orient.js";
 import { toFaceFrame } from "./faceframe.js";
-import { toMesh, assertMeshInvariants } from "./mesh.js";
+import { toMesh, assertMeshInvariants, placeForStl } from "./mesh.js";
 import { triangulateRegions, shoelace, segmentsCross } from "./geom/capfill.js";
 
 /** Cap triangles use this faceId sentinel (face-pick disabled during split). */
@@ -61,6 +61,7 @@ export function placeMesh(mesh, matrix) {
     positions64,
     indices: mesh.indices,
     faceId: mesh.faceId,
+    ...(mesh.surface ? { surface: mesh.surface } : {}),
   };
 }
 
@@ -471,7 +472,11 @@ export function findSplitPlane(placedMesh, opts) {
 }
 
 /**
- * Split a placed mesh at z = zMm into upper (A) and lower (B) watertight halves.
+ * Split a placed mesh at z = zMm into upper (A) and lower (B) watertight
+ * halves. Each half is checked as its STL holds it, resting on its cut
+ * ({@link halfExportMatrices}, {@link placeForStl}): this throws where a
+ * half cannot be written so, whether the plane was ranked or picked by
+ * hand.
  * @param {import('./mesh.js').Mesh} placedMesh
  * @param {number} zMm
  * @returns {{ a: import('./mesh.js').Mesh, b: import('./mesh.js').Mesh, planeZ: number, cutArea: number, volumeMm3A: number, volumeMm3B: number }}
@@ -480,6 +485,9 @@ export function splitMeshAtPlane(placedMesh, zMm) {
   const cut = cutMesh(placedMesh, zMm);
   const a = finalizeHalf(cut, "a");
   const b = finalizeHalf(cut, "b");
+  const { matrixA, matrixB } = halfExportMatrices(zMm);
+  placeForStl(a.mesh, matrixA);
+  placeForStl(b.mesh, matrixB);
   return {
     a: a.mesh,
     b: b.mesh,
@@ -627,6 +635,7 @@ export function splitAtOrientation(mesh, skeleton, matrix) {
     for (let i = 0; i < ranked.length; i++) {
       try {
         const { a, b, planeZ, cutArea, volumeMm3A, volumeMm3B } = splitMeshAtPlane(placed, ranked[i].planeZ);
+        // A half that cannot be written resting on its cut fails this plane.
         const { matrixA, matrixB } = halfExportMatrices(planeZ);
         return {
           a,
@@ -739,11 +748,17 @@ function cutMesh(mesh, c) {
 
   /** @type {number[]} */
   const verts = [];
+  // Which surface each point is on (mesh.surface), for placeForStl: a cut
+  // point takes its edge's surface, or 2 on an edge through the wall.
+  const surface = mesh.surface ?? null;
+  /** @type {number[]|null} */
+  const labels = surface ? [] : null;
   const remap = new Int32Array(nVerts).fill(-1);
   const ensureOrig = (vi) => {
     if (remap[vi] >= 0) return remap[vi];
     const ni = verts.length / 3;
     verts.push(pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]);
+    labels?.push(surface[vi]);
     remap[vi] = ni;
     return ni;
   };
@@ -760,6 +775,7 @@ function cutMesh(mesh, c) {
     const y = pos[a * 3 + 1] + t * (pos[b * 3 + 1] - pos[a * 3 + 1]);
     const ni = verts.length / 3;
     verts.push(x, y, c);
+    labels?.push(surface[a] === surface[b] ? surface[a] : 2);
     edgeCut.set(key, ni);
     return ni;
   };
@@ -859,6 +875,7 @@ function cutMesh(mesh, c) {
 
   return {
     verts,
+    labels,
     trisA,
     faceA,
     trisB,
@@ -1019,10 +1036,13 @@ function finalizeHalf(cut, which) {
   const used = new Map();
   /** @type {number[]} */
   const newPos = [];
+  /** @type {number[]|null} */
+  const newLabels = cut.labels ? [] : null;
   const mapV = (vi) => {
     if (used.has(vi)) return used.get(vi);
     const ni = newPos.length / 3;
     newPos.push(verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]);
+    newLabels?.push(cut.labels[vi]);
     used.set(vi, ni);
     return ni;
   };
@@ -1033,6 +1053,7 @@ function finalizeHalf(cut, which) {
     newIdx,
     Uint32Array.from(baseFace),
   );
+  if (newLabels) mesh.surface = Uint8Array.from(newLabels);
   const check = assertMeshInvariants(mesh);
   return { mesh, volumeMm3: check.volume };
 }

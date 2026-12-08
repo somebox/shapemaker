@@ -17,7 +17,7 @@
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
 import { runPipeline, hullSkeletonForBase, shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeOrientation, defaultRestingFace, shellOrientation } from "./orient.js";
-import { toMesh } from "./mesh.js";
+import { placeForStl, toMesh } from "./mesh.js";
 import { computeMetrics, shapeMeasures } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning, filletCeiling } from "./limits.js";
 import { validateState } from "./validate.js";
@@ -315,6 +315,10 @@ export function compile(partial = {}) {
   let orientation, metrics;
   try {
     orientation = shellOrientation(restSkeleton, faceIndex, onForm ? solid.mesh : null);
+    // The STL holds the shell placed on this face, rounded to float32
+    // again: a mesh that cannot be written so fails here, as the mesh
+    // check fails, not when its file is made.
+    placeForStl(solid.mesh, orientation.matrix);
     const limits = limitsFor(restSkeleton, state, solid.info.closedAtInnerEnd);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
@@ -446,6 +450,24 @@ export function compile(partial = {}) {
     orientation,
     state: { ...state, faceIndex },
   };
+}
+
+/**
+ * A built shell rested on another of its faces (main.js keeps the
+ * underside when an edit numbers the faces anew). The STL holds the shell
+ * in that pose, so it is checked there as compile checks its own
+ * ({@link placeForStl}): this throws where the shell cannot be written so.
+ * Limits and the metrics stay as compile found them.
+ * @param {{ skeleton: object, restSkeleton?: object, printSkeleton?: object, mesh: import('./mesh.js').Mesh, state: object }} result  from compile()
+ * @param {number} faceIndex
+ */
+export function restOnFace(result, faceIndex) {
+  // On the faces the shell rests on, and down on its mesh where it lies on
+  // Smooth's form, as compile() places it.
+  const onForm = result.printSkeleton && result.printSkeleton !== result.skeleton ? result.mesh : null;
+  const orientation = shellOrientation(result.restSkeleton ?? result.skeleton, faceIndex, onForm);
+  placeForStl(result.mesh, orientation.matrix);
+  return { ...result, orientation, state: { ...result.state, faceIndex } };
 }
 
 /** The Wall control's step. A wall offered under it is hundredths of a millimetre. */

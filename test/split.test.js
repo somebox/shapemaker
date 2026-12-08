@@ -116,6 +116,52 @@ describe("splitMeshAtPlane", () => {
     assert.ok(split, "a ranked plane seals");
     assert.ok(volumeOf(split.a) > 0);
     assert.ok(volumeOf(split.b) > 0);
+    // Each half still says which surface each of its points is on, so its
+    // STL never joins the outer surface to the inner one.
+    for (const half of [split.a, split.b]) {
+      assert.equal(half.surface.length, half.positions.length / 3);
+      assert.deepEqual([...new Set(half.surface)].sort(), [0, 1]);
+    }
+  });
+
+  it("names a cut point on an edge through the wall as neither surface", () => {
+    // A tetrahedron with its base on the outer surface (0) and its apex on
+    // the inner one (1), cut half way up: the three cut points are on
+    // edges from one surface to the other.
+    const mesh = placeMesh({
+      positions: Float64Array.from([0, 0, 0, 10, 0, 0, 0, 10, 0, 3, 3, 10]),
+      indices: Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]),
+      faceId: new Uint32Array(4),
+      surface: Uint8Array.from([0, 0, 0, 1]),
+    }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const { a, b } = splitMeshAtPlane(mesh, 5);
+    assert.deepEqual([...a.surface].sort(), [1, 2, 2, 2]);
+    assert.deepEqual([...b.surface].sort(), [0, 0, 0, 2, 2, 2]);
+  });
+
+  it("refuses a plane whose half cannot be written resting on its cut", () => {
+    // A tetrahedron A B D E with its top A B D at z = 0 and E 200 mm
+    // below. Its side A B E is split at 4, 2 pm below the middle of A B.
+    // Cut at z = −100, half A is moved up 100 mm to rest on its cut,
+    // where a float32 step is 7.6 nm: 4 lands on A B, and A B 4 has no
+    // area. The plane fails here, as the slider picks it too, rather than
+    // giving a half whose STL fails.
+    const indices = Uint32Array.from([0, 1, 2, 1, 0, 4, 0, 3, 4, 4, 3, 1, 2, 1, 3, 0, 2, 3]);
+    const at = (surface) => placeMesh({
+      positions: Float64Array.from([0, 0, 0, 2, 0, 0, 1, 2, 0, 1, 0, -200, 1, 0, -2e-9]),
+      indices,
+      faceId: new Uint32Array(6),
+      ...(surface ? { surface } : {}),
+    }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const { matrixA } = halfExportMatrices(-100);
+    // With no surfaces named the flat triangle cannot be repaired.
+    const unnamed = at(null);
+    assert.equal(assertMeshInvariants(unnamed).triangleCount, 6);
+    assert.throws(() => splitMeshAtPlane(unnamed, -100), /degenerate triangle/);
+    // On one surface its edge A B is flipped, and the half is written.
+    const { a } = splitMeshAtPlane(at(new Uint8Array(5)), -100);
+    const stl = writeBinaryStl(a, { matrix: matrixA });
+    assert.equal(new DataView(stl).getUint32(80, true), a.indices.length / 3);
   });
 
   it("cuts a print on Smooth's form in the middle of its own height, set down on its lowest point", () => {

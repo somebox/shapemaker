@@ -253,11 +253,32 @@ onward every release gets a full entry here, and breaking changes to the
     leave one a few microns long under a band half a millimetre wide. Where
     a knee or a merged end moved such a run's end past its first point, its
     rounded strip was built facing in. Strips now face the way the faces
-    beside them do. The strip still folds there.
+    beside them do. The strip still folds there, by under half a micron
+    (0.05–0.39 µm on the two regression shapes), and the shape is built
+    rather than refused: on those two shapes 44 of the 3,428 pairs of
+    triangles that cross are at such folds, the rest lie elsewhere, and
+    both carry the warning.
   - Where Smooth bends a parent face, two rounded edges can end microns
     apart at one of its corners, on nearly one line from the face centre,
     and the opening got two points that are one point in the STL. Such
     points are now one point.
+  - The STL holds the shape placed on its resting face, rounded to float32
+    again, and there two more points can be one, or a corner can land on
+    the far edge of its triangle. The placed mesh is now checked too: such
+    points become one the same way, such an edge is flipped, never across
+    the wall (a split half keeps which surface each point is on), and a
+    shape whose placed mesh still fails is refused when it is built (and a
+    split plane whose half fails is not used, also one picked on the
+    cut-height slider, and a resting face kept across an edit is checked
+    too), rather than written with triangles of no area (2
+    and 12 of them on two of the regression shapes, 1 on a third, and 1
+    on a plate of welded corner clips, whose triangles now share their
+    points), or, where a wall is thinner than a float32 step (7.6 nm
+    100 mm from the origin), with no volume or with placing closing the
+    wall: bringing the inner surface within 0.48 nm of the outer one
+    there, or through it, where they were farther apart as built.
+    Surfaces that already touch or cross as built, at the folds the
+    warning names, are left as before.
   - The 2 still failing are the Even-wall fault above. It also lets 3 more
     states build with walls hundredths of a millimetre thick, as 3 others
     already did.
@@ -298,7 +319,9 @@ onward every release gets a full entry here, and breaking changes to the
   nearest point of its rim, where it used to be the nearest of the points
   the rim is built from. That read 4.86 mm on the shape above, and 5% over
   what was built on a dodecahedron at Subdivide Once (6.48 mm for 6.16 mm).
-  Under Through sides it is measured on the cutter. On a shape that has
+  Under Through sides it is measured on the cutter, less the few microns
+  its points are nudged by to keep the boolean clear of contacts, and the
+  0.2 mm floor is held to that. On a shape that has
   not changed the figure reads the same or lower: about 3% lower where the
   openings are round (10% at Draft quality), and far lower on a sliver
   face, where the points all lie far out along the face and the rim
@@ -337,9 +360,10 @@ onward every release gets a full entry here, and breaking changes to the
   past their opening. Their walls could cross before.
 
   The Fillet slider's maximum used to count every face. It now leaves out
-  a face whose opening would be under 0.2 mm across on the outer face, and
-  one closed where its opening meets the inner surface: both stay closed,
-  and the slider can go further on shapes that have them.
+  a face whose opening would be under 0.2 mm across on the outer face
+  (under Through sides, once the cutter's nudge is taken off), and one
+  closed where its opening meets the inner surface: both stay closed, and
+  the slider can go further on shapes that have them.
 
   Under Scaled walls and under Straight sides the 0.2 mm is held on the
   outer face only, and an opening can be narrower where it meets the inner
