@@ -350,6 +350,10 @@ describe("edges float32 cannot hold", () => {
     const mesh = { ...toMesh(near, indices, faceId), surface: Uint8Array.from([0, 0, 0, 0, 1]) };
     assert.throws(() => placeForStl(mesh, up), /degenerate triangle/);
     assert.throws(() => writeBinaryStl(mesh, { matrix: up }), /degenerate triangle/);
+    // Two cut points on edges through the wall (2) name no one surface:
+    // they can be either side of it, and are not made one either.
+    const cut = { ...mesh, surface: Uint8Array.from([0, 0, 0, 2, 2]) };
+    assert.throws(() => placeForStl(cut, up), /degenerate triangle/);
   });
 
   it("that placing lays a corner on are flipped", () => {
@@ -371,6 +375,9 @@ describe("edges float32 cannot hold", () => {
     // thickness where 4 lands: not flipped, refused.
     const across = { ...mesh, surface: Uint8Array.from([0, 0, 0, 0, 1]) };
     assert.throws(() => placeForStl(across, up), /degenerate triangle/);
+    // Nor where A, B and 4 are cut points through the wall, on no one surface.
+    const cut = { ...mesh, surface: Uint8Array.from([2, 2, 0, 0, 2]) };
+    assert.throws(() => placeForStl(cut, up), /degenerate triangle/);
   });
 
   it("that placing brings to one point and cannot go refuse the STL", () => {
@@ -513,6 +520,25 @@ describe("the wall check's distance test", () => {
     const L = Float64Array.from(P.map((x, i) => (i >= 9 && i % 3 === 2 ? 1e-6 : x)));
     assert.ok(trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2e-6));
     assert.ok(!trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2 ** -30));
+  });
+
+  it("finds a sliver inside another, edges and corners clear of it", () => {
+    // Both 2^-26 high along the diagonal, float32 exactly; the inner one
+    // lies in the outer one's plane, its corners inside it.
+    const h = 2 ** -26, s = 2 ** -28;
+    const P = Float64Array.from([
+      -1, -1, -1, 1, 1, 1, 0, h, -h,
+      -s, -s + (3 * h) / 8, -s - (3 * h) / 8, s, s + (3 * h) / 8, s - (3 * h) / 8, 0, (7 * h) / 16, (-7 * h) / 16,
+    ]);
+    for (const k of [-27, -40, -60]) {
+      assert.ok(trianglesWithin(P, [0, 3, 6], [9, 12, 15], 2 ** k), `2^${k}`);
+      assert.ok(trianglesWithin(P, [9, 12, 15], [0, 3, 6], 2 ** k), `2^${k}, the other way`);
+    }
+    // Lifted 2^-20 off that plane, it is within 2^-19 and not 2^-27.
+    const n = [-4 * h, 2 * h, 2 * h], len = Math.hypot(...n);
+    const L = Float64Array.from(P.map((x, i) => (i >= 9 ? x + (n[i % 3] / len) * 2 ** -20 : x)));
+    assert.ok(trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2 ** -19));
+    assert.ok(!trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2 ** -27));
   });
 });
 
