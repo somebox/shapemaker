@@ -11,6 +11,8 @@ import { BASES, isKnownBase } from "./bases.js";
 import { hullToSkeleton, MERGE_POLICY_ID, MERGE_SKIP_ID } from "./hull.js";
 import { edgeList, assertStarShaped } from "./skeleton.js";
 import { buildShell, createThroughMemory, OPENING_GENERATORS } from "./solid/shell.js";
+import { formShapeHolds } from "./solid/form.js";
+import { faceFrames } from "./faceframe.js";
 import { validationError } from "./validate.js";
 import { DEFAULT_STATE } from "./schema.js";
 import { jitterPoints } from "./points/jitter.js";
@@ -183,6 +185,8 @@ function createPipeline() {
   // Smooth's form, kept under the solid's key without Smooth: the next
   // Smooth on the same shape starts from it (createThroughMemory).
   const throughMemories = new Map();
+  // Whether a solid Smooth's form could be made of (`parentTakesForm`).
+  const formShapes = new Map();
 
   // LRU: a hit re-inserts the key so the most-recently-used entry survives
   // eviction (Map preserves insertion order; delete+set refreshes it).
@@ -217,22 +221,38 @@ function createPipeline() {
     return { skeleton, hullKey };
   };
 
+  /** Through sides, which a subdivided shape cuts from its flat facets (the radius field turns them Tapered, decision 2). */
+  const throughFacets = (state) => state.smoothEngine !== "field" && (state.openings ?? DEFAULT_STATE.openings) &&
+    (state.openingAxis ?? DEFAULT_STATE.openingAxis) === "through";
+  /** The solid a subdivided shape was cut from, at the size it is built. */
+  const parentOf = (base, state) =>
+    scaleSkeleton(unit(base, { ...flatState(state), subdiv: 0 }).skeleton, state.circumdiameterMm / 2);
+  /** Whether that solid is one Smooth's form can be made of (`formShapeHolds`), per solid and size. */
+  const parentTakesForm = (base, state) => {
+    const key = JSON.stringify({ hullKey: unit(base, { ...flatState(state), subdiv: 0 }).hullKey, d: state.circumdiameterMm });
+    return remember(formShapes, key, () => {
+      const parent = parentOf(base, state);
+      return formShapeHolds(parent, faceFrames(parent));
+    }, 4);
+  };
+
   /**
    * What the printed shell of a subdivided shape with Smooth is laid out
    * on: the shape's own faces, with their corners where they were before
    * Smooth moved them, so each sub-face lies flat in the face it was cut
    * from. Null where the shell is laid out on the shape itself: no
-   * Subdivide or no Smooth, or Through sides (cut from flat facets still;
-   * the radius field turns them Tapered, decision 2).
+   * Subdivide or no Smooth, Through sides (`throughFacets`), or a solid
+   * cut from one no form is made of (the build would find so first, and
+   * keep the facets). A form refused as it is built is found only by the
+   * build (`run`).
    */
   const layoutOf = (base, state) => {
-    const through = state.smoothEngine !== "field" && (state.openings ?? DEFAULT_STATE.openings) &&
-      (state.openingAxis ?? DEFAULT_STATE.openingAxis) === "through";
-    if (!((state.subdiv ?? 0) > 0 && (state.soften ?? 0) > 0) || through) return null;
+    if (!((state.subdiv ?? 0) > 0 && (state.soften ?? 0) > 0) || throughFacets(state)) return null;
     const shape = unit(base, state).skeleton;
     const flat = unit(base, flatState(state)).skeleton;
     // (Smooth moves corners and adds none; anything else is not this shape.)
     if (flat.positions.length !== shape.positions.length) return null;
+    if (state.smoothEngine !== "field" && !parentTakesForm(base, state)) return null;
     return { positions: flat.positions, faces: shape.faces, macroFaceId: shape.macroFaceId };
   };
 
@@ -304,11 +324,13 @@ function createPipeline() {
       const build = () => {
         const R = state.circumdiameterMm / 2;
         const skeleton = scaleSkeleton(unitSkeleton, R);
-        // (A trial keeps no new Through memory either.)
+        // A trial keeps nothing of its own Through memory either: it starts
+        // from a copy of what earlier builds found, so the shell it holds
+        // there is built again by the build that is kept.
         const throughKey = JSON.stringify({ ...solidParams, soften: undefined });
         const throughMemory = store
-          ? remember(throughMemories, throughKey, createThroughMemory)
-          : throughMemories.get(throughKey) ?? createThroughMemory();
+          ? remember(throughMemories, throughKey, () => createThroughMemory())
+          : createThroughMemory(throughMemories.get(throughKey));
         const shell = (on, more) => buildShell(on, {
           wallMm: state.wallMm,
           borderMm: state.borderMm,
@@ -335,11 +357,10 @@ function createPipeline() {
           if (why) solid.info.formFallback = why;
           return { skeleton, solid, layout: null };
         };
-        if (!layoutUnit) return facets(smoothedSub ? "facets-through" : null);
+        if (!layoutUnit) return facets(smoothedSub ? (throughFacets(state) ? "facets-through" : "facets") : null);
         const layout = scaleSkeleton(layoutUnit, R);
-        const parent = unit(state.base, { ...flatState(state), subdiv: 0 }).skeleton;
         try {
-          const solid = shell(layout, { soften, formSkeleton: scaleSkeleton(parent, R) });
+          const solid = shell(layout, { soften, formSkeleton: parentOf(state.base, state) });
           return { skeleton, solid, layout };
         } catch (err) {
           if (!err?.formUnavailable) throw err;
@@ -356,6 +377,7 @@ function createPipeline() {
       hulls.clear();
       solids.clear();
       throughMemories.clear();
+      formShapes.clear();
     },
   };
 }

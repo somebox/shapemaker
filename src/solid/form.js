@@ -55,6 +55,19 @@ const cross = (a, b) => [
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**
+ * Whether Smooth's form can be made of this solid at all: it is convex,
+ * spiked or dimpled. smoothShaper asks this first, and a solid that is
+ * none of them keeps the fillet path. A form can still be refused while
+ * it is built; this is only the part of the answer that costs no form.
+ * @param {{ faces: number[][] }} skeleton
+ * @param {{ normal: number[], origin: number[] }[]} frames
+ */
+export function formShapeHolds(skeleton, frames) {
+  if (isConvexSkeleton(skeleton, frames)) return true;
+  return spikeParts(skeleton, frames) !== null || dimpleParts(skeleton, frames) !== null;
+}
+
+/**
  * True when no edge of the skeleton is a valley (every pair of faces
  * sharing an edge bends outward or lies flat).
  * @param {{ faces: number[][] }} skeleton
@@ -4222,6 +4235,7 @@ export function smoothShaper(skeleton, frames, opts) {
   // A convex solid is one inset body. A spiked one is a body and a cone
   // per spike, blended; a dimpled one a piece per ridge, blended. Anything
   // else keeps the fillet path.
+  // (formShapeHolds asks the same.)
   const convex = isConvexSkeleton(skeleton, frames);
   const spikes = convex ? null : spikeParts(skeleton, frames);
   const dimples = convex || spikes ? null : dimpleParts(skeleton, frames);

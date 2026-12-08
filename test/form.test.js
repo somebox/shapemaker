@@ -7,7 +7,7 @@ import { BASES } from "../src/bases.js";
 import { hullToSkeleton } from "../src/hull.js";
 import { faceFrames } from "../src/faceframe.js";
 import { compile } from "../src/compile.js";
-import { clearPipelineCache, hullSkeletonForBase, runPipeline, scaleSkeleton } from "../src/pipeline.js";
+import { clearPipelineCache, hullSkeletonForBase, runPipeline, scaleSkeleton, shellSkeletonForBase } from "../src/pipeline.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { spikeSkeleton } from "../src/solid/spike.js";
 import {
@@ -2258,6 +2258,46 @@ describe("Smooth as a form (subdivided shapes)", () => {
       for (let i = 0; i < P.length; i += 3) low = Math.min(low, M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]);
       // (A facet of the smoothed skeleton cuts under the form: resting on one would sink the shell.)
       assert.ok(Math.abs(low) < 1e-9, `${JSON.stringify(state)}: lowest point at ${low}`);
+    }
+  });
+
+  it("reads limits from the facets of a shape cut from a solid no form is made of, as the build lays it out", () => {
+    // A cuboctahedron spiked this far is spiked on some faces and dimpled on
+    // others: the build keeps the facets, and the limits come from them.
+    const state = { ...DEFAULT_STATE, base: "cuboctahedron", spike: 0.76, subdiv: 1, soften: 40 };
+    clearPipelineCache();
+    const r = runPipeline(state);
+    assert.equal(r.layout, null);
+    assert.equal(r.solid.info.formFallback, "facets");
+    assert.equal(shellSkeletonForBase(state.base, state), hullSkeletonForBase(state.base, state));
+    // One the form holds on is laid out flat, and read there.
+    const held = { ...DEFAULT_STATE, base: "icosahedron", subdiv: 1, soften: 60 };
+    assert.notEqual(runPipeline(held).layout, null);
+    assert.notEqual(shellSkeletonForBase(held.base, held), hullSkeletonForBase(held.base, held));
+  });
+
+  it("puts a shell that lies inside its layout down on the bed, and marks its print risk where it is", () => {
+    // A spiked form lies far inside the flat faces the shell was laid out
+    // on (this one floated 19 mm placed by them), and a ball between the
+    // corners of the faces it rests on (0.27 mm).
+    for (const state of [{ base: "icosahedron", spike: 0.5, subdiv: 1, soften: 60 }, { base: "icosahedron", subdiv: 1, soften: 100 }]) {
+      const r = compile(state);
+      const label = JSON.stringify(state);
+      assert.ok(r.validation.ok, label);
+      const M = r.orientation.matrix;
+      const lowest = (P) => {
+        let low = Infinity;
+        for (let i = 0; i < P.length; i += 3) low = Math.min(low, M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]);
+        return low;
+      };
+      assert.ok(Math.abs(lowest(r.mesh.positions64)) < 1e-9, `${label}: lowest point at ${lowest(r.mesh.positions64)}`);
+      // The corners the risk is read at and drawn on are the shell's, on
+      // the form: none under the bed, and the height is the shell's.
+      assert.ok(lowest(r.printSkeleton.positions) > -1e-6, label);
+      let top = -Infinity;
+      const P = r.mesh.positions64;
+      for (let i = 0; i < P.length; i += 3) top = Math.max(top, M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]);
+      assert.ok(r.metrics.heightMm <= top + 1e-6 && r.metrics.heightMm > 0.9 * top, `${label}: height ${r.metrics.heightMm} of ${top}`);
     }
   });
 

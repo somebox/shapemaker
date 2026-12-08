@@ -340,6 +340,23 @@ describe("Through openings on a Smooth form", () => {
     }
   });
 
+  it("keeps nothing a trial build finds out about the holes", () => {
+    // A trial (`store: false`) starts from what the kept builds of the shape
+    // found, and learns for itself: the build that is kept after it builds
+    // its own shell, at its own cost.
+    const state = (soften) => ({ ...DEFAULT_STATE, openingAxis: "through", base: "cube", soften });
+    clearPipelineCache();
+    assert.equal(runPipeline(state(50)).solid.info.formHoldSmooth, null);
+    const trial = runPipeline(state(100), { store: false }).solid;
+    const held = trial.info.formHoldSmooth;
+    assert.ok(held > 0);
+    const kept = runPipeline(state(100)).solid;
+    assert.notEqual(kept, trial);
+    assert.equal(kept.info.formHoldSmooth, held);
+    // A trial after it has the shell that build found.
+    assert.equal(runPipeline(state(99), { store: false }).solid, kept);
+  });
+
   it("answers a Smooth past the limit from what earlier builds of the shape found", () => {
     // Holding a cube at Smooth 100 tries a handful of forms. The pipeline
     // keeps what they came to under everything but Smooth.

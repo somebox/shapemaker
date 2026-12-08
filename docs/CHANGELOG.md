@@ -78,11 +78,13 @@ onward every release gets a full entry here, and breaking changes to the
   A print now lies on the same form as with Subdivide None, with the
   sub-faces' borders and openings on it: an icosahedron cut twice is a ball
   at Smooth 100, not a faceted one. Straight sides run down the form's own
-  normal at each opening. The shape itself has not changed: sheets are cut
-  from the faceted skeleton as before, and face numbers, saved designs and
-  links keep their meaning. Through sides on a subdivided shape keep the
-  flat facets, and the status says so. Such a print has about three times
-  the triangles it had.
+  normal at each opening. The print is turned as its resting face asks and
+  set down on its own lowest point, and its size and print-risk marks are
+  read where its corners lie on the form. The shape itself has not
+  changed: sheets are cut from the faceted skeleton as before, and face
+  numbers, saved designs and links keep their meaning. Through sides on a
+  subdivided shape keep the flat facets, and the status says so. Such a
+  print has about three times the triangles it had.
 
 - **Subdivide moves to Openings**, after Fillet, since it mostly sets how
   many openings there are. Pattern goes with it and is now **Split**

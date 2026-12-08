@@ -89,6 +89,8 @@ if (process.env.FIELD_SWEEP_WORKER) {
         w.send(j);
       };
       w.on("message", (r) => {
+        // (An answer that comes after its job timed out: that job is settled, and this worker killed.)
+        if (!busy) return;
         settle(r);
         if (next < jobs.length) {
           const j = jobs[next++];

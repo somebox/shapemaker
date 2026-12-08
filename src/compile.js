@@ -16,7 +16,7 @@
 
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
 import { runPipeline, hullSkeletonForBase, shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
-import { computeOrientation, defaultRestingFace } from "./orient.js";
+import { computeOrientation, defaultRestingFace, shellOrientation } from "./orient.js";
 import { toMesh } from "./mesh.js";
 import { computeMetrics, shapeMeasures } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning, filletCeiling } from "./limits.js";
@@ -304,10 +304,16 @@ export function compile(partial = {}) {
   // 3. Resting face. The shell rests on the faces it was laid out on.
   const faceIndex = resolveFace(skeleton, state.faceIndex, validation);
   const restSkeleton = layout ?? skeleton;
+  // Where the print's corners are: the skeleton's, or on a form the
+  // layout's corners where the shell landed (same faces and edges).
+  const printSkeleton = solid.info.formCorners
+    ? { ...skeleton, positions: solid.info.formCorners }
+    : skeleton;
 
   let orientation, metrics;
   try {
-    orientation = computeOrientation(restSkeleton, faceIndex);
+    // (A shell moved off its layout onto a form rests on the form.)
+    orientation = shellOrientation(restSkeleton, faceIndex, layout ? solid.mesh : null);
     const limits = limitsFor(restSkeleton, state, solid.info.closedAtInnerEnd);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
@@ -415,6 +421,7 @@ export function compile(partial = {}) {
     }
     metrics = computeMetrics({
       skeleton,
+      printed: printSkeleton,
       info: solid.info,
       orientation,
       watertight: solid.info.watertight,
@@ -430,6 +437,7 @@ export function compile(partial = {}) {
   return {
     skeleton,
     restSkeleton,
+    printSkeleton,
     mesh: solid.mesh,
     metrics,
     validation,

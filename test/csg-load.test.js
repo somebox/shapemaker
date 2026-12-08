@@ -24,6 +24,15 @@ describe("Cut library loading", () => {
     assert.equal(csgReady(), false);
   });
 
+  it("is not needed by the radius field above Smooth 0, which makes every side Tapered", () => {
+    const field = { ...cut, smoothEngine: "field" };
+    assert.equal(needsCsg({ ...field, soften: 40 }), false);
+    assert.equal(needsCsg({ ...field, soften: 0 }), true);
+    const r = compile({ ...field, soften: 40 });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    assert.equal(csgReady(), false);
+  });
+
   it("reports Through against Sides until loaded, with Straight as the fix", () => {
     const r = compile(cut);
     assert.equal(r.validation.ok, false);

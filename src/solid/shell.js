@@ -294,17 +294,19 @@ export const OPENING_GENERATORS = Object.freeze({
  * of options, Smooth aside. Nothing in it changes what a build returns,
  * only how soon: a Smooth past the last one whose form takes the holes is
  * answered from here, with the shell that was built for the first such.
+ * Made `from` another, it starts with what that one knows and keeps what
+ * it learns to itself.
  */
-export function createThroughMemory() {
+export function createThroughMemory(from = null) {
   return {
     /** Smooth → whether the holes fit the form at that setting. */
-    fits: new Map(),
+    fits: new Map(from?.fits),
     /** Smooth asked for → the setting it is held at (0: no form takes the holes). */
-    holds: new Map(),
+    holds: new Map(from?.holds),
     /** The faces whose openings stood in the way of the last form that failed. */
-    blocked: [],
+    blocked: from ? from.blocked.slice() : [],
     /** The shell built at a held setting: every Smooth held there has it. */
-    held: null,
+    held: from?.held ?? null,
   };
 }
 
@@ -3220,6 +3222,10 @@ export function buildShell(skeleton, opts) {
       // Radius of the form Smooth moved the shell onto (null on the
       // fillet path and when Smooth is off).
       formRadiusMm: shaper ? shaper.radiusMm : null,
+      // A shell laid out on flat faces and moved onto a form: where the
+      // corners of those faces landed on it, in their order (null
+      // elsewhere). The print is placed and marked by these.
+      formCorners: shaper && formSkeleton ? cornersOnto(skeleton.positions, shaper) : null,
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
@@ -3246,6 +3252,18 @@ export function buildShell(skeleton, opts) {
   // every Smooth held at this setting has this shell.
   if (shaper && opts.formHold && !stoodUncounted) memory.held = { setting: soften, solid };
   return solid;
+}
+
+/** Each of `positions` (xyz triples) where it lands on the shaper's outer form. */
+function cornersOnto(positions, shaper) {
+  const out = new Float64Array(positions.length);
+  for (let i = 0; i < positions.length; i += 3) {
+    const q = shaper.outerPoint([positions[i], positions[i + 1], positions[i + 2]]);
+    out[i] = q[0];
+    out[i + 1] = q[1];
+    out[i + 2] = q[2];
+  }
+  return out;
 }
 
 /**

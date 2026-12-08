@@ -27,6 +27,26 @@ export function computeOrientation(skeleton, faceIndex) {
 }
 
 /**
+ * The resting pose of a printed shell: face `faceIndex` of `rest`, the
+ * faces the shell was laid out on, turned down to the bed. Where the shell
+ * is where those faces are, that is computeOrientation. Smooth on a
+ * subdivided shape lays the shell out on flat faces and then moves it onto
+ * a curved form (`layoutOf` in pipeline.js), which can lie well inside
+ * them: the pose stays the layout face's, and the shell is put down on its
+ * own lowest point (`onForm`, its mesh), not on the layout's.
+ *
+ * @param {{ positions: Float64Array, faces: number[][] }} rest
+ * @param {number} faceIndex
+ * @param {{ positions: ArrayLike<number>, positions64?: Float64Array } | null} [onForm]
+ * @returns {{ faceIndex: number, matrix: Float64Array }}
+ */
+export function shellOrientation(rest, faceIndex, onForm = null) {
+  const orientation = computeOrientation(rest, faceIndex);
+  if (onForm) orientation.matrix[14] = -lowestZ(orientation.matrix, onForm.positions64 ?? onForm.positions);
+  return orientation;
+}
+
+/**
  * Placement matrix resting the skeleton with `down` (an outward skeleton
  * direction — a face normal, a vertex ray, an axis) pointing at the bed:
  * rotation down → (0,0,−1), then translate so min-z = 0. Session-only
@@ -42,18 +62,22 @@ export function orientationForDirection(skeleton, down) {
   const R = alignVectors(down, [0, 0, -1]);
 
   // Translate so min-z of oriented skeleton verts is 0
+  const M = new Float64Array(16);
+  M.set(R);
+  M[14] = -lowestZ(R, positions);
+  M[15] = 1;
+  return M;
+}
+
+/** The lowest z of `positions` turned by `R` (column-major; its translation aside). */
+function lowestZ(R, positions) {
   let zMin = Infinity;
   for (let i = 0; i < positions.length / 3; i++) {
     const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
     const zp = R[2] * x + R[6] * y + R[10] * z; // row 2 of R (column-major)
     if (zp < zMin) zMin = zp;
   }
-
-  const M = new Float64Array(16);
-  M.set(R);
-  M[14] = -zMin;
-  M[15] = 1;
-  return M;
+  return zMin;
 }
 
 /**

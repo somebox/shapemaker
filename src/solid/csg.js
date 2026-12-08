@@ -40,10 +40,13 @@ export const csgReady = () => wasm !== null;
 export const csgLoadError = () => failure;
 
 /**
- * Whether a build of `state` subtracts cutters (Through sides).
- * @param {{ openings?: boolean, depth?: string, openingAxis?: string }} state
+ * Whether a build of `state` subtracts cutters (Through sides). The radius
+ * field above Smooth 0 makes every side Tapered (`fieldEngine` in
+ * buildShell), and cuts none.
+ * @param {{ openings?: boolean, depth?: string, openingAxis?: string, smoothEngine?: string, soften?: number }} state
  */
 export function needsCsg(state) {
+  if (state.smoothEngine === "field" && (state.soften ?? 0) > 1e-4) return false;
   return Boolean(state.openings) && state.depth === "hollow" && state.openingAxis === "through";
 }
 

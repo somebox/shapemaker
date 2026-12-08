@@ -53,15 +53,23 @@ const f1 = (x) => (x == null ? "–" : x.toFixed(1));
 const f2 = (x) => (x == null ? "–" : x.toFixed(2));
 const pct = (x) => (x == null ? "–" : `${(100 * x).toFixed(0)} %`);
 
-/** Corners of the solid that are a strict local maximum of r0 (tips). */
+/**
+ * Corners of the solid that are a strict local maximum of r0 (tips), over
+ * their neighbours on the surface triangles. (Those index samples, as r0
+ * does; the solve's rows index nodes, which merge samples close together.)
+ */
 function tipsOf(field) {
-  const { rowStart, col, r0, corners } = field;
-  const out = [];
-  for (let i = 0; i < corners; i++) {
-    let top = true;
-    for (let q = rowStart[i]; q < rowStart[i + 1] && top; q++) if (!(r0[col[q]] < r0[i])) top = false;
-    if (top) out.push(i);
+  const { tris, r0, corners } = field;
+  const top = new Array(corners).fill(true);
+  for (let t = 0; t < tris.length; t += 3) {
+    for (let q = 0; q < 3; q++) {
+      const a = tris[t + q];
+      if (a >= corners) continue;
+      for (let e = 1; e < 3; e++) if (!(r0[tris[t + ((q + e) % 3)]] < r0[a])) top[a] = false;
+    }
   }
+  const out = [];
+  for (let i = 0; i < corners; i++) if (top[i]) out.push(i);
   return out;
 }
 

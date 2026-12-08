@@ -26,7 +26,7 @@ import { shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
-import { computeOrientation, followFace } from "./orient.js";
+import { followFace, shellOrientation } from "./orient.js";
 import { HEAVY_COMPILE_MS, createBadgeQueue, measuredCompileMs, predictedCompileMs, runsBehindBadge } from "./perf.js";
 import { computePrintRisk } from "./metrics.js";
 import { VERSION } from "./version.js";
@@ -878,7 +878,9 @@ function regenerate({
     // (The faces the shell rests on: `restSkeleton` in compile.js.)
     const mapped = followFace(last.restSkeleton ?? last.skeleton, last.state.faceIndex, next.restSkeleton ?? next.skeleton);
     if (mapped !== next.state.faceIndex) {
-      const orientation = computeOrientation(next.restSkeleton ?? next.skeleton, mapped);
+      // (As compile places it: a shell moved off its layout rests on its form.)
+      const onForm = next.restSkeleton && next.restSkeleton !== next.skeleton ? next.mesh : null;
+      const orientation = shellOrientation(next.restSkeleton ?? next.skeleton, mapped, onForm);
       // Limits and orientation-dependent metrics deliberately stay from compile.
       stable = {
         ...next,
@@ -913,9 +915,10 @@ function regenerate({
     const printRisk =
       stable === next
         ? stable.metrics.printRisk
-        : computePrintRisk(stable.skeleton, stable.orientation.matrix);
+        : computePrintRisk(stable.printSkeleton ?? stable.skeleton, stable.orientation.matrix);
     viewer.setPrintRisk({
-      skeleton: stable.skeleton,
+      // (Marked where the print's corners are: compile.js.)
+      skeleton: stable.printSkeleton ?? stable.skeleton,
       flatEdgeIndices: printRisk.flatEdgeIndices,
       overhangFaceIndices: printRisk.overhangFaceIndices,
     });

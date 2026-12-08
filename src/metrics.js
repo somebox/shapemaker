@@ -30,16 +30,19 @@ const BED_EPS_MM = 0.01;
 /**
  * @param {object} args
  * @param {{ positions: Float64Array, faces: number[][], edges: number[][] }} args.skeleton
+ * @param {{ positions: Float64Array, faces: number[][], edges: number[][] }} [args.printed]
+ *   where the print's corners are, where that is not the skeleton (a shell
+ *   moved onto a form): its extents and print risk are read there
  * @param {{ triangleCount: number, volume: number, wall: {min: number|null, max: number|null}, borderMm: object }} args.info
  * @param {{ matrix: Float64Array }} args.orientation
  * @param {boolean} args.watertight
  * @param {{ wallMmMax: number|null, borderMmMax: number|null, filletMmMax: number|null, roundingMmMax?: number|null }} [args.limits]
  */
-export function computeMetrics({ skeleton, info, orientation, watertight, limits }) {
+export function computeMetrics({ skeleton, printed = skeleton, info, orientation, watertight, limits }) {
   const edgeStats = edgeLengthStats(skeleton);
-  const placed = placePositions(skeleton.positions, orientation.matrix);
+  const placed = placePositions(printed.positions, orientation.matrix);
   const bbox = placedBBox(placed);
-  const flat = flatEdgeScan(skeleton.edges, placed);
+  const flat = flatEdgeScan(printed.edges, placed);
 
   return {
     // invariant
@@ -71,7 +74,7 @@ export function computeMetrics({ skeleton, info, orientation, watertight, limits
     longestHorizontalMm: flat.longestMm,
     printRisk: {
       flatEdgeIndices: flat.flatEdgeIndices,
-      overhangFaceIndices: overhangScan(skeleton.faces, placed),
+      overhangFaceIndices: overhangScan(printed.faces, placed),
     },
   };
 }
