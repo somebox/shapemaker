@@ -673,7 +673,9 @@ the triangle on its other side is split at that corner and the flat one
 goes, with the surface where it was. Across the wall either would leave a
 wall with no thickness, and stays to be refused. The shell names each
 point's surface (outer, inner); a split half keeps the names, and a cut
-point on an edge through the wall is on neither. A mesh that names none
+point on an edge through the wall is on neither: two such points can be
+either side of the wall, so they are not made one, and no flip is made at
+one. A mesh that names none
 (Through's boolean) is not repaired. A print-clip plate is solid, one
 surface, with its triangles sharing their points. Every placed mesh is
 checked, not only one with a triangle of no area: a wall thinner than a

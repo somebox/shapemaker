@@ -143,7 +143,9 @@ export function assertMeshInvariants(mesh) {
  * @param {Uint32Array} indices
  * @param {Uint32Array} faceId
  * @param {ArrayLike<number>} [group]  per vertex: an edge between two
- *   groups is never collapsed (a shell's outer and inner surfaces)
+ *   groups is never collapsed (a shell's outer and inner surfaces), nor
+ *   one between two points of group 2 or more, which name no one surface
+ *   (a split half's cut points on edges through the wall)
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array,
  *   group: ArrayLike<number>|null, collapsed: number, from: Int32Array|null }}
  *   `group` per vertex of the result; `from`, where an edge collapsed, the
@@ -154,7 +156,7 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
   const f = Math.fround;
   const same = (a, b) =>
     f(P[a * 3]) === f(P[b * 3]) && f(P[a * 3 + 1]) === f(P[b * 3 + 1]) && f(P[a * 3 + 2]) === f(P[b * 3 + 2]);
-  const joins = (a, b) => a !== b && (!group || group[a] === group[b]) && same(a, b);
+  const joins = (a, b) => a !== b && (!group || (group[a] === group[b] && group[a] < 2)) && same(a, b);
   const nT = indices.length / 3;
   const nV = P.length / 3;
   /** The ends of the edges to collapse. */
@@ -280,7 +282,8 @@ export function collapseFloat32Edges(positions64, indices, faceId, group = null)
  * file although the mesh as built passed {@link assertMeshInvariants}.
  * Such edges are collapsed as {@link collapseFloat32Edges} collapses them
  * where the mesh is built, never between two of the surfaces `mesh.surface`
- * names (outer 0, inner 1, a split's cut through the wall 2). A corner a
+ * names (outer 0, inner 1) nor at a split's cut point through the wall
+ * (2), which is on neither and can be either side of it. A corner a
  * few nanometres off the long edge of its triangle can also land on it,
  * and that edge is flipped ({@link flipCaps}), only where the corner and
  * the edge are on one surface: elsewhere it is a wall with no thickness
@@ -598,9 +601,10 @@ export function trianglesWithin(F, A, B, gap) {
   const T = B.map((i) => [F[i], F[i + 1], F[i + 2]]);
   const g2 = gap * gap;
   const n = cross(sub(S[1], S[0]), sub(S[2], S[0]));
+  const m = cross(sub(T[1], T[0]), sub(T[2], T[0]));
   for (let e = 0; e < 3; e++) {
     if (segmentThrough(S[e], S[(e + 1) % 3], T) || segmentThrough(T[e], T[(e + 1) % 3], S)) return true;
-    if (pointTriangle2(S[e], T) < g2 || pointTriangle2(T[e], S) < g2) return true;
+    if (pointTriangle2(S[e], T, m) < g2 || pointTriangle2(T[e], S, n) < g2) return true;
     for (let f = 0; f < 3; f++) {
       if (segmentSegment2(S[e], S[(e + 1) % 3], T[f], T[(f + 1) % 3], n) < g2) return true;
     }
@@ -619,33 +623,34 @@ function segmentThrough(p, q, [a, b, c]) {
     && dot(cross(sub(a, c), sub(x, c)), n) >= 0;
 }
 
-/** Squared distance from p to triangle (a b c) (Ericson, Real-Time Collision Detection, 5.1.5). */
-function pointTriangle2(p, [a, b, c]) {
-  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
-  const d1 = dot(ab, ap), d2 = dot(ac, ap);
-  if (d1 <= 0 && d2 <= 0) return dot(ap, ap);
-  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
-  if (d3 >= 0 && d4 <= d3) return dot(bp, bp);
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const x = sub(p, along(a, ab, d1 / (d1 - d3)));
-    return dot(x, x);
+/**
+ * Squared distance from p to triangle (a b c), whose normal is n =
+ * (b − a) × (c − a). Whether p is over the face is told by the side of
+ * each edge it is on, signed areas along n: they keep a sliver's height,
+ * which Ericson's regions by dot products (Real-Time Collision Detection,
+ * 5.1.5) lose, their differences being of products the square of that
+ * height smaller. Over the face it is the height above the plane, and
+ * elsewhere the distance to the nearest edge.
+ */
+function pointTriangle2(p, [a, b, c], n) {
+  const ap = sub(p, a), nn = dot(n, n);
+  if (
+    nn > 0
+    && dot(cross(sub(b, a), ap), n) >= 0
+    && dot(cross(sub(c, b), sub(p, b)), n) >= 0
+    && dot(cross(sub(a, c), sub(p, c)), n) >= 0
+  ) {
+    const h = dot(ap, n);
+    return (h * h) / nn;
   }
-  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
-  if (d6 >= 0 && d5 <= d6) return dot(cp, cp);
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    const x = sub(p, along(a, ac, d2 / (d2 - d6)));
-    return dot(x, x);
-  }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const x = sub(p, along(b, sub(c, b), (d4 - d3) / (d4 - d3 + d5 - d6)));
-    return dot(x, x);
-  }
-  // Over the face: the height above its plane.
-  const n = cross(ab, ac), h = dot(ap, n);
-  return (h * h) / dot(n, n);
+  return Math.min(pointSegment2(p, a, b), pointSegment2(p, b, c), pointSegment2(p, c, a));
+}
+
+/** Squared distance from p to segment a b. */
+function pointSegment2(p, a, b) {
+  const ab = sub(b, a), ap = sub(p, a), len2 = dot(ab, ab);
+  const x = sub(ap, along([0, 0, 0], ab, len2 > 0 ? clamp01(dot(ap, ab) / len2) : 0));
+  return dot(x, x);
 }
 
 /**
@@ -699,7 +704,8 @@ function area2Of(P, a, b, c) {
  * split at that corner into two halves of itself, and the flat one goes:
  * the edge is flipped, and the surface is where it was. Only where the
  * flat triangle's corners are on one surface (a corner of one on an edge
- * of the other is a wall with no thickness, and stays to be refused),
+ * of the other is a wall with no thickness, and stays to be refused; a
+ * cut point through the wall, 2, is on none),
  * where the new edge is not one already, and where both halves have area
  * and face as the triangle they split did. Each flip leaves one triangle
  * fewer with no area and makes none, so the passes end.
@@ -760,7 +766,7 @@ function flipCaps(F, indices, faceId, surface, from = null) {
         if (len > longest) { longest = len; k = e; }
       }
       const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3], c = T[t * 3 + (k + 2) % 3];
-      if (surface[a] !== surface[c] || surface[b] !== surface[c]) continue;
+      if (surface[c] > 1 || surface[a] !== surface[c] || surface[b] !== surface[c]) continue;
       const u = across(b, a);
       if (u === undefined) continue;
       let d = -1;
