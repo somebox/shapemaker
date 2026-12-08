@@ -2313,6 +2313,30 @@ describe("Smooth as a form (subdivided shapes)", () => {
     assert.equal(plain.printSkeleton, plain.skeleton);
   });
 
+  it("closes an opening that curving onto the form brings under the 0.2 mm floor", () => {
+    // Laid out on the flat faces each opening is 0.22 mm across; on this
+    // tightly curved form it would be 0.17 mm.
+    const state = {
+      base: "cube", circumdiameterMm: 4, subdiv: 1, subdivStyle: "grid", soften: 100,
+      borderFraction: 0.6, filletMm: 0, wallMm: 0.1, wallMode: "scaled",
+    };
+    clearPipelineCache();
+    const flat = compile({ ...state, soften: 0 });
+    assert.ok(flat.metrics.openingMinDiameterMm >= 0.2);
+    clearPipelineCache();
+    const r = compile(state);
+    assert.ok(r.validation.ok, JSON.stringify(r.validation.errors));
+    assert.ok(r.printSkeleton?.edgePaths, "the print is on the form");
+    for (const f of r.metrics.faceMetrics) {
+      assert.ok(f.openingMinDiameterMm === 0 || f.openingMinDiameterMm >= 0.2, `face ${f.faceIndex}: ${f.openingMinDiameterMm} mm`);
+    }
+    assert.ok(r.metrics.faceMetrics.some((f) => f.openingMinDiameterMm === 0), "a face stays closed");
+    assert.ok(
+      r.validation.warnings.some((w) => /too thin for an opening and stay closed/.test(w.message ?? w)),
+      "and says so",
+    );
+  });
+
   it("traces each edge of a print on a form along the form, not across it", () => {
     // A cube at Smooth 100: the straight line between two corners runs 5 mm
     // inside the surface at its middle. Tight bends (a spike's tip) take

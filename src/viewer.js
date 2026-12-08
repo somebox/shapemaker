@@ -320,8 +320,10 @@ export function createViewer(container, opts = {}) {
    * @param {{
    *   skeleton: { positions: Float64Array, edges: number[][] },
    *   flatEdgeIndices?: number[],
+   *   flatPaths?: EdgePaths | null,
    *   overhangFaceIndices?: number[],
-   * } | null} risk
+   * } | null} risk  `flatPaths`: on a form, the flat runs of the edges
+   *   (drawn in place of whole `flatEdgeIndices` edges)
    */
   function setPrintRisk(risk) {
     lastRisk = risk;
@@ -348,10 +350,10 @@ export function createViewer(container, opts = {}) {
     const risk = printOverlayOn ? lastRisk : null;
     if (!risk || !meshObj) return;
     const group = new THREE.Group();
-    const { skeleton, flatEdgeIndices = [], overhangFaceIndices = [] } = risk;
+    const { skeleton, flatEdgeIndices = [], flatPaths = null, overhangFaceIndices = [] } = risk;
 
     if (flatEdgeIndices.length && skeleton?.edges && skeleton?.positions) {
-      const { pts } = edgeSegments(skeleton, flatEdgeIndices);
+      const pts = flatPaths ? pathSegments(flatPaths) : edgeSegments(skeleton, flatEdgeIndices).pts;
       if (pts.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
@@ -950,6 +952,23 @@ function edgeSegments(skeleton, which) {
     }
   }
   return { pts, edgeOf };
+}
+
+/**
+ * Line segments (xyz pairs) along every line of `paths`.
+ * @param {EdgePaths} paths
+ * @returns {number[]}
+ */
+function pathSegments(paths) {
+  const pts = [];
+  const { offsets, points } = paths;
+  for (let e = 0; e + 1 < offsets.length; e++) {
+    for (let k = offsets[e]; k + 1 < offsets[e + 1]; k++) {
+      const p = k * 3;
+      pts.push(points[p], points[p + 1], points[p + 2], points[p + 3], points[p + 4], points[p + 5]);
+    }
+  }
+  return pts;
 }
 
 /** XY plate with 10 mm minor / 50 mm major lines, Z = 0. */

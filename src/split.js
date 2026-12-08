@@ -89,18 +89,31 @@ function usedZRange(placed) {
  * cut plane has to keep clear of. Reading and sorting them is the costly
  * part of placing a plane on a dense mesh (a subdivided globe has 186,000
  * vertices), so a search does it once and hands the list to every helper
- * below.
+ * below. Given the mesh's `indices`, only the points its triangles use
+ * count: a point no triangle uses (a field shell can keep one) is not part
+ * of the print, and would only take gaps away.
  * @param {Float64Array|Float32Array|number[]} positions
+ * @param {ArrayLike<number>|null} [indices]
  * @returns {Float64Array}
  */
-function vertexLevels(positions) {
+function vertexLevels(positions, indices = null) {
   const n = Math.floor(positions.length / 3);
-  const zs = new Float64Array(n);
-  for (let i = 0; i < n; i++) zs[i] = positions[i * 3 + 2];
+  let zs;
+  if (indices) {
+    const used = new Uint8Array(n);
+    for (let k = 0; k < indices.length; k++) used[indices[k]] = 1;
+    let m = 0;
+    for (let i = 0; i < n; i++) m += used[i];
+    zs = new Float64Array(m);
+    for (let i = 0, j = 0; i < n; i++) if (used[i]) zs[j++] = positions[i * 3 + 2];
+  } else {
+    zs = new Float64Array(n);
+    for (let i = 0; i < n; i++) zs[i] = positions[i * 3 + 2];
+  }
   zs.sort();
   // Keep a level only if it is clear of the last one kept.
   let count = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < zs.length; i++) {
     if (!count || Math.abs(zs[i] - zs[count - 1]) > 1e-12) zs[count++] = zs[i];
   }
   return zs.subarray(0, count);
@@ -223,7 +236,7 @@ export function rankSplitOrientations(skeleton, opts = {}) {
       const placed = placeMesh(mesh, matrix);
       const { zLo, zHi } = usedZRange(placed);
       const planeZ = snapPlaneZInBand(
-        vertexLevels(placed.positions64), (zLo + zHi) * 0.5, zLo + (zHi - zLo) * band[0], zLo + (zHi - zLo) * band[1],
+        vertexLevels(placed.positions64, placed.indices), (zLo + zHi) * 0.5, zLo + (zHi - zLo) * band[0], zLo + (zHi - zLo) * band[1],
       );
       support = planeZ == null
         ? Infinity
@@ -416,7 +429,7 @@ export function rankSplitPlanes(placedMesh, opts) {
   const lo = heightMm * band[0];
   const hi = heightMm * band[1];
   // Sorted once: every seam and every sample below reads the same levels.
-  const levels = vertexLevels(placedMesh.positions64 ?? placedMesh.positions);
+  const levels = vertexLevels(placedMesh.positions64 ?? placedMesh.positions, placedMesh.indices);
 
   /** @type {{ z: number, area: number, dist: number, seam: boolean, seamOff: number }[]} */
   const candidates = [];

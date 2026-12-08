@@ -152,7 +152,9 @@ function summarize(results, faultsOf, bodiesOf) {
   const by = new Map();
   for (const r of results) by.set(`${r.id}:${r.engine}`, r);
   const ids = [...new Set(results.map((r) => r.id))];
-  const ok = (r) => r && !r.refused && !r.error && !r.timeout && r.watertight && !r.crossings?.f64 && !r.crossings?.f32;
+  // Clean: built, with none of the faults the summary counts (open,
+  // bodies, holes, crossings, reach, wall), by the same test on each engine.
+  const ok = (r) => r && !r.refused && !r.error && !r.timeout && faultsOf(r).length === 0;
   if (by.size > ids.length) {
     const both = ids.filter((id) => by.get(`${id}:form`) && by.get(`${id}:field`));
     const fieldOnly = both.filter((id) => ok(by.get(`${id}:field`)) && !ok(by.get(`${id}:form`)));

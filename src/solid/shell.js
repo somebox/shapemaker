@@ -2090,6 +2090,17 @@ export function buildShell(skeleton, opts) {
           2 * Math.hypot(p[0] - along * ax, p[1] - along * ay, p[2] - along * az),
         );
       }
+      // The floor holds there too: an opening laid out just over it on the
+      // flat face can come out under it on a tightly curved form (a 4 mm
+      // cube at Smooth 100: 0.22 mm flat, 0.17 mm on the form). Such a face
+      // stays closed, like one under the floor on the flat face. (Through
+      // sizes its cutter on the form below.)
+      if (!through && openingMinMm < OPENING_MIN_MM) {
+        closeFace();
+        closedFaces++;
+        faceMetrics.push(closedMetrics());
+        continue;
+      }
     }
 
     if (through) {

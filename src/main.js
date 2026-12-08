@@ -924,11 +924,17 @@ function regenerate({
     const printRisk =
       stable === next
         ? stable.metrics.printRisk
-        : computePrintRisk(stable.printSkeleton ?? stable.skeleton, stable.orientation.matrix);
+        : computePrintRisk(
+          stable.printSkeleton ?? stable.skeleton,
+          stable.orientation.matrix,
+          // (A print on a form rests on its mesh: compile.js.)
+          stable.printSkeleton && stable.printSkeleton !== stable.skeleton ? stable.mesh : null,
+        );
     viewer.setPrintRisk({
       // (Marked where the print's corners are: compile.js.)
       skeleton: stable.printSkeleton ?? stable.skeleton,
       flatEdgeIndices: printRisk.flatEdgeIndices,
+      flatPaths: printRisk.flatPaths ?? null,
       overhangFaceIndices: printRisk.overhangFaceIndices,
     });
   } else {
