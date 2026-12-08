@@ -12,7 +12,7 @@
 import { DEFAULT_STATE, PRINT_KEYS } from "./schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeOrientation, defaultRestingFace } from "./orient.js";
-import { toMesh } from "./mesh.js";
+import { placeForStl, toMesh } from "./mesh.js";
 import { computeMetrics, shapeMeasures } from "./metrics.js";
 import { computeLimits, borderPrintabilityWarning, filletCeiling } from "./limits.js";
 import { validateState } from "./validate.js";
@@ -294,6 +294,10 @@ export function compile(partial = {}) {
   let orientation, metrics;
   try {
     orientation = computeOrientation(skeleton, faceIndex);
+    // The STL holds the shell placed on this face, rounded to float32
+    // again: a mesh that cannot be written so fails here, as the mesh
+    // check fails, not when its file is made.
+    placeForStl(solid.mesh, orientation.matrix);
     const limits = limitsFor(skeleton, state, solid.info.closedAtInnerEnd);
     // State-derived, so shared links / presets / project opens see it too —
     // not only the edit that clamped a border.
@@ -369,6 +373,21 @@ export function compile(partial = {}) {
     orientation,
     state: { ...state, faceIndex },
   };
+}
+
+/**
+ * A built shell rested on another of its faces (main.js keeps the
+ * underside when an edit numbers the faces anew). The STL holds the shell
+ * in that pose, so it is checked there as compile checks its own
+ * ({@link placeForStl}): this throws where the shell cannot be written so.
+ * Limits and the metrics stay as compile found them.
+ * @param {{ skeleton: object, mesh: import('./mesh.js').Mesh, state: object }} result  from compile()
+ * @param {number} faceIndex
+ */
+export function restOnFace(result, faceIndex) {
+  const orientation = computeOrientation(result.skeleton, faceIndex);
+  placeForStl(result.mesh, orientation.matrix);
+  return { ...result, orientation, state: { ...result.state, faceIndex } };
 }
 
 /** The Wall control's step. A wall offered under it is hundredths of a millimetre. */

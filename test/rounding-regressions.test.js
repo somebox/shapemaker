@@ -4,7 +4,25 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../src/compile.js";
+import { assertMeshInvariants, collapseFloat32Edges, placeForStl, toMesh, trianglesWithin } from "../src/mesh.js";
+import { writeBinaryStl } from "../src/export/stl.js";
 import { selfIntersections } from "./self-intersect.js";
+
+/** Triangles of a binary STL with no area, measured as the mesh check measures it. */
+function flatInStl(buf) {
+  const view = new DataView(buf);
+  let flat = 0;
+  for (let t = 0; t < view.getUint32(80, true); t++) {
+    const p = Array.from({ length: 9 }, (_, k) => view.getFloat32(84 + t * 50 + 12 + k * 4, true));
+    const u = [p[3] - p[0], p[4] - p[1], p[5] - p[2]], v = [p[6] - p[0], p[7] - p[1], p[8] - p[2]];
+    const area2 = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+    if (area2 < 1e-18) flat++;
+  }
+  return flat;
+}
+
+/** The shell's STL as the app writes it, placed on its resting face. */
+const placedStl = (r) => writeBinaryStl(r.mesh, { matrix: r.orientation.matrix });
 
 const CASES = [
   // Distort splits corners into short edges: strip and inset corner must agree.
@@ -18,15 +36,36 @@ const CASES = [
   // An untrimmed sharp strip end and an inset corner on the same point.
   { base: "twistedglobe", jitter: 12.5, roundingMm: 0.5, openings: false },
   { base: "twistedglobe", jitter: 30, jitterMode: "both", roundingMm: 1 },
+  // Subdivide 2 on a globe: a rounded strip ends at a corner whose other
+  // spokes are sharp, and the flat fill closing its end stands edge-on to
+  // the origin. Wound by its normal it ran with the face rings beside it
+  // ("directed edge used twice"); it now winds against them.
+  { base: "globe", points: 14, seed: 2919, wallMm: 2.4, roundingMm: 0.5, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 0, subdiv: 2, edgeDiv: 4 },
+  // Smooth with Subdivide bends a parent edge into runs; Truncate and
+  // Distort leave some a few microns long under a band half a millimetre
+  // wide. A knee mitre (first) or an end-row merge (second) moved an end
+  // column past the run's first sample, the strip's first quad turned
+  // over, and the strip, wound by that quad, ran with its faces ("directed
+  // edge used twice"). Strips now wind against the face rings. Both still
+  // cross themselves there, and say so.
+  { base: "octahedron", seed: 60, wallMm: 2.4, roundingMm: 1, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", soften: 20, wallModes: ["scaled"] },
+  { base: "octahedron", seed: 2289, wallMm: 2.4, roundingMm: 0.5, truncate: 40, jitter: 8, jitterMode: "surface", borderFraction: 0.2, filletMm: 4.5, subdiv: 2, edgeDiv: 10, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
+  // Smooth bends a parent face, and two strips' ends at one of its corners
+  // stay microns apart, on nearly one ray from the face centre: the
+  // opening's points on those two rays were one point in float32
+  // ("degenerate triangle"). Such an edge is now collapsed.
+  { base: "sphere", points: 12, seed: 107, wallMm: 2.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 1.5, subdiv: 1, edgeDiv: 4, soften: 50, wallModes: ["scaled"] },
+  { base: "sphere", points: 12, seed: 1546, wallMm: 2.4, roundingMm: 2, truncate: 40, borderFraction: 0.6, filletMm: 0, subdiv: 1, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
 ];
 
 describe("Stage-2 rounding regressions", () => {
-  for (const c of CASES) {
-    for (const wallMode of ["even", "scaled"]) {
+  for (const { wallModes = ["even", "scaled"], ...c } of CASES) {
+    for (const wallMode of wallModes) {
       it(`${JSON.stringify(c)} (${wallMode})`, () => {
         const r = compile({ ...c, wallMode });
         assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
         assert.equal(r.metrics.watertight, true);
+        assert.equal(flatInStl(placedStl(r)), 0);
       });
     }
   }
@@ -119,6 +158,17 @@ const CROSSING = [
   // laid out along rays from the centroid, folded ("degenerate triangle").
   // Those faces now stay closed.
   { base: "cuboctahedron", wallMm: 1.4, roundingMm: 1.5, truncate: 15, borderFraction: 0.6, filletMm: 4.5, seed: 2600, edgeDiv: 4, subdiv: 1, openingAxis: "normal", soften: 50, wallModes: ["scaled"] },
+  // Subdivide 2 puts a vertex at a quarter of each parent edge, and a
+  // needle corner's trim (up to 0.45 of the edge) reached past it: the
+  // vertex got no strip column, the face between it and the corner lost
+  // its side on the edge, and its ring kept the raw skeleton vertex ("mesh
+  // is not closed"). Trims now stop short of that vertex.
+  { base: "icosidodeca", seed: 3999, wallMm: 2.4, roundingMm: 3, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.36, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", wallModes: ["scaled"] },
+  // Even walls: the inner fit halved a corner's inner rounding to 1/64,
+  // and a cap a tenth of a millimetre across kept two points 1 nm apart,
+  // one point in float32 ("degenerate triangle"). Such a halving is now
+  // taken back, and the corner keeps its size.
+  { base: "icosahedron", seed: 1795, wallMm: 1.4, roundingMm: 0.5, truncate: 15, borderFraction: 0.2, filletMm: 1.5, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", soften: 20, wallModes: ["even"] },
   // A needle face that stays closed among faces with openings: neither
   // the point carried in with it nor the mean point of its inner outline
   // sees all of that outline, and the inner fan passed through the next
@@ -137,9 +187,333 @@ describe("Stage-2 rounding does not fold through itself", () => {
         // builder's doubles (`positions64`): some of these crossed only
         // once rounded, and this is the scan that sees it.
         assert.deepEqual(selfIntersections(r.mesh, 5), []);
+        assert.equal(flatInStl(placedStl(r)), 0);
       });
     }
   }
+});
+
+describe("edges float32 cannot hold", () => {
+  // A tetrahedron whose edge 1–3 is split at vertex 4, a picometre from 3:
+  // closed, but its two triangles on edge 4–3 have no area in float32.
+  const positions = Float64Array.from([
+    0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10,
+    0, 0, 10 + 1e-9,
+  ]);
+  const indices = Uint32Array.from([0, 2, 1, 0, 1, 4, 0, 4, 3, 1, 2, 4, 4, 2, 3, 2, 0, 3]);
+  const faceId = Uint32Array.from([0, 1, 1, 2, 2, 3]);
+
+  it("become one point, and their triangles go", () => {
+    assert.throws(() => assertMeshInvariants(toMesh(positions, indices, faceId)), /degenerate triangle/);
+    const out = collapseFloat32Edges(positions, indices, faceId);
+    assert.equal(out.collapsed, 1);
+    assert.deepEqual([...out.indices], [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+    assert.deepEqual([...out.faceIds], [0, 1, 2, 3]);
+    assert.deepEqual([...out.positions], [...positions.slice(0, 12)]);
+    assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+  });
+
+  it("stay when their ends are on different surfaces", () => {
+    // 3 and 4 as an outer point and an inner one: a wall with no thickness.
+    const group = Uint8Array.from([0, 0, 0, 0, 1]);
+    const out = collapseFloat32Edges(positions, indices, faceId, group);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, indices);
+  });
+
+  it("leave a mesh without them as it is", () => {
+    const tet = Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+    const out = collapseFloat32Edges(positions.slice(0, 12), tet, faceId.slice(0, 4));
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, tet);
+  });
+
+  it("stay where collapsing them would pinch the surface to one vertex", () => {
+    // A closed three-sided tube with a waist: rings at heights 0, 10 and
+    // 20, capped by an apex at each end. Its waist ring is 1e-8 mm across,
+    // one point in float32. Collapsed, it left two cones meeting at one
+    // vertex: no wall there, and every edge still has its two triangles,
+    // so the mesh check passed it.
+    const tube = (waist) => {
+      const radii = [10, waist, 10];
+      const pos = [];
+      for (let r = 0; r < 3; r++) {
+        for (let j = 0; j < 3; j++) {
+          const a = (2 * Math.PI * j) / 3;
+          pos.push(5 + radii[r] * Math.cos(a), 5 + radii[r] * Math.sin(a), 10 * r);
+        }
+      }
+      pos.push(5, 5, -5, 5, 5, 25);
+      const at = (r, j) => r * 3 + (j % 3);
+      const idx = [];
+      for (let r = 0; r < 2; r++) {
+        for (let j = 0; j < 3; j++) {
+          idx.push(at(r, j), at(r, j + 1), at(r + 1, j + 1), at(r, j), at(r + 1, j + 1), at(r + 1, j));
+        }
+      }
+      for (let j = 0; j < 3; j++) idx.push(9, at(0, j + 1), at(0, j), 10, at(2, j), at(2, j + 1));
+      return { pos: Float64Array.from(pos), idx: Uint32Array.from(idx) };
+    };
+    const fat = tube(3);
+    const ids = new Uint32Array(fat.idx.length / 3);
+    assert.equal(assertMeshInvariants(toMesh(fat.pos, fat.idx, ids)).triangleCount, 18);
+    const thin = tube(1e-8);
+    const out = collapseFloat32Edges(thin.pos, thin.idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, thin.idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
+
+  it("stay where collapsing them would leave a triangle wound both ways", () => {
+    // The tetrahedron above, with a tetrahedral cavity whose edge 4–5 is
+    // a picometre long. The edge meets the link condition (its ends share
+    // only 6 and 7), but collapsed it left the cavity's other two
+    // triangles on the same three corners, facing opposite ways: a sheet
+    // with no thickness, which the mesh check passed.
+    const pos = Float64Array.from([
+      ...positions.slice(0, 12),
+      2, 2, 2, 2, 2, 2 + 1e-9, 3, 2, 2, 2, 3, 2,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
+    ]);
+    const ids = new Uint32Array(8);
+    const out = collapseFloat32Edges(pos, idx, ids);
+    assert.equal(out.collapsed, 0);
+    assert.equal(out.indices, idx);
+    assert.throws(() => assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)), /degenerate triangle/);
+  });
+
+  it("all go, in whatever order the triangles come", () => {
+    // The tetrahedron above with its apex cut to a triangle 3–4–5 and a
+    // small cap 6 on it, all four one point in float32. While the cap has
+    // its apex, the ends of 3–4 share three neighbours (0, 5 and 6) and it
+    // is refused; once an edge to 6 goes, it meets the link condition. Gone
+    // over once, the triangles left 3–4 or another such edge in place
+    // where it came first, and the mesh was refused.
+    const shape = (spread) => {
+      const at = (x, y, z) => [2 + x * spread, 2 + y * spread, 10 + z * spread];
+      return Float64Array.from([
+        0, 0, 0, 10, 0, 0, 0, 10, 0,
+        ...at(-0.5, -0.5, -1), ...at(0.5, -0.5, -1), ...at(-0.5, 0.5, -1), ...at(-0.2, -0.2, 0),
+      ]);
+    };
+    const tris = [
+      [0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [2, 0, 3], [2, 3, 5],
+      [3, 4, 6], [4, 5, 6], [5, 3, 6], [0, 2, 1],
+    ];
+    const ids = new Uint32Array(tris.length);
+    assert.equal(assertMeshInvariants(toMesh(shape(1), Uint32Array.from(tris.flat()), ids)).triangleCount, 10);
+    const thin = shape(1e-9);
+    const orders = [];
+    for (let r = 0; r < tris.length; r++) {
+      const turned = [...tris.slice(r), ...tris.slice(0, r)];
+      orders.push(turned, [...turned].reverse());
+    }
+    for (const order of orders) {
+      const out = collapseFloat32Edges(thin, Uint32Array.from(order.flat()), ids);
+      assert.equal(out.collapsed, 3, JSON.stringify(order));
+      assert.equal(assertMeshInvariants(toMesh(out.positions, out.indices, out.faceIds)).triangleCount, 4);
+    }
+  });
+
+  // Placing a shape on its face turns and moves it, and the STL rounds it to
+  // float32 again: ends a float32 step apart where the mesh was checked can
+  // be one point in the file. Here the tetrahedron's vertex 4 is 2 nm from
+  // 3 along x, where x is 0 and a float32 step is far finer; moved 100 mm
+  // along each axis, where a step is 7.6 nm, they are one point.
+  const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
+  const near = Float64Array.from([...positions.slice(0, 12), 2e-6, 0, 10]);
+
+  const oneSurface = (n) => new Uint8Array(n);
+
+  it("that placing brings to one point go from the STL too", () => {
+    const mesh = { ...toMesh(near, indices, faceId), surface: oneSurface(5) };
+    assert.equal(assertMeshInvariants(mesh).triangleCount, 6);
+    const out = placeForStl(mesh, up);
+    assert.equal(out.collapsed, 1);
+    assert.deepEqual([...out.faceId], [0, 1, 2, 3]);
+    const stl = writeBinaryStl(mesh, { matrix: up });
+    assert.equal(new DataView(stl).getUint32(80, true), 4);
+    assert.equal(flatInStl(stl), 0);
+    // Not placed, the mesh is written as it is.
+    assert.equal(new DataView(writeBinaryStl(mesh)).getUint32(80, true), 6);
+  });
+
+  it("that placing brings to one point are not repaired where no surfaces are named", () => {
+    const mesh = toMesh(near, indices, faceId);
+    assert.throws(() => placeForStl(mesh, up), /degenerate triangle/);
+  });
+
+  it("that placing brings to one point across the wall refuse the STL", () => {
+    const mesh = { ...toMesh(near, indices, faceId), surface: Uint8Array.from([0, 0, 0, 0, 1]) };
+    assert.throws(() => placeForStl(mesh, up), /degenerate triangle/);
+    assert.throws(() => writeBinaryStl(mesh, { matrix: up }), /degenerate triangle/);
+  });
+
+  it("that placing lays a corner on are flipped", () => {
+    // A tetrahedron A B D E whose face A B E is split at 4, two
+    // picometres off the middle of A B towards E: a flat triangle A B 4 and two
+    // halves. Placed 100 mm along each axis, 4 is on A B in float32 and
+    // A B 4 has no area. The base A D B beside that edge is split at 4
+    // instead, and A B 4 goes; the surface is where it was.
+    const pos = Float64Array.from([0, 0, 0, 2, 0, 0, 1, 2, 0, 1, 1, 2, 1, 1e-9, 2e-9]);
+    const idx = Uint32Array.from([0, 2, 1, 0, 1, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3]);
+    const mesh = { ...toMesh(pos, idx, Uint32Array.from([0, 1, 1, 1, 2, 3])), surface: oneSurface(5) };
+    assert.equal(assertMeshInvariants(mesh).triangleCount, 6);
+    const out = placeForStl(mesh, up);
+    assert.equal(out.flipped, 1);
+    assert.deepEqual([...out.indices], [2, 1, 4, 0, 2, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3]);
+    assert.deepEqual([...out.faceId], [0, 0, 1, 1, 2, 3]);
+    assert.equal(flatInStl(writeBinaryStl(mesh, { matrix: up })), 0);
+    // With 4 on the inner surface and A B on the outer one, the wall has no
+    // thickness where 4 lands: not flipped, refused.
+    const across = { ...mesh, surface: Uint8Array.from([0, 0, 0, 0, 1]) };
+    assert.throws(() => placeForStl(across, up), /degenerate triangle/);
+  });
+
+  it("that placing brings to one point and cannot go refuse the STL", () => {
+    // The cavity above with its edge 4–5 2 nm long, eight float32 steps
+    // at 2 mm: placed, collapsing it would leave a triangle wound both ways.
+    const pos = Float64Array.from([
+      ...positions.slice(0, 12),
+      2, 2, 2, 2, 2, 2 + 2e-6, 3, 2, 2, 2, 3, 2,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 6, 7, 4, 5, 6, 6, 5, 7, 7, 5, 4,
+    ]);
+    const mesh = { ...toMesh(pos, idx, new Uint32Array(8)), surface: oneSurface(8) };
+    assert.equal(assertMeshInvariants(mesh).triangleCount, 8);
+    assert.throws(() => writeBinaryStl(mesh, { matrix: up }), /degenerate triangle/);
+  });
+});
+
+describe("a wall thinner than a float32 step", () => {
+  // A 1 mm hollow cube whose wall is `wall` thick, and `top` at its top.
+  // Placed 100 mm along each axis, where a float32 step is 7.6 nm, a 2 nm
+  // wall has its inner points on its outer ones: no triangle loses its
+  // area, but the solid has no volume.
+  const cube = (wall, top = wall, peak = 0) => {
+    const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    const pos = [], idx = [];
+    const boxes = [[[0, 0, 0], [1, 1, 1], 0, false], [[wall, wall, wall], [1 - wall, 1 - wall, 1 - top], 8, true]];
+    for (const [lo, hi, at, inward] of boxes) {
+      for (let i = 0; i < 8; i++) pos.push(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]);
+      for (const [a, b, c, d] of quads) {
+        idx.push(...(inward ? [a, c, b, a, d, c] : [a, b, c, a, c, d]).map((v) => v + at));
+      }
+    }
+    pos[(8 + 7) * 3 + 2] += peak; // the inner top corner at x = y = 1 − wall
+    const surface = Uint8Array.from({ length: 16 }, (_, v) => (v < 8 ? 0 : 1));
+    return { ...toMesh(Float64Array.from(pos), Uint32Array.from(idx), new Uint32Array(24)), surface };
+  };
+  const up = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 100, 1]);
+  const moved = (mesh) => ({ positions: mesh.positions.map((v) => v + 100), indices: mesh.indices });
+
+  it("refuses the STL, where its surfaces are one there", () => {
+    const thin = cube(2e-6);
+    assert.ok(assertMeshInvariants(thin).volume > 0);
+    assert.equal(flatInStl(writeBinaryStl(thin)), 0);
+    assert.throws(() => placeForStl(thin, up), /signed volume is not positive/);
+    assert.throws(() => writeBinaryStl(thin, { matrix: up }), /signed volume is not positive/);
+  });
+
+  it("refuses the STL where it is one wall, though the solid has volume", () => {
+    // The other walls 0.1 mm: placed, the inner top face is on the outer
+    // one, and the mesh check passes.
+    const thin = cube(0.1, 2e-6);
+    assert.equal(flatInStl(writeBinaryStl(thin)), 0);
+    assert.ok(assertMeshInvariants(moved(thin)).volume > 0);
+    assert.throws(() => placeForStl(thin, up), /placing closes the wall .* within 0\.48 nm/);
+    assert.throws(() => writeBinaryStl(thin, { matrix: up }), /placing closes the wall/);
+    // Turned as well, its inner points land a little either side of the
+    // outer face, and some of its inner edges pass through it.
+    const c = Math.cos(0.3), s = Math.sin(0.3);
+    const turned = [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 100, 100, 100, 1];
+    const at = (P) => P.map((v, i) => {
+      const p = i - (i % 3), d = i % 3;
+      return turned[d] * P[p] + turned[4 + d] * P[p + 1] + turned[8 + d] * P[p + 2] + turned[12 + d];
+    });
+    assert.equal(selfIntersections({ positions: at(new Float64Array(thin.positions)), indices: thin.indices }).length, 0);
+    assert.ok(selfIntersections({ positions: at(thin.positions), indices: thin.indices }).length > 0);
+    assert.throws(() => placeForStl(thin, turned), /placing closes the wall/);
+  });
+
+  it("leaves surfaces that cross as built, as a fold the build warns of", () => {
+    // An inner top corner 0.05 mm out through the top: placing did not
+    // bring the surfaces together, so the STL is written as the shape is.
+    const through = cube(0.1, 0.1, 0.15);
+    assert.ok(selfIntersections(through).length > 0);
+    assert.equal(new DataView(writeBinaryStl(through, { matrix: up })).getUint32(80, true), 24);
+  });
+
+  it("leaves surfaces that touch as built", () => {
+    // The inner top face on the outer one: placing moves both alike.
+    const flush = cube(0.1, 0);
+    assert.equal(new DataView(writeBinaryStl(flush)).getUint32(80, true), 24);
+    assert.equal(new DataView(writeBinaryStl(flush, { matrix: up })).getUint32(80, true), 24);
+  });
+
+  it("leaves a wall thinner than a step at the far end, where rounding keeps it", () => {
+    // 100 mm long, with a 0.95 nm top wall at z = 1, where float32 holds it
+    // exactly: under a step at x = 100 (7.6 nm), but placing changes nothing.
+    const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    const pos = [], idx = [];
+    const boxes = [[[0, 0, 0], [100, 1, 1], 0, false], [[0.1, 0.1, 0.1], [99.9, 0.9, 1 - 2 ** -20], 8, true]];
+    for (const [lo, hi, at, inward] of boxes) {
+      for (let i = 0; i < 8; i++) pos.push(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]);
+      for (const [a, b, c, d] of quads) {
+        idx.push(...(inward ? [a, c, b, a, d, c] : [a, b, c, a, c, d]).map((v) => v + at));
+      }
+    }
+    const surface = Uint8Array.from({ length: 16 }, (_, v) => (v < 8 ? 0 : 1));
+    const long = { ...toMesh(Float64Array.from(pos), Uint32Array.from(idx), new Uint32Array(24)), surface };
+    assert.equal(placeForStl(long).indices.length, 72);
+  });
+
+  it("refuses a cavity that placing brings out through a face it merges", () => {
+    // A tetrahedron whose corner 4 is 2 nm from 3: placed, they are one
+    // point and the face 0 1 4 becomes 0 1 3. The cavity's corner 5 pokes
+    // 0.2 nm out through the sliver 0 4 3 as built, a fold that is left;
+    // the merge drops that sliver and puts 0 1 4, 1.9 nm from 5 as built,
+    // across it. The check measures 0 1 4 as built, not 0 1 3.
+    const pos = Float64Array.from([
+      0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10, 2e-6, 0, 10,
+      1e-7, -2e-7, 9.9, 0.4, 0.3, 9, 0.1, 0.4, 9.2, 0.6, 0.2, 9.1,
+    ]);
+    const idx = Uint32Array.from([
+      0, 2, 1, 0, 1, 4, 0, 4, 3, 1, 2, 4, 4, 2, 3, 2, 0, 3,
+      5, 7, 6, 5, 8, 7, 5, 6, 8, 6, 7, 8,
+    ]);
+    const mesh = { ...toMesh(pos, idx, new Uint32Array(10)), surface: Uint8Array.from([0, 0, 0, 0, 0, 1, 1, 1, 1]) };
+    assert.ok(assertMeshInvariants(mesh).volume > 0);
+    assert.throws(() => placeForStl(mesh, up), /placing closes the wall .* at triangles 4 and 1/);
+  });
+
+  it("is written where its surfaces stay apart", () => {
+    const stl = writeBinaryStl(cube(0.1), { matrix: up });
+    assert.equal(new DataView(stl).getUint32(80, true), 24);
+    // A top wall of 20 nm, under three float32 steps there, keeps two.
+    const top = cube(0.1, 2e-5);
+    assert.equal(new DataView(writeBinaryStl(top, { matrix: up })).getUint32(80, true), 24);
+    const z = new Float32Array(placeForStl(top, up).positions);
+    assert.equal((z[4 * 3 + 2] - z[(8 + 4) * 3 + 2]) / 2 ** -17, 3);
+  });
+});
+
+describe("the wall check's distance test", () => {
+  it("finds slivers whose edges cross, with no corner in the other", () => {
+    // Two coplanar slivers 10 nm high, crossing like a star of David.
+    const h = Math.fround(1e-8);
+    const P = Float64Array.from([0, 0, 0, 1, 0, 0, 0.5, h, 0, 0, 0.6 * h, 0, 0.5, -0.4 * h, 0, 1, 0.6 * h, 0]);
+    for (const k of [-20, -30, -40, -50]) assert.ok(trianglesWithin(P, [0, 3, 6], [9, 12, 15], 2 ** k), `2^${k}`);
+    // Lifted 1 µm off the plane, they are not.
+    const L = Float64Array.from(P.map((x, i) => (i >= 9 && i % 3 === 2 ? 1e-6 : x)));
+    assert.ok(trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2e-6));
+    assert.ok(!trianglesWithin(L, [0, 3, 6], [9, 12, 15], 2 ** -30));
+  });
 });
 
 // The scan the suites above and form/through/wall-mode rely on: it has to

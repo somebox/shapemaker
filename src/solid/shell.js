@@ -23,7 +23,7 @@ import {
   cornerOffsets, evenWallFit, evenWallLimits, meanValueWeights, offsetWallRange,
 } from "./offset.js";
 import { faceFrames } from "../faceframe.js";
-import { assertMeshInvariants, DEGENERATE_AREA2, toMesh } from "../mesh.js";
+import { assertMeshInvariants, collapseFloat32Edges, DEGENERATE_AREA2, toMesh } from "../mesh.js";
 import { validationError } from "../validate.js";
 import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
@@ -59,6 +59,15 @@ export function filletSegmentsFor(edgeDiv) {
  * Through).
  */
 export const OPENING_MIN_MM = 0.2;
+
+/**
+ * Most each point of a Through cutter is nudged along each axis
+ * (`throughCutter`), as a share of the largest inradius. Well above the
+ * boolean's merge tolerance (~1e-5 of the size): a nudge near it creates
+ * the contacts it should remove. It can bring a cutter edge √2 nudges
+ * nearer the face centre, so the cutter is measured that much narrower.
+ */
+export const CUTTER_NUDGE = 1e-4;
 
 /**
  * Inner flat a Normal opening keeps along every inner edge (about one
@@ -207,6 +216,22 @@ export const OPENING_GENERATORS = Object.freeze({
 });
 
 /**
+ * The refusal of every Even wall, where the corner offsets leave some corner
+ * under half of it (`cause: "corner"` from `evenWallFit`), with Scaled walls
+ * on offer. Exported for tests: no shape in the sweeps reaches it, since
+ * every corner of them has a move that clears its own faces.
+ * @returns {Error}
+ */
+export function evenWallsRefused() {
+  return validationError(
+    "solid",
+    "wallMode",
+    "Even walls don't fit this shape — some corners would keep less than half the wall. Use Scaled walls",
+    { clampTo: "scaled" },
+  );
+}
+
+/**
  * Build a hollow (or solid) shell mesh from a convex skeleton.
  *
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
@@ -262,6 +287,7 @@ export function buildShell(skeleton, opts) {
 
   const frames = faceFrames(skeleton);
   const inradius = inradiusRange(frames);
+  const cutterNudgeMm = CUTTER_NUDGE * inradius.max;
   /** Border that fits every face (the narrowest binds), as `borderMmMax`. */
   const borderFitMm = 0.95 * Math.min(...frames.map((f) => f.edgeDistMin));
 
@@ -274,6 +300,7 @@ export function buildShell(skeleton, opts) {
   if (even) {
     const plain = cornerOffsets(skeleton, frames);
     const fit = evenWallFit(skeleton, frames, wallMm, plain);
+    if (fit.cause === "corner") throw evenWallsRefused();
     if (!fit.ok) {
       // Offer the wall the Wall slider stops at, and name the wall from
       // which walls are refused, with its cause. The limit this wall ran
@@ -657,15 +684,16 @@ export function buildShell(skeleton, opts) {
     }
     // The floor, last, on the rim that is built: the measures further up
     // are of the exact outline, and even the bare inset's samples can cut
-    // across a corner the rays miss.
-    if (!through && 2 * rimClearance(rad, ang) < OPENING_MIN_MM) {
+    // across a corner the rays miss. The smallest opening is read off the
+    // same rim: its nearest sample overstates it wherever the rim's nearest
+    // point lies between two.
+    const minR = rimClearance(rad, ang);
+    if (!through && 2 * minR < OPENING_MIN_MM) {
       return { B2x, B2y, ang, turn, closed: "narrow" };
     }
-    let minR = Infinity;
     /** @type {number[][]} virtual outer-lip corners (not always pushed) */
     const ooPts = [];
     for (let k = 0; k < m; k++) {
-      minR = Math.min(minR, rad[k]);
       const ox = rad[k] * Math.cos(ang[k]);
       const oy = rad[k] * Math.sin(ang[k]);
       ooPts.push([
@@ -1065,6 +1093,8 @@ export function buildShell(skeleton, opts) {
   }
 
   const triIdx = [];
+  /** Vertices the face loop adds on the inner surface (rims, closed faces). */
+  const innerExtra = new Set();
   const faceIds = [];
   // Per-face, not keyed by side count: congruent faces only exist on regular
   // solids. On a jittered hull two triangles differ in size and clamp value,
@@ -1198,6 +1228,7 @@ export function buildShell(skeleton, opts) {
         }
         const cInner = verts.length;
         verts.push(ci);
+        innerExtra.add(cInner);
         for (let k = 0; k < inner.length; k++) {
           triIdx.push(cInner, inner[(k + 1) % inner.length] + baseI, inner[k] + baseI);
           faceIds.push(fi);
@@ -1250,10 +1281,13 @@ export function buildShell(skeleton, opts) {
       const angT = new Float64Array(M);
       for (let k = 0; k < M; k++) angT[k] = a0 + ((k + 0.5) * 2 * Math.PI) / M;
       let radT = radialSample(opening, angT);
-      // The cutter is the rim Through emits: where a fillet or a thinly
-      // sampled ellipse brings it within half the floor of the centroid,
-      // the face takes the bare inset, as in `layoutFace`.
-      if (2 * rimClearance(radT, angT) < OPENING_MIN_MM) {
+      // The cutter is the rim Through emits, its points nudged: each moves
+      // at most √2 nudges across the face, and so does every edge between
+      // two of them. Where a fillet or a thinly sampled ellipse brings that
+      // within half the floor of the centroid, the face takes the bare
+      // inset, as in `layoutFace`.
+      const cutterClearance = (r) => rimClearance(r, angT) - Math.SQRT2 * cutterNudgeMm;
+      if (2 * cutterClearance(radT) < OPENING_MIN_MM) {
         opening = lay.bareInset();
         radiusUsed = 0;
         radT = radialSample(opening, angT);
@@ -1263,12 +1297,13 @@ export function buildShell(skeleton, opts) {
         Px[k] = radT[k] * Math.cos(angT[k]);
         Py[k] = radT[k] * Math.sin(angT[k]);
       }
-      minR = Math.min(...radT);
+      // The cutter's edges are the rim here, and the smallest opening is
+      // measured on them, as the other Sides settings measure theirs.
+      minR = cutterClearance(radT);
       // Microscopic faces (heavy Truncate leaves ~0.1 mm squares) stay
       // closed: a cutter that small cannot print and only leaves contacts
-      // the boolean resolves into zero-area triangles. Measured on the
-      // cutter's edges, as the other Sides settings measure their rim.
-      if (2 * rimClearance(radT, angT) < OPENING_MIN_MM) {
+      // the boolean resolves into zero-area triangles.
+      if (2 * minR < OPENING_MIN_MM) {
         throughClosedFaces++;
         faceMetrics.push({
           faceIndex: fi,
@@ -1401,9 +1436,7 @@ export function buildShell(skeleton, opts) {
         topMm: 0.1 * jig * borderMinMm,
         depthMm,
         faceId: fi,
-        // Well above the boolean's merge tolerance (~1e-5 of the size):
-        // a nudge near it creates the contacts it should remove.
-        jitterMm: 1e-4 * inradius.max,
+        jitterMm: cutterNudgeMm,
       }));
       if (spill) throughSpillFaces++;
       faceMetrics.push({
@@ -1701,6 +1734,7 @@ export function buildShell(skeleton, opts) {
           outerRings[j].push(verts.length);
           verts.push(outer[j]);
           innerRings[j].push(verts.length);
+          innerExtra.add(verts.length);
           verts.push(inner[j]);
         }
       }
@@ -1731,6 +1765,7 @@ export function buildShell(skeleton, opts) {
       if (depth === "hollow") {
         for (let k = 0; k < m; k++) {
           OI.push(verts.length);
+          innerExtra.add(verts.length);
           verts.push(oiPts[k]);
         }
       }
@@ -1780,20 +1815,26 @@ export function buildShell(skeleton, opts) {
   // stays untouched for byte identity.
   let outVerts = verts;
   let outTris = triIdx;
+  /** Which vertices of `outVerts` lie on the inner surface. */
+  const onInner = (v) => depth === "hollow" && ((v >= baseI && v < baseI + nOuter) || innerExtra.has(v));
+  let innerOut = null;
   if (stage2) {
     const remap = new Map();
     outVerts = [];
     outTris = new Array(triIdx.length);
+    const inner = [];
     for (let i = 0; i < triIdx.length; i++) {
       const v = triIdx[i];
       let m = remap.get(v);
       if (m === undefined) {
         m = outVerts.length;
         outVerts.push(verts[v]);
+        inner.push(onInner(v) ? 1 : 0);
         remap.set(v, m);
       }
       outTris[i] = m;
     }
+    innerOut = Uint8Array.from(inner);
   }
 
   let positions = new Float64Array(outVerts.length * 3);
@@ -1809,7 +1850,20 @@ export function buildShell(skeleton, opts) {
     ({ positions, indices, faceIds: triFaces, dropped: looseDropped, droppedVolume: looseVolume } =
       subtractAll({ positions, indices, faceIds: triFaces }, cutters, { keepLargest: breakOut }));
   }
-  const mesh = toMesh(positions, indices, triFaces);
+  // A feature finer than float32 holds (two strip ends microns apart, on
+  // nearly one ray of an opening sampled along both) leaves an edge of no
+  // length in the STL: it becomes one point. Only along a surface: an edge
+  // through the wall with no length means a wall that is not there, and
+  // that mesh is still refused. (Through's boolean makes its own mesh.)
+  let surface = null;
+  if (!through) {
+    innerOut ??= Uint8Array.from(verts, (_, v) => (onInner(v) ? 1 : 0));
+    ({ positions, indices, faceIds: triFaces, group: surface } =
+      collapseFloat32Edges(positions, indices, triFaces, innerOut));
+  }
+  // Which surface each point is on, so placing the shape for its STL
+  // (placeForStl) collapses the same way and keeps the surfaces apart.
+  const mesh = { ...toMesh(positions, indices, triFaces), ...(surface ? { surface } : {}) };
   const inv = assertMeshInvariants(mesh);
   // A face that stays closed keeps its own entry, but its border and fillet
   // were not built: the ranges cover the faces that have an opening.

@@ -41,8 +41,10 @@ export function clipPlates(clips, bed) {
 
 /**
  * One plate as a mesh for writeBinaryStl, clips lying flat on z = 0, each
- * as thick as its part says (a printed clip's width), else t.
- * @returns {{ positions: Float32Array, indices: Uint32Array }}
+ * as thick as its part says (a printed clip's width), else t. Triangles
+ * share a point where they meet, and every point is on one surface (a
+ * clip is solid), so the writer can repair an edge float32 cannot hold.
+ * @returns {{ positions: Float32Array, indices: Uint32Array, surface: Uint8Array }}
  */
 export function plateMesh(plate, t) {
   const tris = [];
@@ -58,10 +60,23 @@ export function plateMesh(plate, t) {
     const thick = part.thick ?? t;
     tris.push(...chamferedPrism(outline, thick, chamferOf(thick)));
   }
-  const positions = new Float32Array(tris.length * 9);
+  // One point per place, as computed (before float32 rounds it).
+  const seen = new Map();
+  const points = [];
+  const indices = new Uint32Array(tris.length * 3);
   let o = 0;
-  for (const tri of tris) for (const p of tri) for (const x of p) positions[o++] = x;
-  return { positions, indices: Uint32Array.from({ length: tris.length * 3 }, (_, i) => i) };
+  for (const tri of tris) {
+    for (const p of tri) {
+      const key = `${p[0]},${p[1]},${p[2]}`;
+      if (!seen.has(key)) {
+        seen.set(key, points.length / 3);
+        points.push(p[0], p[1], p[2]);
+      }
+      indices[o++] = seen.get(key);
+    }
+  }
+  const positions = new Float32Array(points);
+  return { positions, indices, surface: new Uint8Array(positions.length / 3) };
 }
 
 /** What to say about parts too big for the bed; null when they all fit. */

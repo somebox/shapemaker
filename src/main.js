@@ -3,7 +3,7 @@
  * Must not branch on pipeline stages.
  */
 
-import { compile, compileShapeView, limitsForState } from "./compile.js";
+import { compile, compileShapeView, limitsForState, restOnFace } from "./compile.js";
 import { shapeMeasures } from "./metrics.js";
 import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
@@ -806,9 +806,8 @@ function regenerate({
   let next;
   // Cut and Fold draw their own parts: the shape alone, no printed shell.
   const shapeOnly = !!sheetMode?.job();
-  try {
-    next = shapeOnly ? compileShapeView(draft) : compile(draft);
-  } catch (err) {
+  /** A build that threw: the last good model stays, and the panel says what to change. */
+  const failed = (err) => {
     console.error("compile:", err);
     draftValid = false;
     viewer.setSplitEnabled(false);
@@ -835,6 +834,11 @@ function regenerate({
     ui.setEmptyNote(last ? null : { errors: [suspect] });
     dropFiles();
     updateProjectStatus();
+  };
+  try {
+    next = shapeOnly ? compileShapeView(draft) : compile(draft);
+  } catch (err) {
+    failed(err);
     return;
   }
   if (!next.validation.ok) {
@@ -877,15 +881,19 @@ function regenerate({
   ) {
     const mapped = followFace(last.skeleton, last.state.faceIndex, next.skeleton);
     if (mapped !== next.state.faceIndex) {
-      const orientation = computeOrientation(next.skeleton, mapped);
-      // Limits and orientation-dependent metrics deliberately stay from compile.
-      stable = {
-        ...next,
-        orientation,
-        state: { ...next.state, faceIndex: mapped },
-      };
+      // Limits and orientation-dependent metrics deliberately stay from
+      // compile. A printed shell's STL is written in this pose, so it is
+      // checked here as compile checked its own.
+      try {
+        stable = shapeOnly
+          ? { ...next, orientation: computeOrientation(next.skeleton, mapped), state: { ...next.state, faceIndex: mapped } }
+          : restOnFace(next, mapped);
+      } catch (err) {
+        failed(err);
+        return;
+      }
       // The shape alone was measured in compile's pose; this is another.
-      if (!next.metrics) stable.extentsMm = shapeMeasures(next.skeleton, orientation.matrix).extentsMm;
+      if (!next.metrics) stable.extentsMm = shapeMeasures(next.skeleton, stable.orientation.matrix).extentsMm;
     }
   }
 
