@@ -380,6 +380,27 @@ describe("edges float32 cannot hold", () => {
     assert.throws(() => placeForStl(cut, up), /degenerate triangle/);
   });
 
+  it("are not flipped into a triangle with no area", () => {
+    // A tetrahedron A D P Q with B on its edge A D, and a sliver B A D
+    // along that edge with D 1e-25 off it. On the Q side, the flat
+    // triangle A B 5 has 5 4e-19 above A B. Its flip would replace the
+    // sliver, whose normal is only rounding, with A D 5 and D B 5, folded
+    // onto each other.
+    const pos = Float64Array.from([0, 0, 0, 2, 0, 0, 20, 1e-25, 0, 10, 10, 0, 10, 5, 10, 1, 0, 4e-19]);
+    const idx = Uint32Array.from([1, 0, 2, 0, 1, 5, 2, 0, 3, 1, 2, 4, 5, 1, 4, 0, 5, 4, 0, 4, 3, 4, 2, 3]);
+    const faceId = Uint32Array.from([0, 1, 2, 3, 4, 5, 6, 7]);
+    const mesh = (surface) => ({ ...toMesh(pos, idx, faceId), surface: Uint8Array.from(surface) });
+    // On one surface the sliver is flipped into the base first, and then
+    // A B 5 into what took its place.
+    const out = placeForStl(mesh([0, 0, 0, 0, 0, 0]), null);
+    assert.equal(out.flipped, 2);
+    assert.deepEqual([...out.indices], [3, 1, 5, 0, 3, 5, 3, 2, 1, 1, 2, 4, 5, 1, 4, 0, 5, 4, 0, 4, 3, 4, 2, 3]);
+    // With D a cut point through the wall, or on the inner surface, the
+    // sliver is not flipped, and A B 5 is not flipped into it either.
+    assert.throws(() => placeForStl(mesh([0, 0, 2, 0, 0, 0]), null), /degenerate triangle/);
+    assert.throws(() => placeForStl(mesh([0, 0, 1, 0, 0, 0]), null), /degenerate triangle/);
+  });
+
   it("that placing brings to one point and cannot go refuse the STL", () => {
     // The cavity above with its edge 4–5 2 nm long, eight float32 steps
     // at 2 mm: placed, collapsing it would leave a triangle wound both ways.

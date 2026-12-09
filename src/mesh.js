@@ -706,8 +706,10 @@ function area2Of(P, a, b, c) {
  * flat triangle's corners are on one surface (a corner of one on an edge
  * of the other is a wall with no thickness, and stays to be refused; a
  * cut point through the wall, 2, is on none),
- * where the new edge is not one already, and where both halves have area
- * and face as the triangle they split did. Each flip leaves one triangle
+ * where the triangle beside the edge has area (a flat one is flipped by
+ * itself, under these same rules, or is refused), where the new edge is
+ * not one already, and where both halves have area and face as the
+ * triangle they split did. Each flip leaves one triangle
  * fewer with no area and makes none, so the passes end.
  * @param {Float32Array} F  positions as the STL holds them
  * @param {Uint32Array} indices
@@ -772,6 +774,9 @@ function flipCaps(F, indices, faceId, surface, from = null) {
       let d = -1;
       for (let e = 0; e < 3; e++) if (T[u * 3 + e] !== a && T[u * 3 + e] !== b) d = T[u * 3 + e];
       if (d < 0 || about.get(c).some((s) => has(s, c) && has(s, d))) continue;
+      // A flat triangle beside the edge has no halves to split into, and
+      // its normal is only rounding: it is flipped by itself or refused.
+      if (area2Of(F, b, a, d) < DEGENERATE_AREA2) continue;
       if (area2Of(F, a, d, c) < DEGENERATE_AREA2 || area2Of(F, d, b, c) < DEGENERATE_AREA2) continue;
       const n = normal(b, a, d);
       if (dot(n, normal(a, d, c)) <= 0 || dot(n, normal(d, b, c)) <= 0) continue;
