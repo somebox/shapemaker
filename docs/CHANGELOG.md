@@ -28,7 +28,9 @@ onward every release gets a full entry here, and breaking changes to the
     **Flat** on the viewport shows the boards; 3D shows the parts put
     together.
   - Cut and Fold build the shape alone, without the printed shell, so they
-    are faster and a Print-only setting can't fail them. Each visit starts
+    are faster and a Print-only setting can't fail them. They are laid out
+    from the shape's flat faces, so Smooth changes them only under
+    Subdivide, where it moves the sub-faces' corners. Each visit starts
     in Print; projects saved with a job reopen into it, and changing the job
     marks the project modified. A shared link carries the shape, its
     openings and its Print settings, and opens in Print. In Fold, clicking
