@@ -43,7 +43,8 @@ corners.
   or finger joints, laid out for your laser's bed. A fit strip, cut first,
   sets how tight the joints are.
 - **Fold** — nets for paper, card or felt, joined with tape, glue flaps or
-  sewn seams, with valley and mountain folds on their own layers.
+  sewn seams. Fold lines are scored (valley and mountain on their own
+  layers), perforated or marked.
 
 Cut and Fold are new and untested on material: none of their files has been
 cut, folded or sewn yet. The [test cuts](docs/examples/test-cuts/) come

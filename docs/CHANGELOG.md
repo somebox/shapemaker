@@ -132,9 +132,11 @@ onward every release gets a full entry here, and breaking changes to the
 - **Smooth is about 5× faster** on dense meshes, with identical results.
 - **Smooth (`soften`) works on every shape**: it no longer needs Subdivide,
   and is unlocked under Grid and Spike. On convex, spiked and dimpled shapes
-  it is the form above; a shape spiked on some faces and dimpled on others
-  rounds the shell's edges and corners with a fillet and keeps every face
-  and opening.
+  it is the form above. The rest keep a fillet that rounds the shell's
+  edges and corners and keeps every face and opening: any other shape (one
+  spiked on some faces and dimpled on others, say), a form refused while it
+  is built, and Through holes that fit the form at no Smooth setting or do
+  not cut it as one body with a hole per opening.
 - **Split is faster on dense shapes**: choosing the cut on a subdivided globe
   (380,000 triangles) takes about a quarter of the time. The cut it picks is
   the same.
