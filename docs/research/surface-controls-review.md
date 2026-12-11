@@ -804,7 +804,13 @@ from the shell's layout, which today's form shares (11.6).
     triangles: each round halves the edge length there, graded back at
     0.5 mm per mm, and solves again. Rounds by Quality: none on Draft (3 mm),
     one on Normal (1.5 mm), two on Fine (0.75 mm), and no further round
-    once the field has 50,000 samples. Then the uniform scale of decision 3.
+    once the field has 50,000 samples. A shape whose surface would take
+    more than that at 3 mm (a dimpled icosidodecahedron from about 130 mm
+    across, a plain icosahedron from about 210) starts from a longer
+    edge (`fieldEdgeMm`): the count grows with the square of Size, and at
+    1000 mm the dimpled icosidodecahedron took 1.47 million samples (53 s,
+    2.7 GB) before the limit was looked at; now 35,000 (0.6 s). Then the
+    uniform scale of decision 3.
   - **Between samples** (`radialSkin`). A ray is found on the sphere's
     Delaunay triangles by walking from the last one (a cube map gives first
     guesses). There, G = |q| / r is interpolated by Clough–Tocher on the

@@ -22,6 +22,7 @@
  */
 
 import { radiusField, softenRadius, FIELD_EDGE_MM, SMOOTH_SPAN } from "./field.js";
+import { newell } from "../skeleton.js";
 import { edgeInteriorFractions } from "../geom/edgesub.js";
 import { closestOnTriangle } from "../geom/nearest.js";
 
@@ -30,7 +31,8 @@ const FOLD_DEG = 10;
 /**
  * Rounds of that refinement by Quality, each halving the edge length where
  * neighbouring triangles turn by more than its limit (degrees): Draft none
- * (3 mm), Normal one (1.5 mm), Fine two (0.75 mm). A second round on Normal
+ * (3 mm), Normal one (1.5 mm), Fine two (0.75 mm); on a large shape, from
+ * a longer edge (`fieldEdgeMm`). A second round on Normal
  * kept to the tips and sharpest ridges (over 25° after the first) was
  * tried: it cost twice the time and did not hold the wall better (section
  * 13 of the document).
@@ -40,8 +42,14 @@ const FOLD_DEG = 10;
 export const refineRounds = (edgeDiv) => (edgeDiv <= 4 ? [] : edgeDiv <= 10 ? [FOLD_DEG] : [FOLD_DEG, FOLD_DEG]);
 /** How fast the finer edge length grows back to the usual one away from where it is needed (mm per mm). */
 const GRADE = 0.5;
-/** No more refinement once the field has this many samples. */
+/** No more refinement once the field has this many samples; and no more than about this many before it (`fieldEdgeMm`). */
 const SAMPLES_MOST = 50000;
+/**
+ * A field's samples per mm² of the shape's surface, times its edge length
+ * squared: from 2.3 to 4.2 on the bases at 100 and at 300 mm (the faces
+ * are cut to edges between half that length and that length).
+ */
+const SAMPLES_PER_AREA = 4.3;
 /** The wall's step along a ray stops growing where the surface lies flatter than this to it (cos θ). */
 const COS_LEAST = 0.15;
 /**
@@ -706,6 +714,20 @@ const remember = (map, key, slots, make) => {
   return v;
 };
 
+/**
+ * The field's edge length for a shape: FIELD_EDGE_MM, or longer on a shape
+ * whose surface would take more than SAMPLES_MOST samples at that (a large
+ * Size: the count grows with its square, and is only looked at after the
+ * first field is made).
+ * @param {{ positions: ArrayLike<number>, faces: number[][] }} skeleton
+ * @returns {number}
+ */
+export function fieldEdgeMm(skeleton) {
+  let area = 0;
+  for (const ring of skeleton.faces) area += newell(skeleton.positions, ring).area;
+  return Math.max(FIELD_EDGE_MM, Math.sqrt((SAMPLES_PER_AREA * area) / SAMPLES_MOST));
+}
+
 /** Forget every field kept between builds (tests, benches). */
 export function clearFieldCache() {
   kept.clear();
@@ -723,12 +745,13 @@ export function fieldSkins(skeleton, smoothFrac, rounds = [FOLD_DEG]) {
   if (kept.has(key) && !sameSkeleton(kept.get(key).skeleton, skeleton)) kept.delete(key);
   const shape = remember(kept, key, SHAPES_KEPT, () => {
     const t0 = performance.now();
-    const base = radiusField(skeleton);
-    return { skeleton: keptSkeleton(skeleton), base, baseMs: performance.now() - t0, smooths: new Map() };
+    const edgeMm = fieldEdgeMm(skeleton);
+    const base = radiusField(skeleton, { edgeMm });
+    return { skeleton: keptSkeleton(skeleton), edgeMm, base, baseMs: performance.now() - t0, smooths: new Map() };
   });
   return remember(shape.smooths, `${smoothFrac}:${rounds.join("/")}`, SMOOTHS_KEPT, () => {
     const t0 = performance.now();
-    const soft = softenedField(skeleton, smoothFrac, { base: shape.base, rounds });
+    const soft = softenedField(skeleton, smoothFrac, { edgeMm: shape.edgeMm, base: shape.base, rounds });
     const t1 = performance.now();
     const geo = skinGeometry(soft.field);
     // Decision 3: the largest radius is the solid's.

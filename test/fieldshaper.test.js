@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
 import { selfIntersections } from "../src/geom/crossings.js";
-import { clearFieldCache, fieldSkins, fieldWall } from "../src/solid/fieldshaper.js";
+import { clearFieldCache, fieldEdgeMm, fieldSkins, fieldWall } from "../src/solid/fieldshaper.js";
+import { FIELD_EDGE_MM } from "../src/solid/field.js";
 import { faceFrames } from "../src/faceframe.js";
 import { PRINTABLE_BORDER_MM } from "../src/limits.js";
 import { limitsForState } from "../src/compile.js";
@@ -112,6 +113,18 @@ describe("field shaper", () => {
     for (const s of [86.35628638975322, 106.80941708106548, 86.35628638975322]) {
       const { outer } = fieldSkins(tetra(s), 0.3);
       assert.ok(Math.abs(outer.rMax - s * Math.sqrt(3)) < 1e-9, `${s}: ${outer.rMax}`);
+    }
+  });
+
+  it("keeps a large shape's field to its samples: a longer edge, not more of them", () => {
+    // The samples grow with the square of Size, and were only counted after
+    // the first field was made: the dimpled icosidodecahedron took 23,000
+    // at 100 mm, 184,000 at 300 and 1.47 million at 1000 (53 s, 2.7 GB).
+    const dimpled = (size) => scaleSkeleton(hullSkeletonForBase("icosidodeca", { spike: 0.35 }), size / 2);
+    assert.equal(fieldEdgeMm(dimpled(100)), FIELD_EDGE_MM);
+    for (const size of [300, 1000]) {
+      const { field } = fieldSkins(dimpled(size), 0.4, []);
+      assert.ok(field.count <= 50000, `${size} mm: ${field.count} samples`);
     }
   });
 
