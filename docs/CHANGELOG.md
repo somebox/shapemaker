@@ -268,7 +268,9 @@ onward every release gets a full entry here, and breaking changes to the
     again, and there two more points can be one, or a corner can land on
     the far edge of its triangle. The placed mesh is now checked too: such
     points become one the same way, such an edge is flipped, never across
-    the wall (a split half keeps which surface each point is on), and a
+    the wall (a split half keeps which surface each point is on, and its
+    cut points through the wall are on neither) and never into a
+    triangle of no area beside it, and a
     shape whose placed mesh still fails is refused when it is built (and a
     split plane whose half fails is not used, also one picked on the
     cut-height slider, and a resting face kept across an edit is checked
