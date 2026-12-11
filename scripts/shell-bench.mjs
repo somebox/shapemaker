@@ -79,8 +79,12 @@ for (const shape of shapes) {
       const { outer, inner } = skinsFor(shape, s, { edgeDiv });
       const { vk, tk } = classify(mesh, outer, inner, b.solid.info.field?.rescale ?? 1);
       row.tris = tk.length;
-      row.field = b.solid.info.field;
-      row.wallSamples = b.solid.info.wall;
+      // (Not the skin of each point, `skinOf`: the bench reads its own.)
+      const { skinOf, ...field } = b.solid.info.field;
+      row.field = field;
+      // The wall at the field's samples, before the mends and the scale back
+      // (`info.wall` is the finished shell's; the bench measures that as `wall`).
+      row.wallSamples = field.sampleWall ?? b.solid.info.wall;
       row.wall = wallOf(mesh, tk, vk, 4 * WALL_MM);
       row.crossings = crossingsOf(mesh);
       row.reach = reachOf(mesh);

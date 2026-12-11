@@ -280,6 +280,23 @@ describe("field shell on the samples", () => {
     assert.ok(solid.mesh.indices.length < closed.mesh.indices.length / 1.9);
   });
 
+  it("refuses a border too wide for a face, as every other layout does", () => {
+    // A 100 mm cube's faces allow 28.87 mm: at 30 the sample layout closed all six.
+    const refusal = (state) => {
+      try {
+        runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, base: "cube", soften: 40, borderMm: 30, borderFraction: null, ...state });
+      } catch (err) {
+        return err.validation;
+      }
+      return null;
+    };
+    const samples = refusal({ smoothEngine: "field" });
+    assert.match(samples?.message ?? "", /^Border 30\.00 mm is too wide: this 4-sided face allows at most 28\.87 mm/);
+    assert.equal(samples.key, "borderMm");
+    assert.deepEqual(samples, refusal({ smoothEngine: "field", fieldLayout: "rings" }));
+    assert.deepEqual(samples, refusal({}));
+  });
+
   it("leaves the ring layout to Rounding, widened borders and fieldLayout: rings", () => {
     assert.notEqual(build({ base: "cube", soften: 40, roundingMm: 1 }).info.field.layout, "samples");
     assert.notEqual(build({ base: "cube", soften: 40, fieldBorderRule: "widen" }).info.field.layout, "samples");

@@ -662,9 +662,9 @@ describe("the crossing scan", () => {
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const e1 = sub(v1, v0), e2 = sub(v2, v0), d = sub(p1, p0);
-    const pv = cross(d, e2), det = dot(e1, pv);
-    // Nearly parallel against the three lengths, so at any size.
-    if (!(Math.abs(det) > eps * Math.sqrt(dot(e1, e1) * dot(e2, e2) * dot(d, d)))) return false;
+    const pv = cross(d, e2), det = dot(e1, pv), n = cross(e1, e2);
+    // Nearly parallel to the plane: the sine of the edge's angle to it.
+    if (!(Math.abs(det) > eps * Math.sqrt(dot(n, n) * dot(d, d)))) return false;
     const inv = 1 / det, tv = sub(p0, v0), qv = cross(tv, e1);
     const u = dot(tv, pv) * inv, v = dot(d, qv) * inv, t = dot(e2, qv) * inv;
     return u > eps && v > eps && u + v < 1 - eps && t > eps && t < 1 - eps;
@@ -727,6 +727,21 @@ describe("the crossing scan", () => {
       // And none once the second is moved clear of the first.
       const apart = Float64Array.from(P, (x, i) => (i >= 9 && i % 3 === 0 ? x + 5 : x) * scale);
       assert.deepEqual(selfIntersections({ positions: apart, indices: [0, 1, 2, 3, 4, 5] }), [], `apart at ${scale}`);
+    }
+  });
+
+  it("finds a crossing through a sliver, with the corners in any order", () => {
+    // A sliver 10 mm long and a nanometre high, an edge of the other
+    // triangle through its middle, square to it. Against the lengths of
+    // the sliver's two edges, not its area, that edge looked parallel to it.
+    const P = [0, 0, 0, 10, 0, 0, 5, 1e-9, 0, 5, 0.5e-9, -1, 5, 0.5e-9, 1, 8, 3, 0];
+    const turns = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+    for (const a of turns) {
+      for (const b of turns) {
+        const indices = [...a, ...b.map((k) => k + 3)];
+        assert.deepEqual(selfIntersections({ positions: P, indices }), [[0, 1]], `sliver ${a}, other ${b}`);
+        assert.deepEqual(everyPair({ positions: P, indices }), [[0, 1]], `every pair: sliver ${a}, other ${b}`);
+      }
     }
   });
 

@@ -425,6 +425,25 @@ export function buildShell(skeleton, opts) {
   const cutterNudgeMm = CUTTER_NUDGE * inradius.max;
   /** Border that fits every face (the narrowest binds), as `borderMmMax`. */
   const borderFitMm = 0.95 * Math.min(...frames.map((f) => f.edgeDistMin));
+  /**
+   * Refuse a border that leaves face `fi` no opening at all, with the
+   * border that fits every face on offer: on every layout, before any of
+   * it is built.
+   */
+  const assertBorderFits = (fi) => {
+    const frame = frames[fi];
+    const frac = borderMm != null ? borderMm / frame.edgeDistMin : borderFraction;
+    if (openings && frac >= 1.0 - 1e-12) {
+      throw validationError(
+        "solid",
+        borderMm != null ? "borderMm" : "borderFraction",
+        `Border ${(frac * frame.edgeDistMin).toFixed(2)} mm is too wide: this ` +
+        `${faces[fi].length}-sided face allows at most ` +
+        `${frame.edgeDistMin.toFixed(2)} mm before the opening closes`,
+        { clampTo: borderMm != null ? borderFitMm : 0.9, faceIds: [fi] },
+      );
+    }
+  };
 
   // Scaled: the inner surface is a uniform scale about the origin, so the
   // thinnest wall lands on the face nearest the centre; wallMm sizes that
@@ -576,6 +595,9 @@ export function buildShell(skeleton, opts) {
   // but for what that layout does not do yet: rim roundovers (Rounding)
   // and widening borders, which keep the ring layout below.
   if (fieldEngine && shaper && !roundingActive && !widenBorders && opts.fieldLayout !== "rings") {
+    // A border too wide for a face is refused here as on the ring layout,
+    // not laid out with that face closed.
+    for (let fi = 0; fi < faces.length; fi++) assertBorderFits(fi);
     const built = fieldShell(skeleton, frames, shaper, {
       openings, hollow: depth === "hollow", borderMm, borderFraction, filletMm,
       filletSegments: filletSegmentsFor(edgeDiv), openingGenerator, openingMinMm: OPENING_MIN_MM, edgeDiv, wallMm,
@@ -723,16 +745,7 @@ export function buildShell(skeleton, opts) {
       const frac = openings
         ? (borderMm != null ? borderMm / frame.edgeDistMin : borderFraction)
         : null;
-      if (openings && frac >= 1.0 - 1e-12) {
-        throw validationError(
-          "solid",
-          borderMm != null ? "borderMm" : "borderFraction",
-          `Border ${(frac * frame.edgeDistMin).toFixed(2)} mm is too wide: this ` +
-          `${ring.length}-sided face allows at most ` +
-          `${frame.edgeDistMin.toFixed(2)} mm before the opening closes`,
-          { clampTo: borderMm != null ? borderFitMm : 0.9, faceIds: [fi] },
-        );
-      }
+      assertBorderFits(fi);
       // On hollow Even walls, inner corners shift inward by wallMm·dHat,
       // narrowing the inner face near convex ridges; bound Smooth's form
       // fillet by the smaller of outer and inner edge distances so the
@@ -1905,15 +1918,7 @@ export function buildShell(skeleton, opts) {
     let borderMinMm = frac * frame.edgeDistMin;
     let borderMaxMm = frac * frame.edgeDistMax;
 
-    if (openings && frac >= 1.0 - 1e-12) {
-      throw validationError(
-        "solid",
-        borderMm != null ? "borderMm" : "borderFraction",
-        `Border ${borderMinMm.toFixed(2)} mm is too wide: this ${ring.length}-sided ` +
-        `face allows at most ${frame.edgeDistMin.toFixed(2)} mm before the opening closes`,
-        { clampTo: borderMm != null ? borderFitMm : 0.9, faceIds: [fi] },
-      );
-    }
+    assertBorderFits(fi);
 
     // Ordered outer boundary ring (absolute vert indices). Stage-2 uses the
     // inset ring (strip boundaries + inset corners); otherwise corner + that

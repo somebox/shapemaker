@@ -12,10 +12,13 @@ const LEAF = 8;
 const EPS = 1e-9;
 /**
  * The edge test passes over an edge this nearly parallel to the triangle's
- * plane: its determinant against the product of the three lengths, so the
- * test is the same at any size. An absolute 1e-9 mm³, as meshcheck.py has
- * it, passes over crossings of triangles about a micron across or smaller
- * (test/crossings.test.js: one found at 1 mm went unseen at 0.1 µm).
+ * plane: the sine of its angle to the plane, which is its determinant over
+ * its length and the triangle's normal (twice the area), so the test is the
+ * same at any size, on a sliver, and with the corners in any order. An
+ * absolute 1e-9 mm³, as meshcheck.py has it, passes over crossings of
+ * triangles about a micron across or smaller, and the lengths of the
+ * triangle's two edges in place of its normal over crossings of a sliver
+ * (test/rounding-regressions.test.js, "the crossing scan").
  */
 const PARALLEL = 1e-9;
 // A triangle with all three corners clear of the other's plane, on one
@@ -302,7 +305,9 @@ function segmentHitsTriangle(px, py, pz, qx, qy, qz, v0x, v0y, v0z, v1x, v1y, v1
   const dx = qx - px, dy = qy - py, dz = qz - pz;
   const pvx = dy * e2z - dz * e2y, pvy = dz * e2x - dx * e2z, pvz = dx * e2y - dy * e2x;
   const det = e1x * pvx + e1y * pvy + e1z * pvz;
-  const size2 = (e1x * e1x + e1y * e1y + e1z * e1z) * (e2x * e2x + e2y * e2y + e2z * e2z) * (dx * dx + dy * dy + dz * dz);
+  // (det = −d · (e1 × e2): against |d| |e1 × e2| it is the sine of the edge's angle to the plane.)
+  const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+  const size2 = (nx * nx + ny * ny + nz * nz) * (dx * dx + dy * dy + dz * dz);
   if (!(det * det > PARALLEL * PARALLEL * size2)) return false;
   const inv = 1 / det;
   const tx = px - v0x, ty = py - v0y, tz = pz - v0z;
