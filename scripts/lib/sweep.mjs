@@ -13,8 +13,10 @@ import { BASE_IDS } from "../../src/bases.js";
 import { sfc32 } from "../../src/points/random.js";
 import { clearFieldCache } from "../../src/solid/fieldshaper.js";
 import { firstStellationT } from "../../src/solid/spike.js";
-import { meshTopology } from "../../src/mesh.js";
-import { crossingsOf, dist2Tri, foldsOf, reachOf } from "./shell-bench.mjs";
+import { meshTopology, placeForStl } from "../../src/mesh.js";
+import { compile } from "../../src/compile.js";
+import { selfIntersections } from "../../src/geom/crossings.js";
+import { dist2Tri, foldsOf, reachOf } from "./shell-bench.mjs";
 
 const stella = firstStellationT(hullSkeletonForBase("octahedron", {}));
 
@@ -110,9 +112,12 @@ export function randomDesigns(n, seed = 1) {
 /**
  * One design built on one engine ("form": today's Smooth; "field") and
  * measured: refused by validation, threw, or built; then closed, one piece
- * with a hole per opening, crossing nothing (in double and in float32),
- * its reach against Size, and on the field's sample layout the wall between
- * its skins' triangles and the folds of its outer skin.
+ * with a hole per opening, crossing nothing (in double as built, and as its
+ * STL holds it: rested and placed as compile() places it, in float32), its
+ * reach against Size, and under the field the wall between its skins'
+ * triangles (`wallUnmeasured` where the build does not say which point is
+ * on which skin: today's Smooth) and, on the sample layout, the folds of
+ * its outer skin.
  */
 export function measureDesign(design, engine) {
   clearPipelineCache();
@@ -142,41 +147,53 @@ export function measureDesign(design, engine) {
   const open = (info.faceMetrics ?? []).filter((f) => !f.closed && f.openingMinDiameterMm > 0).length;
   out.open = state.openings ? open : 0;
   out.closedFaces = info.closedFaces ?? 0;
-  out.crossings = crossingsOf(mesh, 1);
+  // As built, in double; and as the STL holds it, placed for its resting
+  // face by compile() (which refuses a mesh that cannot be written so) and
+  // rounded to float32.
+  out.crossings = { f64: selfIntersections({ positions: mesh.positions64, indices: mesh.indices }, 1).length, f32: null };
+  try {
+    const result = compile(state);
+    if (!result.validation.ok) out.placeRefused = result.validation.errors.map((e) => e.message).join("; ");
+    else {
+      const placed = placeForStl(result.mesh, result.orientation.matrix);
+      out.crossings.f32 = selfIntersections({ positions: Float32Array.from(placed.positions), indices: placed.indices }, 1).length;
+    }
+  } catch (err) {
+    out.placeError = String(err?.message ?? err);
+  }
   out.reach = reachOf(mesh);
   out.size = state.circumdiameterMm;
   out.wallMm = state.depth === "hollow" ? state.wallMm : null;
   const field = info.field;
-  if (engine === "field" && field) {
+  const hollow = state.depth === "hollow";
+  if (engine === "field" && field?.skinOf) {
     out.layout = field.layout ?? "rings";
     out.wallHeld = field.wallHeld?.min ?? null;
-    // The sample layout keeps the outer skin's points first and the inner
-    // skin's after them: a triangle is on one skin when all its corners are.
+    // Which skin each point is on (2: neither, inside the wall), as the
+    // build says: a triangle is on one skin when all its corners are.
+    const vk = Uint8Array.from(field.skinOf);
+    const T = out.tris, tk = new Uint8Array(T);
+    for (let t = 0; t < T; t++) {
+      const a = vk[mesh.indices[t * 3]], b = vk[mesh.indices[t * 3 + 1]], c = vk[mesh.indices[t * 3 + 2]];
+      tk[t] = a === b && b === c && a < 2 ? a : 2;
+    }
+    // Points on no triangle (corners of the skeleton on no face, which
+    // Jitter can leave inside the hull; today's shell keeps them too)
+    // are not measured.
+    const used = new Uint8Array(V);
+    for (const v of mesh.indices) used[v] = 1;
+    out.unused = 0;
+    for (let i = 0; i < V; i++) if (!used[i]) { vk[i] = 2; out.unused++; }
+    if (hollow) {
+      const w = wallUnder(mesh, tk, vk, state.wallMm);
+      if (w) out.wall = w;
+    }
     if (out.layout === "samples") {
-      const hollow = state.depth === "hollow";
-      const P = hollow ? V / 2 : V;
-      const vk = new Uint8Array(V);
-      for (let i = P; i < V; i++) vk[i] = 1;
-      const T = out.tris, tk = new Uint8Array(T);
-      for (let t = 0; t < T; t++) {
-        const a = vk[mesh.indices[t * 3]], b = vk[mesh.indices[t * 3 + 1]], c = vk[mesh.indices[t * 3 + 2]];
-        tk[t] = a === b && b === c ? a : 2;
-      }
-      // Points on no triangle (corners of the skeleton on no face, which
-      // Jitter can leave inside the hull; today's shell keeps them too)
-      // are not measured.
-      const used = new Uint8Array(V);
-      for (const v of mesh.indices) used[v] = 1;
-      out.unused = 0;
-      for (let i = 0; i < V; i++) if (!used[i]) { vk[i] = 2; out.unused++; }
-      if (hollow) {
-        const w = wallUnder(mesh, tk, vk, state.wallMm);
-        if (w) out.wall = w;
-      }
       const f = foldsOf(mesh, tk, 0);
       out.fold = { p99: f.p99, max: f.max };
     }
   }
+  if (hollow && !out.wall) out.wallUnmeasured = true;
   return out;
 }
 
@@ -249,12 +266,18 @@ export function wallUnder(mesh, tk, vk, wallMm) {
   return { min: least, p01: all[Math.floor(0.01 * all.length)], under90: all.filter((d) => d < 0.9 * wallMm).length, measured: all.length };
 }
 
-/** What a field build's record says is wrong with it (empty: nothing). */
-export function faultsOf(r, { wallFloor = 0.9 } = {}) {
+/**
+ * What a build's record says is wrong with it (empty: nothing). `wall:
+ * false` leaves the wall out, to compare with a build whose wall was not
+ * measured by the same test.
+ */
+export function faultsOf(r, { wallFloor = 0.9, wall = true } = {}) {
   if (r.refused) return [];
   if (r.error) return ["error"];
   if (r.timeout) return ["timeout"];
   const faults = [];
+  if (r.placeRefused) faults.push(`refused when placed: ${r.placeRefused}`);
+  if (r.placeError) faults.push(`cannot be placed: ${r.placeError}`);
   if (!r.watertight) faults.push("open mesh");
   if (r.bodies !== bodiesOf(r)) faults.push(`${r.bodies} bodies`);
   const expected = r.open > 0 ? r.open - 1 : 0;
@@ -264,7 +287,7 @@ export function faultsOf(r, { wallFloor = 0.9 } = {}) {
   // Decision 3: the largest radius is half of Size. An opening where the
   // field is widest can leave the printed part a little short of it.
   if (r.engine === "field" && (r.reach > r.size / 2 + 0.01 || r.reach < 0.99 * (r.size / 2))) faults.push(`reach ${r.reach.toFixed(2)} of ${(r.size / 2).toFixed(2)}`);
-  if (r.wall && r.wallMm && r.wall.min < wallFloor * r.wallMm) faults.push(`wall ${r.wall.min.toFixed(2)} of ${r.wallMm}`);
+  if (wall && r.wall && r.wallMm && r.wall.min < wallFloor * r.wallMm) faults.push(`wall ${r.wall.min.toFixed(2)} of ${r.wallMm}`);
   return faults;
 }
 

@@ -102,6 +102,22 @@ describe("radius field", () => {
     assert.ok(fieldChecks(f, f.positions).watertight);
   });
 
+  it("scales to Size by the samples on its surface, not a corner on no face", () => {
+    // A corner outside the hull, on no face, keeps its radius (1.5 of the
+    // cube's): the surface still reaches half of Size.
+    const sk = solid("cube");
+    const p = Array.from(sk.positions);
+    const extra = p.length / 3;
+    p.push(p[0] * 1.5, p[1] * 1.5, p[2] * 1.5);
+    const f = radiusField({ ...sk, positions: Float64Array.from(p) }, { edgeMm: 6 });
+    const { r } = softenRadius(f, 0.5);
+    assert.ok(r[extra] > Math.max(...Array.from(f.tris, (i) => r[i])));
+    const { positions } = fieldPositions(f, r, 100);
+    let reach = 0;
+    for (const i of f.tris) reach = Math.max(reach, Math.hypot(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]));
+    assert.ok(Math.abs(reach - 50) < 1e-9, `${reach}`);
+  });
+
   it("gives the exact slope inside a face of the plain solid", () => {
     const f = radiusField(solid("cube"), { edgeMm: 6 });
     const { slope } = fieldGradient(f, f.positions);

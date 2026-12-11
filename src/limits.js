@@ -11,7 +11,7 @@ import { DEFAULT_STATE, SPIKE_T_MAX } from "./schema.js";
 import { evenWallCeiling } from "./solid/offset.js";
 import { buildMacroTopology } from "./solid/macro-topo.js";
 import { shareRunWidths, trimCaps } from "./solid/edgeround.js";
-import { CUTTER_NUDGE, OPENING_MIN_MM } from "./solid/shell.js";
+import { CUTTER_NUDGE, OPENING_MIN_MM, shellSides } from "./solid/shell.js";
 
 /** Practical FDM floor (≈ 6 lines at 0.4 mm nozzle). */
 export const PRINTABLE_BORDER_MM = 2.5;
@@ -72,14 +72,16 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  * faces that open can take. Under Through sides the outer face is held to
  * the floor with the cutter's nudge taken off, as the shell holds it.
  * @param {{ positions: Float64Array, faces: number[][] }} skeleton
- * @param {{ borderMm?: number|null, borderFraction?: number|null, openingAxis?: string }} state
+ * @param {{ borderMm?: number|null, borderFraction?: number|null, openingAxis?: string, smoothEngine?: string, soften?: number }} stateAsked
  * @param {object[]} [frames]  `faceFrames(skeleton)`, if at hand
  * @param {number[]|null} [closedAtInnerEnd]  faces of this skeleton that the
  *   shell built from it keeps closed for an opening under the floor at its
  *   inner end, or on its form
  * @returns {number|null}  null when no face takes an opening
  */
-export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), closedAtInnerEnd = null) {
+export function filletCeiling(skeleton, stateAsked, frames = faceFrames(skeleton), closedAtInnerEnd = null) {
+  // The sides the build has (the radius field turns Through Tapered).
+  const state = shellSides(stateAsked);
   const closed = closedAtInnerEnd?.length ? new Set(closedAtInnerEnd) : null;
   const nudged = state.openingAxis === "through"
     ? 2 * Math.SQRT2 * CUTTER_NUDGE * inradiusRange(frames).max
@@ -154,12 +156,16 @@ function sameSkeleton(a, b) {
  *   borderMm?: number|null,
  *   borderFraction?: number|null,
  *   wallMm?: number,  // rounding ceiling input; defaults to DEFAULT_STATE.wallMm
- * }} state
+ *   wallMode?: string, openingAxis?: string, smoothEngine?: string, soften?: number,
+ * }} stateAsked
  * @param {number[]|null} [closedAtInnerEnd]  of the shell built from this
  *   skeleton and state, if there is one: see `filletCeiling`
  * @returns {{ wallMmMax: number|null, borderMmMax: number|null, borderFractionMax: number|null, filletMmMax: number|null, roundingMmMax: number|null, spikeMin: number, spikeMax: number }}
  */
-export function computeLimits(skeleton, state, closedAtInnerEnd = null) {
+export function computeLimits(skeleton, stateAsked, closedAtInnerEnd = null) {
+  // The sides and wall the build has (the radius field turns them Tapered
+  // and Scaled, whatever was asked).
+  const state = shellSides(stateAsked);
   const frames = faceFrames(skeleton);
   const inradius = inradiusRange(frames);
   const depth = state.depth ?? "hollow";

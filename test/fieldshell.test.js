@@ -8,7 +8,7 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
 import { firstStellationT } from "../src/solid/spike.js";
 import { fieldSkins, fieldWall, refineRounds } from "../src/solid/fieldshaper.js";
-import { meshTopology } from "../src/mesh.js";
+import { meshTopology, placeForStl } from "../src/mesh.js";
 import { selfIntersections } from "../src/geom/crossings.js";
 import { rimFromAxis } from "../src/geom/nearest.js";
 import { faceFrames } from "../src/faceframe.js";
@@ -212,6 +212,47 @@ describe("field shell on the samples", () => {
     }
   });
 
+  it("reports the wall the finished skins have on the ring layout too", () => {
+    // Under the wall the samples have (1.4 mm): 1.239 on the dimpled cube,
+    // 1.370 with Rounding, whose rims have points on neither skin.
+    for (const state of [
+      { base: "cube", spike: 0.35, soften: 25, fieldLayout: "rings" },
+      { base: "dodecahedron", soften: 60, roundingMm: 1 },
+    ]) {
+      const solid = build(state);
+      assert.notEqual(solid.info.field.layout, "samples");
+      const { mesh } = solid;
+      const vk = Uint8Array.from(solid.info.field.skinOf);
+      const tk = Uint8Array.from({ length: mesh.indices.length / 3 }, (_, t) => {
+        const [a, b, c] = [0, 1, 2].map((k) => vk[mesh.indices[t * 3 + k]]);
+        return a === b && b === c && a < 2 ? a : 2;
+      });
+      const built = wallUnder(mesh, tk, vk, 2 * DEFAULT_STATE.wallMm).min;
+      assert.ok(built < 0.99 * DEFAULT_STATE.wallMm, `${state.base}: ${built}`);
+      assert.ok(Math.abs(solid.info.wall.min - built) < 1e-9, `${state.base}: ${solid.info.wall.min} reported, ${built} built`);
+      assert.ok(solid.info.field.sampleWall.min >= DEFAULT_STATE.wallMm - 1e-9);
+    }
+  });
+
+  it("says which skin each point is on, so placing it for its STL keeps the skins apart", () => {
+    const { mesh } = build({ base: "cube", soften: 40 });
+    const V = mesh.positions64.length / 3, P = V / 2;
+    assert.deepEqual(Array.from(mesh.surface), Array.from({ length: V }, (_, i) => (i < P ? 0 : 1)));
+    // An inner point a third of a float32 step inside an outer one: apart
+    // as built, one point in the STL. With the labels that is refused.
+    const i = mesh.indices[0];
+    const moved = Float64Array.from(mesh.positions64);
+    for (let k = 0; k < 3; k++) {
+      const x = Math.fround(moved[i * 3 + k]);
+      const step = x === 0 ? 0 : 2 ** (Math.floor(Math.log2(Math.abs(x))) - 23);
+      moved[i * 3 + k] = x;
+      moved[(P + i) * 3 + k] = x - Math.sign(x) * step / 3;
+    }
+    const placed = { ...mesh, positions64: moved, positions: Float32Array.from(moved) };
+    assert.throws(() => placeForStl({ ...placed, positions: moved }), /closes the wall/);
+    assert.doesNotThrow(() => placeForStl({ ...placed, positions: moved, surface: undefined }));
+  });
+
   it("counts a point moved on one pass and held on the next in the wall it reports", () => {
     // An octahedron inside one, its +x corner 0.087 mm under the outer
     // faces: moved once to 0.1206, the least wall. The other corners are
@@ -258,5 +299,23 @@ describe("the sweep's measure (scripts/lib/sweep.mjs)", () => {
     assert.equal(r.open, 0);
     assert.equal(r.genus, 0);
     assert.deepEqual(faultsOf(r), []);
+  });
+
+  it("measures the wall on either layout of the field, and says where it does not", () => {
+    // Today's Smooth does not say which point is on which skin.
+    const state = normalizeState({ ...DEFAULT_STATE, base: "cube", spike: 0.35, soften: 25, edgeDiv: 4 });
+    const form = measureDesign({ id: "dimpled", state }, "form");
+    assert.equal(form.wall, undefined);
+    assert.equal(form.wallUnmeasured, true);
+    const rings = measureDesign({ id: "dimpled", state: { ...state, fieldLayout: "rings" } }, "field");
+    assert.equal(rings.layout, "rings");
+    assert.ok(Math.abs(rings.wall.min - 1.2386) < 1e-4, `${rings.wall.min}`);
+    // Under 0.9 of the wall: a fault, which a comparison with a build whose
+    // wall was not measured leaves out.
+    assert.deepEqual(faultsOf(rings), [`wall 1.24 of ${DEFAULT_STATE.wallMm}`]);
+    assert.deepEqual(faultsOf(rings, { wall: false }), []);
+    // And crossings as the STL holds the mesh: placed on its face, in float32.
+    assert.deepEqual(rings.crossings, { f64: 0, f32: 0 });
+    assert.ok(!rings.placeRefused && !rings.placeError);
   });
 });

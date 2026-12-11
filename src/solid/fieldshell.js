@@ -693,50 +693,59 @@ function layOut(skeleton, frames, shaper, opts, shut) {
 }
 
 /**
- * The least distance under `reach` from a point of either skin (outer
- * points 0 … P − 1, inner P … 2P − 1, both on `tris`; one on no triangle is
- * on neither) to the other skin's triangles; Infinity if none comes that
- * near. Exact: the triangles are looked up in a grid of cells at least
- * `reach` wide (and as wide as most triangles, so a triangle meets few
- * cells), the 27 round the point's, gathered once for all the points of a
- * cell. Most points are about a wall from the other skin, so few are
- * passed over: on the field slice it adds a tenth to the median build,
- * and up to a third to the largest.
- * @param {Float64Array} positions
- * @param {number} P
- * @param {ArrayLike<number>} tris
+ * The least distance under `reach` from a point of either skin to the
+ * other skin's triangles; Infinity if none comes that near. `skin` names
+ * each point's skin (0 outer, 1 inner, anything else neither: a point
+ * inside the wall, of a rim or its rounding). A triangle is on a skin when
+ * all its corners are, and a point is measured where it is on a triangle of
+ * its own skin (a corner of the skeleton on no face is on none). Exact: the
+ * triangles are looked up in a grid of cells at least `reach` wide (and as
+ * wide as most triangles, so a triangle meets few cells), the 27 round the
+ * point's, gathered once for all the points of a cell. Most points are
+ * about a wall from the other skin, so few are passed over: on the field
+ * slice it adds a tenth to the median build, and up to a third to the
+ * largest.
+ * @param {ArrayLike<number>} positions
+ * @param {ArrayLike<number>} indices
+ * @param {ArrayLike<number>} skin  per point
  * @param {number} reach
+ * @returns {number}
  */
-function leastGap(positions, P, tris, reach) {
-  const T = tris.length / 3;
-  // A point on no triangle (a corner of the skeleton on no face) is on neither skin.
-  const used = new Uint8Array(P);
-  for (const v of tris) used[v] = 1;
-  // Each triangle's box on each skin; the cell, from the boxes' sizes.
-  const box = new Float64Array(2 * T * 6);
-  const sizes = new Float64Array(T);
+export function leastWall(positions, indices, skin, reach) {
+  const T = indices.length / 3;
+  // Each triangle's skin (2: on neither) and box; the cell, from the boxes' sizes.
+  const triSkin = new Uint8Array(T);
+  const onOwn = new Uint8Array(skin.length);
+  const box = new Float64Array(T * 6);
+  const sizes = [];
   let extent = 0;
-  for (let s = 0; s < 2; s++) {
-    for (let t = 0; t < T; t++) {
-      let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
-      for (let q = 0; q < 3; q++) {
-        const v = (s * P + tris[t * 3 + q]) * 3;
-        const x = positions[v], y = positions[v + 1], z = positions[v + 2];
-        if (x < lx) lx = x;
-        if (x > hx) hx = x;
-        if (y < ly) ly = y;
-        if (y > hy) hy = y;
-        if (z < lz) lz = z;
-        if (z > hz) hz = z;
-      }
-      const o = (s * T + t) * 6;
-      box[o] = lx; box[o + 1] = ly; box[o + 2] = lz; box[o + 3] = hx; box[o + 4] = hy; box[o + 5] = hz;
-      if (s === 0) sizes[t] = Math.max(hx - lx, hy - ly, hz - lz);
-      extent = Math.max(extent, -lx, -ly, -lz, hx, hy, hz);
+  for (let t = 0; t < T; t++) {
+    const a = indices[t * 3], b = indices[t * 3 + 1], c = indices[t * 3 + 2];
+    const s = skin[a];
+    if (!(s === 0 || s === 1) || skin[b] !== s || skin[c] !== s) {
+      triSkin[t] = 2;
+      continue;
     }
+    triSkin[t] = s;
+    onOwn[a] = onOwn[b] = onOwn[c] = 1;
+    let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (let q = 0; q < 3; q++) {
+      const v = indices[t * 3 + q] * 3;
+      const x = positions[v], y = positions[v + 1], z = positions[v + 2];
+      if (x < lx) lx = x;
+      if (x > hx) hx = x;
+      if (y < ly) ly = y;
+      if (y > hy) hy = y;
+      if (z < lz) lz = z;
+      if (z > hz) hz = z;
+    }
+    const o = t * 6;
+    box[o] = lx; box[o + 1] = ly; box[o + 2] = lz; box[o + 3] = hx; box[o + 4] = hy; box[o + 5] = hz;
+    if (s === 0) sizes.push(Math.max(hx - lx, hy - ly, hz - lz));
+    extent = Math.max(extent, -lx, -ly, -lz, hx, hy, hz);
   }
-  sizes.sort();
-  const cell = Math.max(reach, sizes[Math.floor(0.9 * (T - 1))] || 0, extent / 4000);
+  sizes.sort((x, y) => x - y);
+  const cell = Math.max(reach, sizes[Math.floor(0.9 * (sizes.length - 1))] || 0, extent / 4000);
   const B = 8192, H = 4096;
   const key = (i, j, k) => ((i + H) * B + (j + H)) * B + (k + H);
   const seen = new Int32Array(T).fill(-1);
@@ -748,7 +757,8 @@ function leastGap(positions, P, tris, reach) {
     // The triangles of skin s by the cells their boxes meet.
     const grid = new Map();
     for (let t = 0; t < T; t++) {
-      const o = (s * T + t) * 6;
+      if (triSkin[t] !== s) continue;
+      const o = t * 6;
       for (let i = Math.floor(box[o] / cell); i <= Math.floor(box[o + 3] / cell); i++) {
         for (let j = Math.floor(box[o + 1] / cell); j <= Math.floor(box[o + 4] / cell); j++) {
           for (let k = Math.floor(box[o + 2] / cell); k <= Math.floor(box[o + 5] / cell); k++) {
@@ -762,11 +772,9 @@ function leastGap(positions, P, tris, reach) {
     }
     // The other skin's points by their cells: each cell's 27 round it are
     // gathered once, for all its points.
-    const from = (1 - s) * P, off = s * P;
     const byCell = new Map();
-    for (let i = 0; i < P; i++) {
-      if (!used[i]) continue;
-      const v = from + i;
+    for (let v = 0; v < skin.length; v++) {
+      if (skin[v] !== 1 - s || !onOwn[v]) continue;
       const c = key(Math.floor(positions[v * 3] / cell), Math.floor(positions[v * 3 + 1] / cell), Math.floor(positions[v * 3 + 2] / cell));
       const l = byCell.get(c);
       if (l) l.push(v);
@@ -793,10 +801,10 @@ function leastGap(positions, P, tris, reach) {
       for (const v of points) {
         const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
         for (let m = 0; m < n; m++) {
-          const t = cand[m], o = (s * T + t) * 6;
+          const t = cand[m], o = t * 6;
           const dx = Math.max(box[o] - x, 0, x - box[o + 3]), dy = Math.max(box[o + 1] - y, 0, y - box[o + 4]), dz = Math.max(box[o + 2] - z, 0, z - box[o + 5]);
           if (dx * dx + dy * dy + dz * dz >= best) continue;
-          closestOnTriangle(x, y, z, positions, (off + tris[t * 3]) * 3, (off + tris[t * 3 + 1]) * 3, (off + tris[t * 3 + 2]) * 3, q);
+          closestOnTriangle(x, y, z, positions, indices[t * 3] * 3, indices[t * 3 + 1] * 3, indices[t * 3 + 2] * 3, q);
           const d2 = (q[0] - x) ** 2 + (q[1] - y) ** 2 + (q[2] - z) ** 2;
           if (d2 < best) best = d2;
         }
@@ -1010,7 +1018,14 @@ export function holdWall(positions, P, tris, wallMm) {
   // grid where it is under the wall (the walk above can miss a flank
   // across a valley, nearer than the triangles round the point's own ray),
   // and by the walk where it is not.
-  let least = leastGap(positions, P, tris, wallMm);
+  // (The outer skin's points first, the inner skin's after them.)
+  const both = new Uint32Array(2 * tris.length);
+  for (let j = 0; j < tris.length; j++) {
+    both[j] = tris[j];
+    both[tris.length + j] = P + tris[j];
+  }
+  const skin = new Uint8Array(2 * P).fill(1, P);
+  let least = leastWall(positions, both, skin, wallMm);
   if (!(least < wallMm)) {
     ball = spheres(0);
     for (let i = 0; i < P; i++) if (start[i + 1] > start[i]) least = Math.min(least, measure(i).d);

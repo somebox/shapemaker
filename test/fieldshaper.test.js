@@ -8,6 +8,9 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
 import { selfIntersections } from "../src/geom/crossings.js";
 import { fieldSkins, fieldWall } from "../src/solid/fieldshaper.js";
+import { faceFrames } from "../src/faceframe.js";
+import { PRINTABLE_BORDER_MM } from "../src/limits.js";
+import { limitsForState } from "../src/compile.js";
 
 const build = (state) => runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, ...state }).solid;
 const reach = (mesh) => {
@@ -69,6 +72,36 @@ describe("field shaper", () => {
     assert.ok(f.widenedFaces + f.narrowClosedFaces > 0);
     assert.ok(widened.info.borderMm.min > measured.info.borderMm.min);
     assert.equal(measured.info.field.widenedFaces, 0);
+  });
+
+  it("closes a face it cannot widen without closing its opening", () => {
+    // At Border 50 % the field leaves these 60 borders 1.03 mm wide, where
+    // 2.45 mm is wanted: no opening is left at the border that would take.
+    const borderFraction = 0.5;
+    const run = runPipeline({
+      ...DEFAULT_STATE, edgeDiv: 4, base: "icosidodeca", spike: 0.6, soften: 50,
+      borderFraction, borderMm: null, smoothEngine: "field", fieldBorderRule: "widen",
+    });
+    const frames = faceFrames(run.layout ?? run.skeleton);
+    const { info } = run.solid;
+    const want = (fi) => 0.98 * Math.min(borderFraction * frames[fi].edgeDistMin, PRINTABLE_BORDER_MM);
+    const thin = info.faceMetrics.filter((f) => f.openingMinDiameterMm > 0 && f.borderMinMm < want(f.faceIndex));
+    assert.deepEqual(thin.map((f) => f.faceIndex), []);
+    assert.equal(info.field.narrowClosedFaces, 60);
+    // Closed for what only the build tells: out of the Fillet ceiling.
+    assert.equal(info.closedAtInnerEnd.length, 60);
+  });
+
+  it("gives the limits of the sides and wall it builds, whatever was asked", () => {
+    // Above Smooth 0 the field builds Tapered sides and a Scaled wall.
+    const base = { base: "dodecahedron", truncate: 30, soften: 40, smoothEngine: "field" };
+    const built = limitsForState({ ...base, wallMode: "scaled", openingAxis: "center" });
+    for (const asked of [{ wallMode: "even" }, { openingAxis: "through" }, { wallMode: "even", openingAxis: "normal" }]) {
+      assert.deepEqual(limitsForState({ ...base, ...asked }), built, JSON.stringify(asked));
+    }
+    // At Smooth 0 an Even wall keeps its own ceiling (12.7 mm, not 37.8).
+    const even = limitsForState({ ...base, soften: 0, wallMode: "even" }).wallMmMax;
+    assert.ok(even < 0.5 * limitsForState({ ...base, soften: 0, wallMode: "scaled" }).wallMmMax, `${even}`);
   });
 
   it("keeps a plane a plane and a ball within its samples", () => {

@@ -1,5 +1,6 @@
 // Self-intersection scan: the same edge-through-triangle test as
-// prototype/meshcheck.py, over a bounding-volume tree. The tests scan whole
+// prototype/meshcheck.py (but for how nearly parallel an edge it passes
+// over, PARALLEL below), over a bounding-volume tree. The tests scan whole
 // meshes with it (more than half of a test run's processor time used to go
 // here), and the shell scans a Straight face's opening on a form. So the
 // tree and the scan work on flat typed arrays and allocate nothing per
@@ -7,7 +8,16 @@
 // a million in under 1 s.
 
 const LEAF = 8;
+/** Barycentric margin of the edge test: a share of the edge and the triangle, at any size. */
 const EPS = 1e-9;
+/**
+ * The edge test passes over an edge this nearly parallel to the triangle's
+ * plane: its determinant against the product of the three lengths, so the
+ * test is the same at any size. An absolute 1e-9 mm³, as meshcheck.py has
+ * it, passes over crossings of triangles about a micron across or smaller
+ * (test/crossings.test.js: one found at 1 mm went unseen at 0.1 µm).
+ */
+const PARALLEL = 1e-9;
 // A triangle with all three corners clear of the other's plane, on one
 // side, cannot cross it. "Clear" is this share of the pair's size cubed, in
 // the units of the plane sums below (six times a tetrahedron's volume):
@@ -292,7 +302,8 @@ function segmentHitsTriangle(px, py, pz, qx, qy, qz, v0x, v0y, v0z, v1x, v1y, v1
   const dx = qx - px, dy = qy - py, dz = qz - pz;
   const pvx = dy * e2z - dz * e2y, pvy = dz * e2x - dx * e2z, pvz = dx * e2y - dy * e2x;
   const det = e1x * pvx + e1y * pvy + e1z * pvz;
-  if (Math.abs(det) <= EPS) return false;
+  const size2 = (e1x * e1x + e1y * e1y + e1z * e1z) * (e2x * e2x + e2y * e2y + e2z * e2z) * (dx * dx + dy * dy + dz * dz);
+  if (!(det * det > PARALLEL * PARALLEL * size2)) return false;
   const inv = 1 / det;
   const tx = px - v0x, ty = py - v0y, tz = pz - v0z;
   const u = (tx * pvx + ty * pvy + tz * pvz) * inv;

@@ -663,7 +663,8 @@ describe("the crossing scan", () => {
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const e1 = sub(v1, v0), e2 = sub(v2, v0), d = sub(p1, p0);
     const pv = cross(d, e2), det = dot(e1, pv);
-    if (Math.abs(det) <= eps) return false;
+    // Nearly parallel against the three lengths, so at any size.
+    if (!(Math.abs(det) > eps * Math.sqrt(dot(e1, e1) * dot(e2, e2) * dot(d, d)))) return false;
     const inv = 1 / det, tv = sub(p0, v0), qv = cross(tv, e1);
     const u = dot(tv, pv) * inv, v = dot(d, qv) * inv, t = dot(e2, qv) * inv;
     return u > eps && v > eps && u + v < 1 - eps && t > eps && t < 1 - eps;
@@ -713,6 +714,19 @@ describe("the crossing scan", () => {
       const some = selfIntersections({ positions, indices }, 3);
       assert.equal(some.length, 3);
       for (const pair of some) assert.ok(want.some((w) => w[0] === pair[0] && w[1] === pair[1]));
+    }
+  });
+
+  it("finds a crossing at any size", () => {
+    // Two triangles, one edge of each through the other: their edge test's
+    // determinant is 2 at 1 mm, and 2e-12 at 0.1 µm, under an absolute 1e-9.
+    const P = [0, 0, 0, 2, 0, 0, 0, 2, 0, 0.5, 0.5, -1, 0.5, 0.5, 1, 3, 3, 0];
+    for (const scale of [1e3, 1, 1e-2, 1e-4, 1e-6]) {
+      const positions = Float64Array.from(P, (x) => x * scale);
+      assert.deepEqual(selfIntersections({ positions, indices: [0, 1, 2, 3, 4, 5] }), [[0, 1]], `at ${scale}`);
+      // And none once the second is moved clear of the first.
+      const apart = Float64Array.from(P, (x, i) => (i >= 9 && i % 3 === 0 ? x + 5 : x) * scale);
+      assert.deepEqual(selfIntersections({ positions: apart, indices: [0, 1, 2, 3, 4, 5] }), [], `apart at ${scale}`);
     }
   });
 

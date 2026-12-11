@@ -1308,6 +1308,15 @@ which pass up to 29 % nearer the middle than its points on a spike's
 face. An opening the scale back brings under the floor is laid out
 again closed.
 
+The ring layout (Rounding, widened borders, `fieldLayout: "rings"`)
+reports its wall as built the same way, by the same grid
+(`leastWall`), with no mending: it is under the samples' wall on the
+finished mesh too (1.239 mm for 1.4 on the dimpled cube at Smooth 25,
+1.370 on a dodecahedron with Rounding). Both layouts give each point's
+skin (`info.field.skinOf`), so the sweeps measure either one, and the
+sample layout's mesh carries the labels for its STL (`surface`) as the
+ring layout's does.
+
 The lean bench of 12.2 again, on the final code:
 
 | Over 160 builds | Section 12 | With the wall held |

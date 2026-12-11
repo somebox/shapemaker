@@ -32,7 +32,7 @@ import { outerSurface } from "./clearance.js";
 import { buildEdgeRounding } from "./edgeround.js";
 import { smoothShaper } from "./form.js";
 import { fieldShaper } from "./fieldshaper.js";
-import { fieldShell } from "./fieldshell.js";
+import { fieldShell, leastWall } from "./fieldshell.js";
 import { subtractAll } from "./csg.js";
 import {
   polysNear, rimDrop, rimRadius, ringMiters, surfacePolys, throughCutter, throughDepth,
@@ -67,6 +67,21 @@ export function filletSegmentsFor(edgeDiv) {
  * Through).
  */
 export const OPENING_MIN_MM = 0.2;
+
+/**
+ * The settings a build of `opts` uses for its sides and wall. The radius
+ * field (a prototype, section 11 of docs/research/surface-controls-review.md)
+ * above Smooth 0 makes every side Tapered (decision 2 of section 9.6) and
+ * measures the wall square to the surface (one rule: the inner skin lies on
+ * the outer skin's rays), whatever was asked. Limits read them so too.
+ * @template {{ smoothEngine?: string, soften?: number, openingAxis?: string, wallMode?: string }} T
+ * @param {T} opts
+ * @returns {T}
+ */
+export function shellSides(opts) {
+  const field = opts.smoothEngine === "field" && (opts.soften ?? 0) > 1e-4;
+  return field ? { ...opts, openingAxis: "center", wallMode: "scaled" } : opts;
+}
 
 /**
  * Most each point of a Through cutter is nudged along each axis
@@ -383,13 +398,9 @@ export function buildShell(skeleton, opts) {
     breakOut = false,
     wallMode: askedWallMode = "scaled",
   } = opts;
-  // The radius field (a prototype, section 11 of
-  // docs/research/surface-controls-review.md): above Smooth 0 every side is
-  // Tapered (decision 2 of section 9.6) and the wall is measured square to
-  // the surface (one rule: the inner skin lies on the outer skin's rays).
+  // The radius field turns every side Tapered and the wall Scaled (`shellSides`).
   const fieldEngine = opts.smoothEngine === "field" && (soften ?? 0) > 1e-4;
-  const openingAxis = fieldEngine ? "center" : askedAxis;
-  const wallMode = fieldEngine ? "scaled" : askedWallMode;
+  const { openingAxis, wallMode } = shellSides({ ...opts, soften, openingAxis: askedAxis, wallMode: askedWallMode });
 
   if (openings && depth !== "hollow") {
     throw validationError("solid", "openings", "Openings require a hollow shell", {
@@ -569,7 +580,12 @@ export function buildShell(skeleton, opts) {
       openings, hollow: depth === "hollow", borderMm, borderFraction, filletMm,
       filletSegments: filletSegmentsFor(edgeDiv), openingGenerator, openingMinMm: OPENING_MIN_MM, edgeDiv, wallMm,
     });
-    const mesh = toMesh(built.positions, built.indices, built.faceIds);
+    // Which skin each point is on (the outer skin's points first, the
+    // inner skin's after them), so placing the shape for its STL
+    // (placeForStl) and Split keep the skins apart, as on the ring layout.
+    const surface = new Uint8Array(built.positions.length / 3);
+    if (depth === "hollow") surface.fill(1, built.pointCount);
+    const mesh = { ...toMesh(built.positions, built.indices, built.faceIds), surface };
     const inv = assertMeshInvariants(mesh);
     const open = built.faceMetrics.filter((f) => !f.closed);
     return {
@@ -611,6 +627,9 @@ export function buildShell(skeleton, opts) {
           // The wall at the field's samples, before the shell's mends and
           // scale back (`info.wall` is the finished shell's).
           sampleWall: depth === "hollow" ? { min: shaper.wallMinMm, max: shaper.wallMaxMm } : null,
+          // Per point of the mesh: 0 on the outer skin, 1 on the inner, 2
+          // on neither (inside the wall), for a measure of the wall.
+          skinOf: surface,
         },
         volume: inv.volume,
         triangleCount: inv.triangleCount,
@@ -1045,7 +1064,10 @@ export function buildShell(skeleton, opts) {
       const next = Math.min(fracMost, frac * (target / Math.max(border.min, 1e-6 * target)));
       if (!(next > frac + 1e-9)) break;
       const wider = openAt(next);
-      if (wider.closed) break;
+      // No opening is left at the border it needs (an ellipse at its
+      // least width, or a rounded outline): the face stays closed, not
+      // open with the thin border that could not be mended.
+      if (wider.closed) return { B2x, B2y, ang, turn, closed: wider.closed, narrow: true };
       frac = next;
       at = wider;
       border = measure(at.ooPts);
@@ -1054,15 +1076,10 @@ export function buildShell(skeleton, opts) {
       return { B2x, B2y, ang, turn, closed: "narrow", narrow: true };
     }
     // An opening too small to print as the field puts it stays closed too
-    // (its width across the line through the centre and the face's middle).
+    // (its width across the line through the centre and the face's middle,
+    // along the rim's sides as well as at its points).
     const cl = Math.hypot(cx, cy, cz);
-    const axx = cx / cl, axy = cy / cl, axz = cz / cl;
-    let across = Infinity;
-    for (const p of at.ooPts) {
-      const q = shaper.outerPoint(p);
-      const along = q[0] * axx + q[1] * axy + q[2] * axz;
-      across = Math.min(across, 2 * Math.hypot(q[0] - along * axx, q[1] - along * axy, q[2] - along * axz));
-    }
+    const across = 2 * rimFromAxis(at.ooPts.map((p) => shaper.outerPoint(p)), [cx / cl, cy / cl, cz / cl]);
     if (across < OPENING_MIN_MM) return { B2x, B2y, ang, turn, closed: "narrow", narrow: true };
     return { B2x, B2y, ang, turn, ...at, frac, borderMapped: border, widened: frac > frac0 + 1e-9 };
   };
@@ -1477,8 +1494,9 @@ export function buildShell(skeleton, opts) {
   let closedByRounding = 0;
   /**
    * Those of them closed for an opening under the floor at its inner end,
-   * or on the form it is moved onto, by face index. No limit worked out
-   * before the build knows of them.
+   * or on the form it is moved onto, or (under the field) for a border the
+   * field leaves too thin, by face index. No limit worked out before the
+   * build knows of them.
    * @type {number[]}
    */
   const closedAtInnerEnd = [];
@@ -2075,7 +2093,12 @@ export function buildShell(skeleton, opts) {
       borderMaxMm = lay.borderMapped.max;
       if (lay.widened) widenedFaces++;
     }
-    if (lay.narrow) narrowClosedFaces++;
+    if (lay.narrow) {
+      narrowClosedFaces++;
+      // Closed for how the field puts it, which only the build tells: no
+      // say in the Fillet slider's ceiling.
+      closedAtInnerEnd.push(fi);
+    }
     if (lay.closed) {
       closeFace();
       if (through) {
@@ -2588,10 +2611,15 @@ export function buildShell(skeleton, opts) {
       // outer face. The rim is known only here, with the inner faces
       // fitted: the fit took the face as open, and what it reported of
       // the band is dropped with the band (`closeFace` reports its own
-      // fans). Straight sides and Scaled walls are not held to it. A
-      // straight rim is clipped to an inset of the inner face, and Scaled
-      // sides follow rays from the origin, which do not meet: in the
-      // sweeps no shell crosses on such a face.
+      // fans). Straight sides and Scaled walls are not held to it, nor any
+      // wall on a form (Even included: its inner skin lies on the outer
+      // skin's rays, `radialInner`). A straight rim is clipped to an inset
+      // of the inner face, and Scaled sides and a form's follow rays from
+      // the origin, which do not meet: in the sweeps no shell crosses on
+      // such a face. Those rays draw the rim in by the wall's share of the
+      // radius (a 4 mm cube at Smooth 100 and Wall 0.1 mm: 0.220 mm across
+      // outside, 0.201 mm inside, Even or Scaled alike); the floor is on
+      // the outer face, as on a flat Scaled wall.
       if (ringWidth(oiPts) < OPENING_MIN_MM) {
         unfit.delete(fi);
         closeFace();
@@ -3155,10 +3183,34 @@ export function buildShell(skeleton, opts) {
   // through the wall with no length means a wall that is not there, and
   // that mesh is still refused. (Through's boolean makes its own mesh.)
   let surface = null;
+  /** Under the field: which skin each point of the mesh is on (0 outer, 1 inner, 2 neither), and the wall between them as built. */
+  let skinOf = null, wallBuilt = null;
   if (!through) {
     innerOut ??= Uint8Array.from(verts, (_, v) => (onInner(v) ? 1 : 0));
-    ({ positions, indices, faceIds: triFaces, group: surface } =
+    const before = positions;
+    let collapsed;
+    ({ positions, indices, faceIds: triFaces, group: surface, collapsed } =
       collapseFloat32Edges(positions, indices, triFaces, innerOut));
+    if (fieldEngine && shaper) {
+      // Each point's kind (a point of a rim or its rounding is inside the
+      // wall). A collapse keeps the point it keeps where it was: the kinds
+      // follow the points by where they are.
+      skinOf = Uint8Array.from(kinds);
+      if (collapsed) {
+        const at = new Map();
+        for (let v = 0; v < kinds.length; v++) at.set(`${before[v * 3]},${before[v * 3 + 1]},${before[v * 3 + 2]}`, kinds[v]);
+        skinOf = Uint8Array.from({ length: positions.length / 3 }, (_, v) => at.get(`${positions[v * 3]},${positions[v * 3 + 1]},${positions[v * 3 + 2]}`) ?? 2);
+      }
+      // The thinnest wall of the finished skins, from every point of each
+      // to the other's triangles (the samples' is `field.sampleWall`):
+      // looked for within twice the wall, then further until found.
+      if (depth === "hollow") {
+        for (let reach = 2 * wallMm; ; reach *= 2) {
+          wallBuilt = leastWall(positions, indices, skinOf, reach);
+          if (wallBuilt < reach || reach > 2 * shaper.outer.rMax) break;
+        }
+      }
+    }
   }
   // Which surface each point is on, so placing the shape for its STL
   // (placeForStl) collapses the same way and keeps the surfaces apart.
@@ -3240,8 +3292,9 @@ export function buildShell(skeleton, opts) {
       closedFaces: openings && !through ? closedFaces : null,
       // Those of them closed by their rounded outline, not a narrow opening.
       closedByRoundingFaces: openings && !through ? closedByRounding : null,
-      // Those of them closed for an opening under the floor at its inner
-      // end, by face index: the Fillet ceiling leaves them out.
+      // Those of them closed for what only the build tells (an opening
+      // under the floor at its inner end or on the form, a border the field
+      // leaves too thin), by face index: the Fillet ceiling leaves them out.
       closedAtInnerEnd,
       // Faces a repair could not fit; they may pass through their neighbours.
       unfitFaces: unfit.size,
@@ -3259,7 +3312,8 @@ export function buildShell(skeleton, opts) {
       wall: !(depth === "hollow")
         ? { min: null, max: null }
         : fieldEngine && shaper
-          ? { min: shaper.wallMinMm, max: shaper.wallMaxMm }
+          // As built (the samples' is `field.sampleWall`).
+          ? { min: wallBuilt, max: Math.max(wallBuilt, shaper.wallMaxMm) }
         : even
           // Inside a form deeper than the wall, the inner skin is the form
           // moved in by exactly the wall. A spiked form's is no thinner,
@@ -3293,7 +3347,13 @@ export function buildShell(skeleton, opts) {
       // Under the field engine: its samples, refinement, scale and timings,
       // and the faces whose border was widened (or that were closed) to
       // keep it printable as the field puts it.
-      field: fieldEngine && shaper ? { ...shaper.fieldInfo, widenedFaces, narrowClosedFaces } : null,
+      field: fieldEngine && shaper
+        ? {
+            ...shaper.fieldInfo, widenedFaces, narrowClosedFaces,
+            sampleWall: depth === "hollow" ? { min: shaper.wallMinMm, max: shaper.wallMaxMm } : null,
+            skinOf,
+          }
+        : null,
       volume: inv.volume,
       triangleCount: inv.triangleCount,
       watertight: inv.ok,

@@ -720,8 +720,8 @@ function implicitStep(field, from, t, tol, maxIter) {
 
 /**
  * Surface points for a radius per sample, scaled uniformly so that the
- * largest radius is half of `sizeMm` (decision 3 of section 9.6). Without a
- * size, unscaled.
+ * largest radius on the surface is half of `sizeMm` (decision 3 of section
+ * 9.6). Without a size, unscaled.
  *
  * @param {ReturnType<typeof radiusField>} field
  * @param {ArrayLike<number>} r
@@ -730,8 +730,10 @@ function implicitStep(field, from, t, tol, maxIter) {
  */
 export function fieldPositions(field, r, sizeMm = null) {
   const { count: V, dirs } = field;
+  // Over the samples of its triangles: a corner of the skeleton on no
+  // face keeps its own radius, and is on no surface (as in fieldSkins).
   let rMax = 0;
-  for (let i = 0; i < V; i++) if (r[i] > rMax) rMax = r[i];
+  for (const i of field.tris) if (r[i] > rMax) rMax = r[i];
   const scale = sizeMm > 0 ? sizeMm / 2 / rMax : 1;
   const positions = new Float64Array(V * 3);
   for (let i = 0; i < V; i++) {

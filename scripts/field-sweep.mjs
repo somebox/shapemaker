@@ -133,7 +133,10 @@ function summarize(results, faultsOf, bodiesOf) {
     lines.push(`== ${engine}: ${rs.length} designs`);
     lines.push(`refused ${rs.filter((r) => r.refused).length}, threw ${rs.filter((r) => r.error).length}, timed out ${rs.filter((r) => r.timeout).length}, built ${built.length}`);
     lines.push(`open mesh ${count((r) => !r.watertight)}, bodies off ${count((r) => r.bodies !== bodiesOf(r))}, holes off ${count((r) => r.genus !== (r.open > 0 ? r.open - 1 : 0))}`);
-    lines.push(`crossing ${count((r) => r.crossings?.f64)}, crossing in float32 only ${count((r) => !r.crossings?.f64 && r.crossings?.f32)}`);
+    lines.push(`crossing ${count((r) => r.crossings?.f64)}, crossing in float32 only ${count((r) => !r.crossings?.f64 && r.crossings?.f32)} (as the STL holds it)`);
+    lines.push(`refused when placed ${count((r) => r.placeRefused)}, cannot be placed ${count((r) => r.placeError)}`);
+    const hollow = built.filter((r) => r.wallMm != null);
+    lines.push(`wall measured on ${hollow.filter((r) => r.wall).length} of ${hollow.length} hollow builds`);
     const ms = built.map((r) => r.ms);
     lines.push(`time median ${pct(ms, 0.5).toFixed(0)} ms, p95 ${pct(ms, 0.95).toFixed(0)}, most ${Math.max(...ms).toFixed(0)}`);
     if (engine === "field") {
@@ -153,12 +156,18 @@ function summarize(results, faultsOf, bodiesOf) {
   for (const r of results) by.set(`${r.id}:${r.engine}`, r);
   const ids = [...new Set(results.map((r) => r.id))];
   // Clean: built, with none of the faults the summary counts (open,
-  // bodies, holes, crossings, reach, wall), by the same test on each engine.
-  const ok = (r) => r && !r.refused && !r.error && !r.timeout && faultsOf(r).length === 0;
+  // bodies, holes, crossings, placing, reach, wall), by the same test on
+  // each engine: the wall only where both builds' walls were measured.
+  const ok = (r, other) => r && !r.refused && !r.error && !r.timeout &&
+    faultsOf(r, { wall: Boolean(r.wall && other?.wall) }).length === 0;
   if (by.size > ids.length) {
     const both = ids.filter((id) => by.get(`${id}:form`) && by.get(`${id}:field`));
-    const fieldOnly = both.filter((id) => ok(by.get(`${id}:field`)) && !ok(by.get(`${id}:form`)));
-    const formOnly = both.filter((id) => !ok(by.get(`${id}:field`)) && ok(by.get(`${id}:form`)));
+    const okBoth = (id) => {
+      const field = by.get(`${id}:field`), form = by.get(`${id}:form`);
+      return [ok(field, form), ok(form, field)];
+    };
+    const fieldOnly = both.filter((id) => okBoth(id)[0] && !okBoth(id)[1]);
+    const formOnly = both.filter((id) => !okBoth(id)[0] && okBoth(id)[1]);
     const refusedField = both.filter((id) => by.get(`${id}:field`).refused && !by.get(`${id}:form`).refused);
     lines.push(`== both: clean on the field only ${fieldOnly.length}, on today's only ${formOnly.length}, refused on the field only ${refusedField.length}`);
     for (const id of formOnly.slice(0, 20)) lines.push(`  today's clean, field not: ${id}`);
