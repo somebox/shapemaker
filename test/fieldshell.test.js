@@ -12,7 +12,7 @@ import { meshTopology, placeForStl } from "../src/mesh.js";
 import { selfIntersections } from "../src/geom/crossings.js";
 import { rimFromAxis } from "../src/geom/nearest.js";
 import { faceFrames } from "../src/faceframe.js";
-import { holdWall } from "../src/solid/fieldshell.js";
+import { closeUnderFloor, holdWall } from "../src/solid/fieldshell.js";
 import { faultsOf, measureDesign, wallUnder } from "../scripts/lib/sweep.mjs";
 import { normalizeState } from "../src/schema.js";
 
@@ -278,6 +278,25 @@ describe("field shell on the samples", () => {
     const solid = build({ base: "dodecahedron", spike: 1.4, soften: 40, openings: false, depth: "solid" });
     assert.ok(solid.info.watertight);
     assert.ok(solid.mesh.indices.length < closed.mesh.indices.length / 1.9);
+  });
+
+  it("lays the openings out again until the scale back leaves none under the floor", () => {
+    // A stand-in layout whose scale back shrinks with each face it closes:
+    // faces 0, 1 and 2 fall under 0.2 mm in turn. After two rounds face 2
+    // was left open at 0.195 mm.
+    const widths = [0.205, 0.21, 0.22, 0.3];
+    const layOutWith = (shut) => ({
+      rescale: 0.96 ** (shut.size + 1),
+      faceMetrics: widths.map((w, faceIndex) => shut.has(faceIndex)
+        ? { faceIndex, closed: true, borderMinMm: 0, borderMaxMm: 0, openingMinDiameterMm: 0 }
+        : { faceIndex, closed: false, borderMinMm: 1, borderMaxMm: 1, openingMinDiameterMm: w }),
+    });
+    const built = closeUnderFloor(layOutWith, 0.2);
+    assert.deepEqual(built.faceMetrics.map((f) => f.closed), [true, true, true, false]);
+    for (const f of built.faceMetrics) if (!f.closed) assert.ok(f.openingMinDiameterMm >= 0.2, `${f.faceIndex}: ${f.openingMinDiameterMm}`);
+    assert.ok(Math.abs(built.faceMetrics[3].openingMinDiameterMm - 0.3 * 0.96 ** 4) < 1e-12);
+    // A layout that does not keep a face closed when asked is refused, not looped on.
+    assert.throws(() => closeUnderFloor(() => ({ rescale: 1, faceMetrics: [{ faceIndex: 0, closed: false, openingMinDiameterMm: 0.1 }] }), 0.2), /laid out open/);
   });
 
   it("refuses a border too wide for a face, as every other layout does", () => {

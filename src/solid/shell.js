@@ -638,6 +638,7 @@ export function buildShell(skeleton, opts) {
           : { min: null, max: null },
         formRadiusMm: shaper.radiusMm,
         formShare: shaper.share,
+        formSmooth: 100 * shaper.smoothFrac,
         formHeldProud: false,
         formHoldSmooth: null,
         formFallback: null,
@@ -3339,6 +3340,9 @@ export function buildShell(skeleton, opts) {
       // The share of the radius Smooth asked for that the form has: under
       // 0.99 where a dimpled form was held back (null off the form path).
       formShare: shaper ? shaper.share : null,
+      // The Smooth (%) that gives the form's radius with the Rounding asked
+      // for: what a held form is held at (null off the form path).
+      formSmooth: shaper ? 100 * shaper.smoothFrac : null,
       // True where it was held back because the form at a larger share
       // stood proud of the solid (false: it cost too much there, or was
       // not held back at all).

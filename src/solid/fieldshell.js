@@ -81,18 +81,31 @@ const cellOf = (i, j, k = 0) => ((i + 32768) * 65536 + (j + 32768)) * 65536 + (k
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array, faceMetrics: object[], closedFaces: number }}
  */
 export function fieldShell(skeleton, frames, shaper, opts) {
-  // Openings are measured where the field puts them, before the shell is
-  // scaled back to the solid's largest radius (decision 3, below): as built
-  // they are that much smaller. So the measures are scaled with the shell,
-  // and an opening the scale brings under the floor is laid out again
-  // closed (the scale can move a little with it: twice more at most).
+  return closeUnderFloor((shut) => layOut(skeleton, frames, shaper, opts, shut), opts.openingMinMm);
+}
+
+/**
+ * Openings are measured where the field puts them, before the shell is
+ * scaled back to the solid's largest radius (decision 3, below): as built
+ * they are that much smaller. So the measures are scaled with the shell,
+ * and an opening the scale brings under the floor is laid out again
+ * closed, until none is: the scale can move with each face closed, and
+ * each round closes one more face at least. Exported for tests: no shape
+ * in the sweeps is laid out again even once.
+ * @param {(shut: Set<number>) => { rescale: number, faceMetrics: object[] }} layOutWith
+ *   the shell laid out with the faces in `shut` closed
+ * @param {number} openingMinMm
+ */
+export function closeUnderFloor(layOutWith, openingMinMm) {
   const shut = new Set();
-  for (let round = 0; ; round++) {
-    const built = layOut(skeleton, frames, shaper, opts, shut);
+  for (;;) {
+    const built = layOutWith(shut);
     const k = built.rescale;
-    const under = built.faceMetrics.filter((f) => !f.closed && f.openingMinDiameterMm * k < opts.openingMinMm);
-    if (under.length && round < 2) {
+    const under = built.faceMetrics.filter((f) => !f.closed && f.openingMinDiameterMm * k < openingMinMm);
+    if (under.length) {
+      const before = shut.size;
       for (const f of under) shut.add(f.faceIndex);
+      if (shut.size === before) throw new Error("fieldShell: a face asked to stay closed was laid out open");
       continue;
     }
     for (const f of built.faceMetrics) {

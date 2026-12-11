@@ -357,14 +357,17 @@ export function compile(partial = {}) {
     // The form stops short of the Smooth asked for: where its Through holes
     // fit no further (a whole setting), where it costs too much to build, or
     // where it would stand proud of the shape.
+    // (At the Smooth that gives the form's radius with the Rounding as it
+    // is: the share of that radius is Smooth's and Rounding's together.)
     const heldSmooth = solid.info.formHoldSmooth;
     const formShare = solid.info.formShare ?? 1;
+    const formSmooth = Math.round(solid.info.formSmooth ?? state.soften);
     if (heldSmooth != null) {
       validation.warnings.push({
         stage: "solid",
         key: "soften",
         message:
-          `Smooth is held at ${Math.round(heldSmooth * Math.min(1, formShare))}% on this shape — ` +
+          `Smooth is held at ${formShare < 1 ? formSmooth : heldSmooth}% on this shape — ` +
           `past that the Through holes would run into each other or off the side of the form`,
       });
     } else if (formShare < 0.99) {
@@ -372,7 +375,7 @@ export function compile(partial = {}) {
         stage: "solid",
         key: "soften",
         message:
-          `Smooth is held at about ${Math.round(state.soften * formShare)}% on this shape — ` +
+          `Smooth is held at about ${formSmooth}% on this shape — ` +
           (solid.info.formHeldProud
             ? `past that its form would bulge out past the shape's own faces`
             : `past that its form takes too long to build`),

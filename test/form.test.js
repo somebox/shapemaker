@@ -1802,6 +1802,21 @@ describe("Smooth as a form (dimpled shapes)", () => {
     }
   });
 
+  it("says the Smooth it is held at as the slider reads it, with Rounding on too", () => {
+    // The share it is held at is of Smooth's and Rounding's radius together:
+    // Smooth 80 times it said 44%, which is held again when set. The Smooth
+    // it names builds the held form, and is not held.
+    const shape = { base: "rhombicosidodeca", spike: 0.5, depth: "solid", openings: false, edgeDiv: 4, roundingMm: 1.5 };
+    clearPipelineCache();
+    const held = compile({ ...shape, soften: 80 });
+    const n = Number(/^Smooth is held at about (\d+)% /.exec(held.validation.warnings.find((w) => w.key === "soften")?.message ?? "")?.[1]);
+    assert.ok(n > 0 && n < 80, `held at ${n}`);
+    clearPipelineCache();
+    const at = compile({ ...shape, soften: n });
+    assert.equal(at.validation.warnings.some((w) => w.key === "soften"), false, `Smooth ${n} is held too`);
+    assert.ok(Math.abs(at.metrics.formRadiusMm - held.metrics.formRadiusMm) < 0.05, `${at.metrics.formRadiusMm} vs ${held.metrics.formRadiusMm}`);
+  });
+
   it("holds Smooth back, and says so, where a dimpled form would stand proud of its shape", () => {
     // A distorted dodecahedron truncated to triangles and decagons, dimpled.
     // Its form at Smooth 85 rises further over its pits than its blends

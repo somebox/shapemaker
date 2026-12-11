@@ -4469,6 +4469,13 @@ export function smoothShaper(skeleton, frames, opts) {
     share: asked > 0 ? R / asked : 1,
     /** True when it was held back because the form at a larger share stood proud of the solid. */
     heldProud: shareUnder <= 1,
+    /**
+     * The Smooth (0–1) that gives this radius with the Rounding asked for:
+     * the one asked for, or under it where the form was held back. (Not
+     * that Smooth times `share`: the radius asked for is Smooth's and
+     * Rounding's together.)
+     */
+    smoothFrac: R < asked ? Math.max(0, (R - Math.max(0, roundingMm)) / rEnd) : smoothFrac,
     /** True when the form is blended from parts: a spiked or a dimpled solid's. */
     spiked: parts !== null,
     /** True when it is a dimpled solid's (a piece per ridge). */

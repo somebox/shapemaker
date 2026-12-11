@@ -855,6 +855,7 @@ export function fieldShaper(skeleton, frames, opts) {
     radiusMm: made.sigmaMm,
     share: 1,
     heldProud: false,
+    smoothFrac,
     /** Curved everywhere: quads take the diagonal nearer the surface (chordGap). */
     spiked: true,
     dimpled: false,
