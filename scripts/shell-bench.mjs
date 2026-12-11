@@ -93,11 +93,14 @@ for (const shape of shapes) {
         const ops = openingsOf(mesh, tk);
         row.openings = { open: ops.size, plain: plainOps.size, width: least(ops, "width"), border: least(ops, "border"),
           plainWidth: least(plainOps, "width"), plainBorder: least(plainOps, "border") };
-        const w = lean ? b : buildFor(shape, { soften: s, openings, edgeDiv, borders: "widen" });
-        const wt = classify(w.solid.mesh, outer, inner, w.solid.info.field?.rescale ?? 1).tk;
-        const wops = openingsOf(w.solid.mesh, wt);
-        row.widen = { open: wops.size, width: least(wops, "width"), border: least(wops, "border"),
-          widened: w.solid.info.field.widenedFaces, closed: w.solid.info.field.narrowClosedFaces };
+        // (Lean: not built, and not reported as built.)
+        if (!lean) {
+          const w = buildFor(shape, { soften: s, openings, edgeDiv, borders: "widen" });
+          const wt = classify(w.solid.mesh, outer, inner, w.solid.info.field?.rescale ?? 1).tk;
+          const wops = openingsOf(w.solid.mesh, wt);
+          row.widen = { open: wops.size, width: least(wops, "width"), border: least(wops, "border"),
+            widened: w.solid.info.field.widenedFaces, closed: w.solid.info.field.narrowClosedFaces };
+        }
       }
       // Today's engine, for comparison.
       const today = lean ? { error: "lean" } : buildFor(shape, { soften: s, openings, edgeDiv, engine: "form", cold: true });
@@ -121,7 +124,8 @@ for (const shape of shapes) {
         `${shape.id.padEnd(20)} ${String(s).padStart(3)} ${openings ? "open  " : "closed"} cold ${row.coldMs.toFixed(0).padStart(4)} slider ${row.sliderMs.toFixed(0).padStart(4)} ms` +
         ` samples ${row.field.samples} wall ${row.wall.min.toFixed(3)}/${row.wall.median.toFixed(3)}/${row.wall.max.toFixed(2)}` +
         ` x ${row.crossings.f64}/${row.crossings.f32} fold ${row.folds.max.toFixed(0)}/${row.folds.p99.toFixed(0)}` +
-        (o ? ` open ${o.open}/${o.plain} w ${o.width.toFixed(2)} b ${o.border.toFixed(2)} widen ${row.widen.open} b ${row.widen.border.toFixed(2)} (+${row.widen.widened} −${row.widen.closed})` : "") +
+        (o ? ` open ${o.open}/${o.plain} w ${o.width.toFixed(2)} b ${o.border.toFixed(2)}` : "") +
+        (o && row.widen ? ` widen ${row.widen.open} b ${row.widen.border.toFixed(2)} (+${row.widen.widened} −${row.widen.closed})` : "") +
         ` today ${row.today.ms?.toFixed(0) ?? "-"} ms${row.today.border != null ? ` b ${row.today.border.toFixed(2)}` : ""}\n`,
       );
     }
@@ -146,5 +150,10 @@ line("Time, cold: median, p95, max (ms)", `${median(cold).toFixed(0)}, ${pct(col
 const tms = ok.filter((r) => r.today?.ms).map((r) => r.today.ms);
 if (tms.length) line("Today, cold: median, p95, max (ms)", `${median(tms).toFixed(0)}, ${pct(tms, 0.95).toFixed(0)}, ${Math.max(...tms).toFixed(0)}`);
 const op = ok.filter((r) => r.openings);
-line("Builds with openings closed: measure / widen", `${op.filter((r) => r.openings.open < r.openings.plain).length} / ${op.filter((r) => r.widen.open < r.openings.plain).length} of ${op.length}`);
-line("Thinnest border: measure / widen / today", `${Math.min(...op.map((r) => r.openings.border)).toFixed(2)} / ${Math.min(...op.map((r) => r.widen.border)).toFixed(2)} / ${Math.min(...op.filter((r) => r.today?.border != null).map((r) => r.today.border)).toFixed(2)} mm`);
+// Widened and today's only where they were built (not --lean).
+const wid = op.filter((r) => r.widen);
+const widenClosed = lean ? "-" : `${wid.filter((r) => r.widen.open < r.openings.plain).length}`;
+const widenBorder = lean ? "-" : Math.min(...wid.map((r) => r.widen.border)).toFixed(2);
+const todayBorder = lean ? "-" : Math.min(...op.filter((r) => r.today?.border != null).map((r) => r.today.border)).toFixed(2);
+line("Builds with openings closed: measure / widen", `${op.filter((r) => r.openings.open < r.openings.plain).length} / ${widenClosed} of ${op.length}`);
+line("Thinnest border: measure / widen / today", `${Math.min(...op.map((r) => r.openings.border)).toFixed(2)} / ${widenBorder} / ${todayBorder} mm`);

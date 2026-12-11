@@ -14,6 +14,7 @@ import { rimFromAxis } from "../src/geom/nearest.js";
 import { faceFrames } from "../src/faceframe.js";
 import { closeUnderFloor, holdWall } from "../src/solid/fieldshell.js";
 import { faultsOf, measureDesign, wallUnder } from "../scripts/lib/sweep.mjs";
+import { wallOf } from "../scripts/lib/shell-bench.mjs";
 import { normalizeState } from "../src/schema.js";
 
 const build = (state) => runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, smoothEngine: "field", ...state }).solid;
@@ -335,6 +336,18 @@ describe("the sweep's measure (scripts/lib/sweep.mjs)", () => {
     assert.equal(r.open, 0);
     assert.equal(r.genus, 0);
     assert.deepEqual(faultsOf(r), []);
+  });
+
+  it("measures the bench's wall only from points on a triangle of their skin", () => {
+    // Two parallel triangles 1 mm apart (outer z = 1, inner z = 0), and a
+    // point on no triangle, as an outer one 0.1 mm over the inner skin.
+    const mesh = {
+      positions64: Float64Array.from([0, 0, 1, 4, 0, 1, 0, 4, 1, 0, 0, 0, 0, 4, 0, 4, 0, 0, 1, 1, 0.1]),
+      indices: Uint32Array.from([0, 1, 2, 3, 4, 5]),
+    };
+    const wall = wallOf(mesh, Uint8Array.from([0, 1]), Uint8Array.from([0, 0, 0, 1, 1, 1, 0]), 4);
+    assert.equal(wall.min, 1);
+    assert.equal(wall.max, 1);
   });
 
   it("measures the wall on either layout of the field, and says where it does not", () => {

@@ -113,13 +113,20 @@ export function dist2Tri(px, py, pz, P, a, b, c) {
  * The wall as the mesh has it: from every vertex of each skin, the distance
  * to the nearest triangle of the other skin (looked for within `reach`).
  * Returns the least, the 1st percentile, the median and the largest, over
- * both skins' vertices, and where the least is.
+ * both skins' vertices, and where the least is. A vertex counts only on a
+ * triangle of its own skin: one on no triangle (a corner of the skeleton
+ * on no face) is not the wall, nor one only on a rim.
  */
 export function wallOf(mesh, tk, vk, reach) {
   const P = mesh.positions64, I = mesh.indices;
   const T = I.length / 3;
   const outerT = [], innerT = [];
-  for (let t = 0; t < T; t++) (tk[t] === 0 ? outerT : tk[t] === 1 ? innerT : []).push(t);
+  const onSkin = new Uint8Array(vk.length);
+  for (let t = 0; t < T; t++) {
+    if (tk[t] > 1) continue;
+    (tk[t] === 0 ? outerT : innerT).push(t);
+    onSkin[I[t * 3]] = onSkin[I[t * 3 + 1]] = onSkin[I[t * 3 + 2]] = 1;
+  }
   if (!innerT.length) return null;
   const cell = reach / 2;
   const gO = triangleGrid(P, I, outerT, cell), gI = triangleGrid(P, I, innerT, cell);
@@ -143,7 +150,7 @@ export function wallOf(mesh, tk, vk, reach) {
     return Math.sqrt(best);
   };
   for (let i = 0; i < vk.length; i++) {
-    if (vk[i] > 1) continue;
+    if (vk[i] > 1 || !onSkin[i]) continue;
     const d = look(vk[i] === 0 ? gI : gO, i);
     if (!Number.isFinite(d)) continue;
     all.push(d);
