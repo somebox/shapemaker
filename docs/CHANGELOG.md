@@ -14,7 +14,9 @@ onward every release gets a full entry here, and breaking changes to the
 - **Cut and Fold**: two more ways to make a shape, on a Print / Cut / Fold
   switch at the top of the Build tab. Shape and Openings are the same in
   every process; Build shows the chosen process's settings, and Files lists
-  its files.
+  its files. Both are untested on material: none of their files has been
+  cut, folded or sewn yet, and the [test cuts](examples/test-cuts/) come
+  first ([PRODUCTION.md §5](PRODUCTION.md#5-order-of-work)).
   - **Cut** lays the faces out as panels for a laser cutter in sheet stock
     (plywood, acrylic, MDF), joined by clips, zip ties or finger joints, with
     edge numbers to match, on a board picked from machine profiles or sheet

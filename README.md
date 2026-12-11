@@ -45,6 +45,11 @@ corners.
 - **Fold** — nets for paper, card or felt, joined with tape, glue flaps or
   sewn seams, with valley and mountain folds on their own layers.
 
+Cut and Fold are new and untested on material: none of their files has been
+cut, folded or sewn yet. The [test cuts](docs/examples/test-cuts/) come
+first, and [`docs/PRODUCTION.md`](docs/PRODUCTION.md#5-order-of-work) tracks
+them.
+
 | Fold, assembled | Fold, laid out flat |
 |---|---|
 | [![A spiked dodecahedron as a folded model](media/fold-3d.png)](media/fold-3d.png) | [![The same model's first board, with cut, valley and mountain lines](media/fold-flat.png)](media/fold-flat.png) |
