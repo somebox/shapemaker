@@ -65,8 +65,9 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  * The Fillet slider's ceiling: the largest radius every opening can take,
  * so the face with the least room binds. A face too thin for an opening
  * stays closed and has no say: one too thin on the outer face, which the
- * skeleton and the border tell, and one too thin at its inner end, which
- * only the built shell tells (`info.closedAtInnerEnd`). Without a shell
+ * skeleton and the border tell, and one too thin at its inner end or on the
+ * form Smooth moves it onto, which only the built shell tells
+ * (`info.closedAtInnerEnd`). Without a shell
  * the second kind counts as open, and the ceiling can sit below what the
  * faces that open can take. Under Through sides the outer face is held to
  * the floor with the cutter's nudge taken off, as the shell holds it.
@@ -75,7 +76,7 @@ export function borderPrintabilityWarning(state, limits, appliedBorderMm = null)
  * @param {object[]} [frames]  `faceFrames(skeleton)`, if at hand
  * @param {number[]|null} [closedAtInnerEnd]  faces of this skeleton that the
  *   shell built from it keeps closed for an opening under the floor at its
- *   inner end
+ *   inner end, or on its form
  * @returns {number|null}  null when no face takes an opening
  */
 export function filletCeiling(skeleton, state, frames = faceFrames(skeleton), closedAtInnerEnd = null) {

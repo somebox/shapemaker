@@ -43,8 +43,12 @@ describe("field shaper", () => {
         assert.ok(Math.abs(reach(solid.mesh) - 50) < 0.01, `${label} ${soften}: reach ${reach(solid.mesh)}`);
         assert.equal(selfIntersections({ positions: solid.mesh.positions64, indices: solid.mesh.indices }, 1).length, 0);
         assert.equal(selfIntersections({ positions: solid.mesh.positions, indices: solid.mesh.indices }, 1).length, 0);
-        // Measured at the field's samples: never under the wall, at most 1 % over where it can be.
-        assert.ok(solid.info.wall.min >= DEFAULT_STATE.wallMm - 1e-9, `${label} ${soften}: wall ${solid.info.wall.min}`);
+        // At the field's samples never under the wall. On the finished
+        // shell, read between them, a little under it at most (to 1.347 of
+        // 1.4 mm on the dimpled cube at 25).
+        const { sampleWall } = solid.info.field;
+        assert.ok(sampleWall.min >= DEFAULT_STATE.wallMm - 1e-9, `${label} ${soften}: wall at the samples ${sampleWall.min}`);
+        assert.ok(solid.info.wall.min > 0.95 * DEFAULT_STATE.wallMm, `${label} ${soften}: wall ${solid.info.wall.min}`);
       }
     });
   }

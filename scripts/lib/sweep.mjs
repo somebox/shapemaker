@@ -137,7 +137,9 @@ export function measureDesign(design, engine) {
   const top = meshTopology(mesh.indices, V);
   out.bodies = top.bodies;
   out.genus = top.genus;
-  const open = (info.faceMetrics ?? []).filter((f) => !f.closed).length;
+  // Every layout reports a closed face with no opening (0 across); only the
+  // sample layout also flags it.
+  const open = (info.faceMetrics ?? []).filter((f) => !f.closed && f.openingMinDiameterMm > 0).length;
   out.open = state.openings ? open : 0;
   out.closedFaces = info.closedFaces ?? 0;
   out.crossings = crossingsOf(mesh, 1);

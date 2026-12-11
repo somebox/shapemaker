@@ -10,7 +10,9 @@
  * switches between outside and inside, so a hole's segments cut it out.
  *
  * The orientation and in-circle tests are plain floating point with a
- * small relative tolerance: a point within it of an edge splits that edge.
+ * small relative tolerance: a point within it of an edge splits that edge,
+ * and a given point within it of a segment splits the segment (both parts
+ * are held).
  * A point given twice (closer than DUPLICATE of the points' extent to one
  * already in) is not inserted again: segments that name it use the first.
  */
@@ -309,8 +311,21 @@ export function triangulation(xy, segs, { check: checking = false } = {}) {
     const o1 = side(a, b, c), o2 = side(a, b, d), o3 = side(c, d, a), o4 = side(c, d, b);
     return o1 * o2 < 0 && o3 * o4 < 0;
   };
-  for (let s = 0; s < segs.length; s += 2) {
-    const a = alias[segs[s]], b = alias[segs[s + 1]];
+  /**
+   * Point v lies on the segment a-b, strictly between its ends (within the
+   * orientation's tolerance): the segment is held as a-v and v-b.
+   */
+  const onSegment = (a, b, v) => {
+    if (v === a || v === b || isExtra(v) || side(a, b, v) !== 0) return false;
+    const bx = X[b * 2] - X[a * 2], by = X[b * 2 + 1] - X[a * 2 + 1];
+    const along = (X[v * 2] - X[a * 2]) * bx + (X[v * 2 + 1] - X[a * 2 + 1]) * by;
+    return along > 0 && along < bx * bx + by * by;
+  };
+  /** Segments still to make edges, as pairs: a given point on one splits it. */
+  const work = [];
+  for (let s = segs.length - 2; s >= 0; s -= 2) work.push(alias[segs[s]], alias[segs[s + 1]]);
+  segment: while (work.length) {
+    const b = work.pop(), a = work.pop();
     if (a === b) continue;
     let e = edgeOf(a, b);
     if (!e) {
@@ -321,6 +336,13 @@ export function triangulation(xy, segs, { check: checking = false } = {}) {
       for (let guard = 0; guard < 8192 && found < 0; guard++) {
         const q = cornerOf(t, a);
         const c = tv[t * 3 + (q + 1) % 3], d = tv[t * 3 + (q + 2) % 3];
+        // A point on the segment, beside its start: the segment runs along an edge to it.
+        for (const v of [c, d]) {
+          if (onSegment(a, b, v)) {
+            work.push(v, b, a, v);
+            continue segment;
+          }
+        }
         if (crosses(a, b, c, d)) found = t;
         else {
           t = tn[t * 3 + (q + 1) % 3];
@@ -342,6 +364,11 @@ export function triangulation(xy, segs, { check: checking = false } = {}) {
         const r = across(u, prev);
         const o = tv[u * 3 + r];
         if (o === b) break;
+        // A point on the segment further along: hold it as two, either side of it.
+        if (onSegment(a, b, o)) {
+          work.push(o, b, a, o);
+          continue segment;
+        }
         // Which of u's two other edges a-b leaves through.
         const x1 = tv[u * 3 + (r + 1) % 3], x2 = tv[u * 3 + (r + 2) % 3];
         if (crosses(a, b, o, x1)) { c = o; d = x1; } else if (crosses(a, b, o, x2)) { c = o; d = x2; } else throw new Error("cdt: a segment passes through a point");

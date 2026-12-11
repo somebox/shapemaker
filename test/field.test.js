@@ -98,6 +98,8 @@ describe("radius field", () => {
     assert.ok(residual < 1e-10, `residual ${residual}`);
     assert.ok(r.every(Number.isFinite));
     assert.equal(r[extra], f.r0[extra]);
+    // Closed all the same: Euler's count is over the points on triangles.
+    assert.ok(fieldChecks(f, f.positions).watertight);
   });
 
   it("gives the exact slope inside a face of the plain solid", () => {

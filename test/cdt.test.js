@@ -98,6 +98,19 @@ describe("constrained triangles", () => {
     assert.ok(!Array.from(T).includes(5));
   });
 
+  it("splits a segment at a given point that lies on it", () => {
+    // (1, 0) on the bottom side, given before the segments; and two on the
+    // left side, and one beside a segment's start (the walk's first step).
+    for (const extra of [[1, 0], [0, 0.5, 0, 1.5], [1.999, 0, 0.7, 0.9]]) {
+      const xy = Float64Array.from([0, 0, 2, 0, 2, 2, 0, 2, ...extra]);
+      const T = constrainedTriangles(xy, [0, 1, 1, 2, 2, 3, 3, 0], { check: true });
+      const { sum, least } = areaOf(xy, T);
+      assert.ok(Math.abs(sum - 4) < 1e-12 && least > 0, `${extra}: area ${sum}, least ${least}`);
+      const used = new Set(T);
+      for (let i = 4; i < xy.length / 2; i++) assert.ok(used.has(i), `${extra}: point ${i} is a corner`);
+    }
+  });
+
   it("takes points afterwards: inside, and on a segment, which it splits", () => {
     const { xy, segs, area } = frame(12, 5);
     const tri = triangulation(xy, segs, { check: true });

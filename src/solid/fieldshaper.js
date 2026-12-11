@@ -23,6 +23,7 @@
 
 import { radiusField, softenRadius, FIELD_EDGE_MM, SMOOTH_SPAN } from "./field.js";
 import { edgeInteriorFractions } from "../geom/edgesub.js";
+import { closestOnTriangle } from "../geom/nearest.js";
 
 /** Neighbouring triangles of the softened surface that turn by more than this (degrees) get finer samples. */
 const FOLD_DEG = 10;
@@ -517,41 +518,6 @@ export function softenedField(skeleton, smoothFrac, { edgeMm = FIELD_EDGE_MM, ro
     iterations += soft.iterations;
   }
   return { field, r, level, iterations };
-}
-
-/** Closest point of triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5); into out. */
-function closestOnTriangle(px, py, pz, X, a, b, c, out) {
-  const ax = X[a], ay = X[a + 1], az = X[a + 2];
-  const abx = X[b] - ax, aby = X[b + 1] - ay, abz = X[b + 2] - az;
-  const acx = X[c] - ax, acy = X[c + 1] - ay, acz = X[c + 2] - az;
-  const apx = px - ax, apy = py - ay, apz = pz - az;
-  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) { out[0] = ax; out[1] = ay; out[2] = az; return; }
-  const bpx = px - X[b], bpy = py - X[b + 1], bpz = pz - X[b + 2];
-  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) { out[0] = X[b]; out[1] = X[b + 1]; out[2] = X[b + 2]; return; }
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const v = d1 / (d1 - d3);
-    out[0] = ax + v * abx; out[1] = ay + v * aby; out[2] = az + v * abz; return;
-  }
-  const cpx = px - X[c], cpy = py - X[c + 1], cpz = pz - X[c + 2];
-  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) { out[0] = X[c]; out[1] = X[c + 1]; out[2] = X[c + 2]; return; }
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    const w = d2 / (d2 - d6);
-    out[0] = ax + w * acx; out[1] = ay + w * acy; out[2] = az + w * acz; return;
-  }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    out[0] = X[b] + w * (X[c] - X[b]); out[1] = X[b + 1] + w * (X[c + 1] - X[b + 1]); out[2] = X[b + 2] + w * (X[c + 2] - X[b + 2]);
-    return;
-  }
-  const denom = 1 / (va + vb + vc);
-  const v = vb * denom, w = vc * denom;
-  out[0] = ax + abx * v + acx * w; out[1] = ay + aby * v + acy * w; out[2] = az + abz * v + acz * w;
 }
 
 /**

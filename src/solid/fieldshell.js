@@ -29,6 +29,7 @@
  */
 
 import { triangulation } from "../geom/cdt.js";
+import { closestOnTriangle, rimFromAxis } from "../geom/nearest.js";
 import { PairMap } from "./field.js";
 import { edgeList } from "../skeleton.js";
 
@@ -80,6 +81,34 @@ const cellOf = (i, j, k = 0) => ((i + 32768) * 65536 + (j + 32768)) * 65536 + (k
  * @returns {{ positions: Float64Array, indices: Uint32Array, faceIds: Uint32Array, faceMetrics: object[], closedFaces: number }}
  */
 export function fieldShell(skeleton, frames, shaper, opts) {
+  // Openings are measured where the field puts them, before the shell is
+  // scaled back to the solid's largest radius (decision 3, below): as built
+  // they are that much smaller. So the measures are scaled with the shell,
+  // and an opening the scale brings under the floor is laid out again
+  // closed (the scale can move a little with it: twice more at most).
+  const shut = new Set();
+  for (let round = 0; ; round++) {
+    const built = layOut(skeleton, frames, shaper, opts, shut);
+    const k = built.rescale;
+    const under = built.faceMetrics.filter((f) => !f.closed && f.openingMinDiameterMm * k < opts.openingMinMm);
+    if (under.length && round < 2) {
+      for (const f of under) shut.add(f.faceIndex);
+      continue;
+    }
+    for (const f of built.faceMetrics) {
+      f.borderMinMm *= k;
+      f.borderMaxMm *= k;
+      f.openingMinDiameterMm *= k;
+    }
+    return built;
+  }
+}
+
+/**
+ * `fieldShell`, with the faces in `shut` kept closed.
+ * @param {Set<number>} shut
+ */
+function layOut(skeleton, frames, shaper, opts, shut) {
   const { openings, hollow, borderMm, borderFraction, filletMm, filletSegments, openingGenerator, openingMinMm, edgeDiv, wallMm } = opts;
   const field = shaper.field;
   const FP = field.positions;
@@ -244,7 +273,7 @@ export function fieldShell(skeleton, frames, shaper, opts) {
     // The opening, as today: the face's corners scaled about its centroid, filleted.
     let outline2 = null, radiusUsed = 0;
     const frac = borderMm != null ? borderMm / frame.edgeDistMin : borderFraction;
-    if (openings && 2 * (1 - frac) * frame.edgeDistMin >= openingMinMm) {
+    if (openings && !shut.has(fi) && 2 * (1 - frac) * frame.edgeDistMin >= openingMinMm) {
       const corner2d = new Float64Array(ring.length * 2);
       for (let k = 0; k < ring.length; k++) {
         const [x, y] = to2(corners[ring[k] * 3], corners[ring[k] * 3 + 1], corners[ring[k] * 3 + 2]);
@@ -253,51 +282,56 @@ export function fieldShell(skeleton, frames, shaper, opts) {
       }
       const made = openingGenerator.generate(corner2d, frac, filletMm, filletSegments);
       radiusUsed = made.radiusUsed;
+      // An opening that says it is narrower than the floor (an ellipse on a
+      // long face) is held to it before its outline is thinned, as the ring
+      // layout holds it.
       let pts = [];
-      for (let i = 0; i < made.opening.length; i += 2) pts.push([made.opening[i], made.opening[i + 1]]);
-      // Without points nearly on top of each other (the fillets at a split
-      // corner's tiny edge), counter-clockwise.
-      const kept = [];
-      for (const p of pts) {
-        const q = kept[kept.length - 1];
-        if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= OUTLINE_LEAST_MM) kept.push(p);
+      if (!(made.minWidth < openingMinMm)) {
+        for (let i = 0; i < made.opening.length; i += 2) pts.push([made.opening[i], made.opening[i + 1]]);
+        // Without points nearly on top of each other (the fillets at a split
+        // corner's tiny edge), counter-clockwise.
+        const kept = [];
+        for (const p of pts) {
+          const q = kept[kept.length - 1];
+          if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= OUTLINE_LEAST_MM) kept.push(p);
+        }
+        while (kept.length > 3 && Math.hypot(kept[0][0] - kept[kept.length - 1][0], kept[0][1] - kept[kept.length - 1][1]) < OUTLINE_LEAST_MM) kept.pop();
+        pts = kept;
+        let area = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], q = pts[(i + 1) % pts.length];
+          area += p[0] * q[1] - q[0] * p[1];
+        }
+        if (area < 0) pts.reverse();
+        // No nearer together than OUTLINE_THIN of the field's samples nearby
+        // (the fillets' arcs come finer: their points would fan into slivers),
+        // and no further apart than the samples.
+        // An opening smaller than the samples keeps OUTLINE_LEAST_POINTS or so:
+        // thinned to two, it came back out and back on itself.
+        let perimeter = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], q = pts[(i + 1) % pts.length];
+          perimeter += Math.hypot(q[0] - p[0], q[1] - p[1]);
+        }
+        const keep = (i) => Math.min(OUTLINE_THIN * spacing(...to3(pts[i][0], pts[i][1])), perimeter / OUTLINE_LEAST_POINTS);
+        let thin = [pts[0]];
+        for (let i = 1; i < pts.length; i++) {
+          const q = thin[thin.length - 1], p = pts[i];
+          if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= keep(i)) thin.push(p);
+        }
+        while (thin.length > 3 && Math.hypot(thin[0][0] - thin[thin.length - 1][0], thin[0][1] - thin[thin.length - 1][1]) < keep(0)) thin.pop();
+        if (thin.length < 3) thin = pts;
+        const dense = [];
+        for (let i = 0; i < thin.length; i++) {
+          const p = thin[i], q = thin[(i + 1) % thin.length];
+          dense.push(p);
+          const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          const h = spacing(...to3((p[0] + q[0]) / 2, (p[1] + q[1]) / 2));
+          const n = Math.ceil(len / h);
+          for (let k = 1; k < n; k++) dense.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
+        }
+        outline2 = dense;
       }
-      while (kept.length > 3 && Math.hypot(kept[0][0] - kept[kept.length - 1][0], kept[0][1] - kept[kept.length - 1][1]) < OUTLINE_LEAST_MM) kept.pop();
-      pts = kept;
-      let area = 0;
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], q = pts[(i + 1) % pts.length];
-        area += p[0] * q[1] - q[0] * p[1];
-      }
-      if (area < 0) pts.reverse();
-      // No nearer together than OUTLINE_THIN of the field's samples nearby
-      // (the fillets' arcs come finer: their points would fan into slivers),
-      // and no further apart than the samples.
-      // An opening smaller than the samples keeps OUTLINE_LEAST_POINTS or so:
-      // thinned to two, it came back out and back on itself.
-      let perimeter = 0;
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], q = pts[(i + 1) % pts.length];
-        perimeter += Math.hypot(q[0] - p[0], q[1] - p[1]);
-      }
-      const keep = (i) => Math.min(OUTLINE_THIN * spacing(...to3(pts[i][0], pts[i][1])), perimeter / OUTLINE_LEAST_POINTS);
-      let thin = [pts[0]];
-      for (let i = 1; i < pts.length; i++) {
-        const q = thin[thin.length - 1], p = pts[i];
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= keep(i)) thin.push(p);
-      }
-      while (thin.length > 3 && Math.hypot(thin[0][0] - thin[thin.length - 1][0], thin[0][1] - thin[thin.length - 1][1]) < keep(0)) thin.pop();
-      if (thin.length < 3) thin = pts;
-      const dense = [];
-      for (let i = 0; i < thin.length; i++) {
-        const p = thin[i], q = thin[(i + 1) % thin.length];
-        dense.push(p);
-        const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        const h = spacing(...to3((p[0] + q[0]) / 2, (p[1] + q[1]) / 2));
-        const n = Math.ceil(len / h);
-        for (let k = 1; k < n; k++) dense.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
-      }
-      outline2 = dense;
     }
 
     // Measured where the field puts them: the opening's width across the
@@ -307,11 +341,11 @@ export function fieldShell(skeleton, frames, shaper, opts) {
       const cl = Math.hypot(ox, oy, oz);
       const ax = ox / cl, ay = oy / cl, az = oz / cl;
       const edge = boundary.map((v) => shaper.outerPoint([plain[v * 3], plain[v * 3 + 1], plain[v * 3 + 2]]));
-      let across = Infinity, lo = Infinity, hi = 0;
-      for (const [x, y] of outline2) {
-        const q = shaper.outerPoint(to3(x, y));
-        const along = q[0] * ax + q[1] * ay + q[2] * az;
-        across = Math.min(across, 2 * Math.hypot(q[0] - along * ax, q[1] - along * ay, q[2] - along * az));
+      const rim = outline2.map(([x, y]) => shaper.outerPoint(to3(x, y)));
+      // Along the rim's straight sides between its points as well as at them.
+      const across = 2 * rimFromAxis(rim, [ax, ay, az]);
+      let lo = Infinity, hi = 0;
+      for (const q of rim) {
         let near = Infinity;
         for (let k = 0; k < edge.length; k++) {
           const a = edge[k], b = edge[(k + 1) % edge.length];
@@ -658,32 +692,118 @@ export function fieldShell(skeleton, frames, shaper, opts) {
   };
 }
 
-/** Closest point of triangle abc (offsets into P) to p; into out (Ericson, as fieldshaper.js). */
-function closest(px, py, pz, P, a, b, c, out) {
-  const ax = P[a], ay = P[a + 1], az = P[a + 2];
-  const abx = P[b] - ax, aby = P[b + 1] - ay, abz = P[b + 2] - az;
-  const acx = P[c] - ax, acy = P[c + 1] - ay, acz = P[c + 2] - az;
-  const apx = px - ax, apy = py - ay, apz = pz - az;
-  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) { out[0] = ax; out[1] = ay; out[2] = az; return; }
-  const bpx = px - P[b], bpy = py - P[b + 1], bpz = pz - P[b + 2];
-  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) { out[0] = P[b]; out[1] = P[b + 1]; out[2] = P[b + 2]; return; }
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); out[0] = ax + v * abx; out[1] = ay + v * aby; out[2] = az + v * abz; return; }
-  const cpx = px - P[c], cpy = py - P[c + 1], cpz = pz - P[c + 2];
-  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) { out[0] = P[c]; out[1] = P[c + 1]; out[2] = P[c + 2]; return; }
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); out[0] = ax + w * acx; out[1] = ay + w * acy; out[2] = az + w * acz; return; }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    out[0] = P[b] + w * (P[c] - P[b]); out[1] = P[b + 1] + w * (P[c + 1] - P[b + 1]); out[2] = P[b + 2] + w * (P[c + 2] - P[b + 2]);
-    return;
+/**
+ * The least distance under `reach` from a point of either skin (outer
+ * points 0 … P − 1, inner P … 2P − 1, both on `tris`; one on no triangle is
+ * on neither) to the other skin's triangles; Infinity if none comes that
+ * near. Exact: the triangles are looked up in a grid of cells at least
+ * `reach` wide (and as wide as most triangles, so a triangle meets few
+ * cells), the 27 round the point's, gathered once for all the points of a
+ * cell. Most points are about a wall from the other skin, so few are
+ * passed over: on the field slice it adds a tenth to the median build,
+ * and up to a third to the largest.
+ * @param {Float64Array} positions
+ * @param {number} P
+ * @param {ArrayLike<number>} tris
+ * @param {number} reach
+ */
+function leastGap(positions, P, tris, reach) {
+  const T = tris.length / 3;
+  // A point on no triangle (a corner of the skeleton on no face) is on neither skin.
+  const used = new Uint8Array(P);
+  for (const v of tris) used[v] = 1;
+  // Each triangle's box on each skin; the cell, from the boxes' sizes.
+  const box = new Float64Array(2 * T * 6);
+  const sizes = new Float64Array(T);
+  let extent = 0;
+  for (let s = 0; s < 2; s++) {
+    for (let t = 0; t < T; t++) {
+      let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+      for (let q = 0; q < 3; q++) {
+        const v = (s * P + tris[t * 3 + q]) * 3;
+        const x = positions[v], y = positions[v + 1], z = positions[v + 2];
+        if (x < lx) lx = x;
+        if (x > hx) hx = x;
+        if (y < ly) ly = y;
+        if (y > hy) hy = y;
+        if (z < lz) lz = z;
+        if (z > hz) hz = z;
+      }
+      const o = (s * T + t) * 6;
+      box[o] = lx; box[o + 1] = ly; box[o + 2] = lz; box[o + 3] = hx; box[o + 4] = hy; box[o + 5] = hz;
+      if (s === 0) sizes[t] = Math.max(hx - lx, hy - ly, hz - lz);
+      extent = Math.max(extent, -lx, -ly, -lz, hx, hy, hz);
+    }
   }
-  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
-  out[0] = ax + abx * v + acx * w; out[1] = ay + aby * v + acy * w; out[2] = az + abz * v + acz * w;
+  sizes.sort();
+  const cell = Math.max(reach, sizes[Math.floor(0.9 * (T - 1))] || 0, extent / 4000);
+  const B = 8192, H = 4096;
+  const key = (i, j, k) => ((i + H) * B + (j + H)) * B + (k + H);
+  const seen = new Int32Array(T).fill(-1);
+  let stamp = 0;
+  let cand = new Int32Array(1024);
+  const q = [0, 0, 0];
+  let best = reach * reach;
+  for (let s = 0; s < 2; s++) {
+    // The triangles of skin s by the cells their boxes meet.
+    const grid = new Map();
+    for (let t = 0; t < T; t++) {
+      const o = (s * T + t) * 6;
+      for (let i = Math.floor(box[o] / cell); i <= Math.floor(box[o + 3] / cell); i++) {
+        for (let j = Math.floor(box[o + 1] / cell); j <= Math.floor(box[o + 4] / cell); j++) {
+          for (let k = Math.floor(box[o + 2] / cell); k <= Math.floor(box[o + 5] / cell); k++) {
+            const c = key(i, j, k);
+            const l = grid.get(c);
+            if (l) l.push(t);
+            else grid.set(c, [t]);
+          }
+        }
+      }
+    }
+    // The other skin's points by their cells: each cell's 27 round it are
+    // gathered once, for all its points.
+    const from = (1 - s) * P, off = s * P;
+    const byCell = new Map();
+    for (let i = 0; i < P; i++) {
+      if (!used[i]) continue;
+      const v = from + i;
+      const c = key(Math.floor(positions[v * 3] / cell), Math.floor(positions[v * 3 + 1] / cell), Math.floor(positions[v * 3 + 2] / cell));
+      const l = byCell.get(c);
+      if (l) l.push(v);
+      else byCell.set(c, [v]);
+    }
+    for (const [c, points] of byCell) {
+      const ck = (c % B) - H, cj = (Math.floor(c / B) % B) - H, ci = Math.floor(c / (B * B)) - H;
+      stamp++;
+      let n = 0;
+      for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (let k = ck - 1; k <= ck + 1; k++) {
+        const l = grid.get(key(i, j, k));
+        if (!l) continue;
+        for (const t of l) {
+          if (seen[t] === stamp) continue;
+          seen[t] = stamp;
+          if (n === cand.length) {
+            const g = new Int32Array(2 * n);
+            g.set(cand);
+            cand = g;
+          }
+          cand[n++] = t;
+        }
+      }
+      for (const v of points) {
+        const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+        for (let m = 0; m < n; m++) {
+          const t = cand[m], o = (s * T + t) * 6;
+          const dx = Math.max(box[o] - x, 0, x - box[o + 3]), dy = Math.max(box[o + 1] - y, 0, y - box[o + 4]), dz = Math.max(box[o + 2] - z, 0, z - box[o + 5]);
+          if (dx * dx + dy * dy + dz * dz >= best) continue;
+          closestOnTriangle(x, y, z, positions, (off + tris[t * 3]) * 3, (off + tris[t * 3 + 1]) * 3, (off + tris[t * 3 + 2]) * 3, q);
+          const d2 = (q[0] - x) ** 2 + (q[1] - y) ** 2 + (q[2] - z) ** 2;
+          if (d2 < best) best = d2;
+        }
+      }
+    }
+  }
+  return best < reach * reach ? Math.sqrt(best) : Infinity;
 }
 
 /** A sample of the inner skin left under the wall moves to this share over it. */
@@ -704,17 +824,23 @@ const WALL_BEND_DEG = 8;
  * the outer skin), and one under the wall moves along its ray, in place,
  * until it is not: by what is missing, divided by how squarely the ray
  * meets the way to the closest place; then once more for those that moved.
- * Only points where either skin bends are measured (WALL_BEND_DEG), and no
+ * Only points where either skin bends are mended (WALL_BEND_DEG), and no
  * inner point moves deeper than WALL_MEND_MOST of the wall in all. Along
  * its own ray an inner point stays a point of a star-shaped skin under the
- * outer one, so nothing can cross.
+ * outer one, so nothing can cross. Then every point of both skins is
+ * measured once more, as built, for the least wall: the samples held the
+ * wall before the shell was scaled back and read between them, and a mend
+ * that ran out of room leaves a point short.
  * @param {Float64Array} positions  outer points 0 … P − 1, inner P … 2P − 1 (moved in place)
  * @param {number} P
  * @param {number[]} tris  the outer skin's triangles
  * @param {number} wallMm
- * @returns {{ min: number, moved: number }}  the least wall from an inner vertex after, and how many moved
+ * @returns {{ min: number, moved: number, measured: number }}  the least wall
+ *   of the finished skins, from a point of either to the other's triangles
+ *   (exact where it is under the wall: the search reaches no further); how
+ *   many points moved; how many were mended. Exported for tests.
  */
-function holdWall(positions, P, tris, wallMm) {
+export function holdWall(positions, P, tris, wallMm) {
   const T = tris.length / 3;
   // Triangles round each point, and each triangle's neighbours.
   const start = new Int32Array(P + 1);
@@ -784,7 +910,7 @@ function holdWall(positions, P, tris, wallMm) {
       const t = queue[head++];
       // (A triangle queued before a nearer place was found may no longer matter.)
       if (bt >= 0 && !within(t, best)) continue;
-      closest(px, py, pz, positions, (to + tris[t * 3]) * 3, (to + tris[t * 3 + 1]) * 3, (to + tris[t * 3 + 2]) * 3, q);
+      closestOnTriangle(px, py, pz, positions, (to + tris[t * 3]) * 3, (to + tris[t * 3 + 1]) * 3, (to + tris[t * 3 + 2]) * 3, q);
       const qx = q[0] - px, qy = q[1] - py, qz = q[2] - pz;
       const d = Math.sqrt(qx * qx + qy * qy + qz * qz);
       if (d < best) { best = d; bx = q[0]; by = q[1]; bz = q[2]; bt = t; }
@@ -842,15 +968,12 @@ function holdWall(positions, P, tris, wallMm) {
   const bending = [];
   for (let i = 0; i < P; i++) if (bends[i]) bending.push(i);
   let which = bending;
-  let least = Infinity, moved = 0;
+  let moved = 0;
   for (let pass = 0; pass < 3 && which.length; pass++) {
     const next = [];
     for (const i of which) {
       const { d, bx, by, bz, px, py, pz } = measure(i);
-      if (pass === 2 || d >= wallMm) {
-        if (pass === 2 || pass === 0) least = Math.min(least, d);
-        continue;
-      }
+      if (pass === 2 || d >= wallMm) continue;
       const l = Math.hypot(px, py, pz);
       const dx = px / l, dy = py / l, dz = pz / l;
       const along = ((bx - px) * dx + (by - py) * dy + (bz - pz) * dz) / (d || 1);
@@ -863,17 +986,13 @@ function holdWall(positions, P, tris, wallMm) {
   // And the other way: an outer point nearer the inner skin's triangles
   // than the wall (at a valley's floor, over the inner skin's corner, which
   // the triangles cut across) takes the corners of the nearest one deeper.
-  let outerLeast = Infinity;
   ball = spheres(P);
   which = bending;
   for (let pass = 0; pass < 3 && which.length; pass++) {
     const next = [];
     for (const i of which) {
       const { d, bt, px, py, pz, bx, by, bz } = measure(i, 0, P);
-      if (pass === 2 || d >= wallMm) {
-        if (pass === 2 || pass === 0) outerLeast = Math.min(outerLeast, d);
-        continue;
-      }
+      if (pass === 2 || d >= wallMm) continue;
       // The way from the outer point down to the closest place, against each corner's ray.
       const ux = (bx - px) / (d || 1), uy = (by - py) / (d || 1), uz = (bz - pz) / (d || 1);
       for (let k = 0; k < 3; k++) {
@@ -887,5 +1006,16 @@ function holdWall(positions, P, tris, wallMm) {
     }
     which = next;
   }
-  return { min: Math.min(least, outerLeast), moved, measured: bending.length };
+  // The wall as built, from every point of each skin to the other: by a
+  // grid where it is under the wall (the walk above can miss a flank
+  // across a valley, nearer than the triangles round the point's own ray),
+  // and by the walk where it is not.
+  let least = leastGap(positions, P, tris, wallMm);
+  if (!(least < wallMm)) {
+    ball = spheres(0);
+    for (let i = 0; i < P; i++) if (start[i + 1] > start[i]) least = Math.min(least, measure(i).d);
+    ball = spheres(P);
+    for (let i = 0; i < P; i++) if (start[i + 1] > start[i]) least = Math.min(least, measure(i, 0, P).d);
+  }
+  return { min: least, moved, measured: bending.length };
 }

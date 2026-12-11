@@ -78,7 +78,10 @@ onward every release gets a full entry here, and breaking changes to the
   corners lie on it. Print risk reads it there: a face with any of it on
   the bed is supported, and only the stretches of a curved edge that run
   flat are marked. Split cuts it in the middle of that height. An opening
-  the form narrows under 0.2 mm stays closed, as on a flat face.
+  the form narrows under 0.2 mm stays closed, as on a flat face: measured
+  along the rim's sides as well as at its points (they can pass a few
+  percent nearer the middle), and the Fillet slider's ceiling leaves such a
+  face out.
 
 - **Smooth curves the print of a subdivided shape too.** With Subdivide
   Once or Twice, Smooth moved the corners and left flat facets between them.

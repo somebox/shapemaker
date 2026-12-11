@@ -1296,6 +1296,18 @@ in all: without that cap, corrections at a valley added up to walls of
 11 to 13 mm. The shell reports what it measured and moved
 (`info.field.wallHeld`).
 
+Then every point of both skins is measured once more, as built, against
+the other skin's triangles, looked up in a grid (the walk above can miss
+a flank across a valley): that least is the wall the shell reports
+(`info.wall.min`), not the samples' before they were mended and the shell
+scaled back (`info.field.sampleWall`). On 48 builds it equals the bench's own measure of the mesh;
+the samples' had it from 12 % thick (0.400 for 0.358 mm) to 11 % thin
+(1.035 for 1.159 mm). The openings and borders are measured as built
+too: scaled back with the shell, and along the rim's straight sides,
+which pass up to 29 % nearer the middle than its points on a spike's
+face. An opening the scale back brings under the floor is laid out
+again closed.
+
 The lean bench of 12.2 again, on the final code:
 
 | Over 160 builds | Section 12 | With the wall held |

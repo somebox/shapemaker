@@ -12,6 +12,7 @@ import { runPipeline, clearPipelineCache } from "../../src/pipeline.js";
 import { DEFAULT_STATE } from "../../src/schema.js";
 import { fieldSkins, fieldWall, clearFieldCache, refineRounds } from "../../src/solid/fieldshaper.js";
 import { selfIntersections } from "../../src/geom/crossings.js";
+import { closestOnTriangle } from "../../src/geom/nearest.js";
 import { skeletonOf, parentOf } from "./field-bench.mjs";
 
 /** Wall of every bench part (the default). */
@@ -101,32 +102,11 @@ function triangleGrid(P, I, tris, cell) {
   return grid;
 }
 
+const near3 = [0, 0, 0];
 /** Squared distance from p to triangle abc (flat xyz arrays, corner offsets a, b, c). */
 export function dist2Tri(px, py, pz, P, a, b, c) {
-  const ax = P[a], ay = P[a + 1], az = P[a + 2];
-  const abx = P[b] - ax, aby = P[b + 1] - ay, abz = P[b + 2] - az;
-  const acx = P[c] - ax, acy = P[c + 1] - ay, acz = P[c + 2] - az;
-  const apx = px - ax, apy = py - ay, apz = pz - az;
-  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
-  const sq = (x, y, z) => (px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2;
-  if (d1 <= 0 && d2 <= 0) return sq(ax, ay, az);
-  const bpx = px - P[b], bpy = py - P[b + 1], bpz = pz - P[b + 2];
-  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) return sq(P[b], P[b + 1], P[b + 2]);
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return sq(ax + v * abx, ay + v * aby, az + v * abz); }
-  const cpx = px - P[c], cpy = py - P[c + 1], cpz = pz - P[c + 2];
-  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) return sq(P[c], P[c + 1], P[c + 2]);
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return sq(ax + w * acx, ay + w * acy, az + w * acz); }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    return sq(P[b] + w * (P[c] - P[b]), P[b + 1] + w * (P[c + 1] - P[b + 1]), P[b + 2] + w * (P[c + 2] - P[b + 2]));
-  }
-  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
-  return sq(ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w);
+  closestOnTriangle(px, py, pz, P, a, b, c, near3);
+  return (px - near3[0]) ** 2 + (py - near3[1]) ** 2 + (pz - near3[2]) ** 2;
 }
 
 /**

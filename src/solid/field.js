@@ -857,7 +857,10 @@ export function fieldChecks(field, positions) {
   };
   const s64 = star(positions);
   const s32 = star(f32);
-  const V = positions.length / 3;
+  // Euler's count over the points the triangles use: a point of no
+  // triangle (a corner of the skeleton on no face) is not on the surface.
+  const used = new Set(tris);
+  const V = used.size;
   return {
     watertight: manifold && open === 0 && V - directed.size / 2 + T === 2,
     /** Smallest d_a · (d_b × d_c) of a triangle (> 0 everywhere: star-shaped). */

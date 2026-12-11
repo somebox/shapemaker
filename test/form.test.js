@@ -2385,6 +2385,31 @@ describe("Smooth as a form (subdivided shapes)", () => {
     );
   });
 
+  it("measures an opening on a form along its rim's sides, at any edge detail", () => {
+    // The rim's points sit on rays from the face's middle, and between them
+    // its straight sides pass nearer it. Measured at the points alone, this
+    // cube's openings came out 0.218 mm at edge detail 1 and 0.237 at 2.
+    const state = {
+      base: "cube", circumdiameterMm: 4, subdiv: 1, subdivStyle: "grid", soften: 100,
+      filletMm: 0, wallMm: 0.1, wallMode: "scaled",
+    };
+    const at = (edgeDiv, borderFraction) => {
+      clearPipelineCache();
+      return compile({ ...state, edgeDiv, borderFraction }).metrics;
+    };
+    const widths = [1, 2, 4].map((edgeDiv) => at(edgeDiv, 0.5).openingMinDiameterMm);
+    assert.ok(Math.max(...widths) / Math.min(...widths) < 1.005, widths.join(" "));
+    // Over the floor at the points (0.210 mm at detail 2), under it along
+    // the sides: every face closes, at every detail. And a face closed on
+    // the form has no say in the Fillet slider's ceiling: with all 48
+    // closed there is none.
+    for (const edgeDiv of [1, 2, 4]) {
+      const m = at(edgeDiv, 0.555);
+      assert.equal(m.openingMinDiameterMm, 0, `detail ${edgeDiv}`);
+      assert.equal(m.limits.filletMmMax, null, `detail ${edgeDiv}`);
+    }
+  });
+
   it("traces each edge of a print on a form along the form, not across it", () => {
     // A cube at Smooth 100: the straight line between two corners runs 5 mm
     // inside the surface at its middle. Tight bends (a spike's tip) take

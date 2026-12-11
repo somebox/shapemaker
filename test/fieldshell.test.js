@@ -10,8 +10,42 @@ import { firstStellationT } from "../src/solid/spike.js";
 import { fieldSkins, fieldWall, refineRounds } from "../src/solid/fieldshaper.js";
 import { meshTopology } from "../src/mesh.js";
 import { selfIntersections } from "../src/geom/crossings.js";
+import { rimFromAxis } from "../src/geom/nearest.js";
+import { faceFrames } from "../src/faceframe.js";
+import { holdWall } from "../src/solid/fieldshell.js";
+import { faultsOf, measureDesign, wallUnder } from "../scripts/lib/sweep.mjs";
+import { normalizeState } from "../src/schema.js";
 
 const build = (state) => runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, smoothEngine: "field", ...state }).solid;
+
+/**
+ * Each opening's width as the finished mesh has it, by face: twice the least
+ * distance of its outer rim (the rim quads' outer edges, a → b in the
+ * triangles a, b, P + b) from the line through the centre and the face's
+ * middle, along the rim's straight sides.
+ */
+function meshOpenings(run) {
+  const { mesh } = run.solid;
+  const frames = faceFrames(run.skeleton);
+  const Q = mesh.positions64, I = mesh.indices, F = mesh.faceId, P = Q.length / 6;
+  const next = new Map();
+  for (let t = 0; t < I.length / 3; t++) {
+    const [a, b, c] = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]];
+    if (a < P && b < P && c === P + b) next.set(a, [b, F[t]]);
+  }
+  const widths = new Map(), seen = new Set();
+  for (const [start, [, fi]] of next) {
+    if (seen.has(start)) continue;
+    const pts = [];
+    for (let a = start; !seen.has(a); a = next.get(a)[0]) {
+      seen.add(a);
+      pts.push([Q[a * 3], Q[a * 3 + 1], Q[a * 3 + 2]]);
+    }
+    const o = frames[fi].origin, l = Math.hypot(...o);
+    widths.set(fi, 2 * rimFromAxis(pts, o.map((x) => x / l)));
+  }
+  return widths;
+}
 
 describe("field shell on the samples", () => {
   for (const [label, state] of [
@@ -119,6 +153,84 @@ describe("field shell on the samples", () => {
     }
   });
 
+  it("reports each opening as the finished mesh has it: along its rim's sides, scaled back", () => {
+    // A tall spike's tip rises over its samples: the shell is scaled back
+    // (by 0.3 %). The rim's points are few, and its straight sides pass up
+    // to 29 % nearer the middle than they do.
+    const state = { ...DEFAULT_STATE, edgeDiv: 4, smoothEngine: "field", base: "icosahedron", spike: 3, soften: 25, circumdiameterMm: 50 };
+    const run = runPipeline(state);
+    assert.ok(run.solid.info.field.rescale < 0.999, `rescale ${run.solid.info.field.rescale}`);
+    const widths = meshOpenings(run);
+    for (const f of run.solid.info.faceMetrics) {
+      if (f.closed) continue;
+      const w = widths.get(f.faceIndex);
+      // Never wider than built; a little narrower where a rim point is a
+      // sample, read off the skin a hair apart.
+      assert.ok(f.openingMinDiameterMm <= w * (1 + 1e-9) && f.openingMinDiameterMm > 0.98 * w, `face ${f.faceIndex}: ${f.openingMinDiameterMm} reported, ${w} built`);
+    }
+  });
+
+  it("closes an opening that the scale back brings under the floor", () => {
+    // Borders where the narrowest openings come out within the scale back
+    // (0.3 %) of the 0.2 mm floor: laid out they are over it, built under.
+    const state = { ...DEFAULT_STATE, edgeDiv: 4, smoothEngine: "field", base: "icosahedron", spike: 3, soften: 25, circumdiameterMm: 50 };
+    let closedSome = false;
+    for (const borderFraction of [0.9362, 0.93623, 0.93626, 0.93629, 0.93632, 0.93635, 0.93638]) {
+      const run = runPipeline({ ...state, borderFraction });
+      const widths = meshOpenings(run);
+      for (const f of run.solid.info.faceMetrics) {
+        if (f.closed) continue;
+        assert.ok(f.openingMinDiameterMm >= 0.2, `${borderFraction} face ${f.faceIndex}: ${f.openingMinDiameterMm}`);
+        assert.ok(widths.get(f.faceIndex) >= 0.2, `${borderFraction} face ${f.faceIndex}: built ${widths.get(f.faceIndex)}`);
+      }
+      if (run.solid.info.closedFaces > 0) closedSome = true;
+    }
+    assert.ok(closedSome);
+    // Every opening asked for closed: 0 across, as the ring layout reports it.
+    const none = runPipeline({ ...state, borderFraction: 0.95 }).solid.info;
+    assert.equal(none.closedFaces, 60);
+    assert.equal(none.openingMinDiameterMm, 0);
+    assert.deepEqual(none.closedAtInnerEnd.length, 60);
+    assert.equal(runPipeline({ ...state, openings: false }).solid.info.openingMinDiameterMm, null);
+  });
+
+  it("reports the wall the finished skins have", () => {
+    // Under the wall in a valley (0.358 of 0.4 mm), and over what the
+    // samples had before they were mended (1.159, not 1.035, of 1.2 mm).
+    const stella = firstStellationT(hullSkeletonForBase("octahedron", {}));
+    for (const state of [
+      { base: "icosahedron", spike: 2, soften: 10, wallMm: 0.4 },
+      { base: "octahedron", spike: stella, soften: 10, wallMm: 1.2 },
+    ]) {
+      const solid = build({ ...state, openings: false });
+      const V = solid.mesh.positions64.length / 3, P = V / 2;
+      const vk = new Uint8Array(V).fill(1, P);
+      const tk = Uint8Array.from({ length: solid.mesh.indices.length / 3 }, (_, t) => vk[solid.mesh.indices[t * 3]]);
+      const built = wallUnder(solid.mesh, tk, vk, state.wallMm).min;
+      assert.ok(built < state.wallMm);
+      assert.ok(Math.abs(solid.info.wall.min - built) < 1e-9, `${state.base}: ${solid.info.wall.min} reported, ${built} built`);
+    }
+  });
+
+  it("counts a point moved on one pass and held on the next in the wall it reports", () => {
+    // An octahedron inside one, its +x corner 0.087 mm under the outer
+    // faces: moved once to 0.1206, the least wall. The other corners are
+    // 0.577 away; the outer +x corner is 0.209 from the moved inner skin.
+    const tris = [0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5];
+    const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    const inner = [9.85, 9, 9, 9, 9, 9];
+    const positions = new Float64Array(36);
+    dirs.forEach((d, i) => {
+      for (let k = 0; k < 3; k++) {
+        positions[i * 3 + k] = 10 * d[k];
+        positions[(6 + i) * 3 + k] = inner[i] * d[k];
+      }
+    });
+    const held = holdWall(positions, 6, tris, 0.12);
+    assert.equal(held.moved, 1);
+    assert.ok(Math.abs(held.min - 1.005 * 0.12) < 1e-9, `${held.min}`);
+  });
+
   it("builds a closed shell without openings, and a solid one", () => {
     const closed = build({ base: "dodecahedron", spike: 1.4, soften: 40, openings: false });
     assert.equal(meshTopology(closed.mesh.indices, closed.mesh.positions64.length / 3).genus, 0);
@@ -131,5 +243,20 @@ describe("field shell on the samples", () => {
     assert.notEqual(build({ base: "cube", soften: 40, roundingMm: 1 }).info.field.layout, "samples");
     assert.notEqual(build({ base: "cube", soften: 40, fieldBorderRule: "widen" }).info.field.layout, "samples");
     assert.notEqual(build({ base: "cube", soften: 40, fieldLayout: "rings" }).info.field.layout, "samples");
+  });
+});
+
+describe("the sweep's measure (scripts/lib/sweep.mjs)", () => {
+  it("counts a face the form closed as closed", () => {
+    // The ring layout reports such a face with no opening (0 across) and
+    // no closed flag. All 48 of this cube's close on the form.
+    const state = normalizeState({
+      ...DEFAULT_STATE, base: "cube", circumdiameterMm: 4, subdiv: 1, subdivStyle: "grid", soften: 100,
+      borderFraction: 0.6, filletMm: 0, wallMm: 0.1, wallMode: "scaled",
+    });
+    const r = measureDesign({ id: "cube-4mm", state }, "form");
+    assert.equal(r.open, 0);
+    assert.equal(r.genus, 0);
+    assert.deepEqual(faultsOf(r), []);
   });
 });

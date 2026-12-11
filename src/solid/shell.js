@@ -16,6 +16,7 @@ import { selfIntersections } from "../geom/crossings.js";
 import { edgeInteriorFractions, edgeKey } from "../geom/edgesub.js";
 import { filletPolygon, insetScale } from "../geom/poly2.js";
 import { inscribedMomentEllipse, ellipseMinorAxis, ellipsePolyline } from "../geom/ellipse.js";
+import { rimFromAxis } from "../geom/nearest.js";
 import {
   radialSample, quadToTris, edgeClearances, rayToRing, straightRing, zipperBand,
 } from "../geom/annulus.js";
@@ -580,12 +581,23 @@ export function buildShell(skeleton, opts) {
         borderMm: range(open, (f) => [f.borderMinMm, f.borderMaxMm]),
         filletMm: range(open, (f) => [f.filletUsedMm, f.filletUsedMm]),
         roundingMm: { min: 0, max: 0 },
-        openingMinDiameterMm: open.length ? Math.min(...open.map((f) => f.openingMinDiameterMm)) : null,
+        // 0 when every opening asked for stays closed, as the ring layout
+        // reports it (compile then gives no border advice); null without
+        // openings.
+        openingMinDiameterMm: !openings ? null : open.length ? Math.min(...open.map((f) => f.openingMinDiameterMm)) : 0,
         axisLeanFaces: null, axisCentreFaces: null, axisFlatFaces: null, axisTiltMaxDeg: null, normalStraightWallMm: null,
         throughSpillFaces: null, throughClosedFaces: null,
         closedFaces: openings ? built.closedFaces : null,
+        // Closed for what only the build tells (under the floor where the
+        // field puts the rim): no say in the Fillet slider's ceiling.
+        closedAtInnerEnd: openings ? built.faceMetrics.filter((f) => f.closed).map((f) => f.faceIndex) : [],
         throughBreakOutFaces: null, looseDropped: null, looseVolumeMm3: null,
-        wall: depth === "hollow" ? { min: shaper.wallMinMm, max: shaper.wallMaxMm } : { min: null, max: null },
+        // As built: the thinnest is measured on the finished skins
+        // (`holdWall`), after the mends and the scale back (decision 3);
+        // the thickest is the samples', scaled back with the shell.
+        wall: depth === "hollow"
+          ? { min: built.wall.min, max: Math.max(built.wall.min, shaper.wallMaxMm * built.rescale) }
+          : { min: null, max: null },
         formRadiusMm: shaper.radiusMm,
         formShare: shaper.share,
         formHeldProud: false,
@@ -596,6 +608,9 @@ export function buildShell(skeleton, opts) {
         field: {
           ...shaper.fieldInfo, widenedFaces: 0, narrowClosedFaces: 0, layout: "samples", wallHeld: built.wall,
           rescale: built.rescale,
+          // The wall at the field's samples, before the shell's mends and
+          // scale back (`info.wall` is the finished shell's).
+          sampleWall: depth === "hollow" ? { min: shaper.wallMinMm, max: shaper.wallMaxMm } : null,
         },
         volume: inv.volume,
         triangleCount: inv.triangleCount,
@@ -1462,7 +1477,8 @@ export function buildShell(skeleton, opts) {
   let closedByRounding = 0;
   /**
    * Those of them closed for an opening under the floor at its inner end,
-   * by face index. No limit worked out before the build knows of them.
+   * or on the form it is moved onto, by face index. No limit worked out
+   * before the build knows of them.
    * @type {number[]}
    */
   const closedAtInnerEnd = [];
@@ -2076,28 +2092,23 @@ export function buildShell(skeleton, opts) {
     let { minR, opening, radiusUsed } = lay;
 
     // On a form the rim has moved with the surface: measure it there, from
-    // the line through the centre and the face centroid.
+    // the line through the centre and the face centroid, along the rim's
+    // straight sides between its points as well as at them.
     let openingMinMm = 2 * minR;
     if (shaper) {
       const cl = Math.hypot(cx, cy, cz);
-      const ax = cx / cl, ay = cy / cl, az = cz / cl;
-      openingMinMm = Infinity;
-      for (let k = 0; k < m; k++) {
-        const p = shaper.outerPoint(ooPts[k]);
-        const along = p[0] * ax + p[1] * ay + p[2] * az;
-        openingMinMm = Math.min(
-          openingMinMm,
-          2 * Math.hypot(p[0] - along * ax, p[1] - along * ay, p[2] - along * az),
-        );
-      }
+      openingMinMm = 2 * rimFromAxis(ooPts.map((p) => shaper.outerPoint(p)), [cx / cl, cy / cl, cz / cl]);
       // The floor holds there too: an opening laid out just over it on the
       // flat face can come out under it on a tightly curved form (a 4 mm
       // cube at Smooth 100: 0.22 mm flat, 0.17 mm on the form). Such a face
-      // stays closed, like one under the floor on the flat face. (Through
-      // sizes its cutter on the form below.)
+      // stays closed, like one under the floor on the flat face, and has
+      // no say in the Fillet slider's ceiling (`closedAtInnerEnd`: closed
+      // for what only the build tells). (Through sizes its cutter on the
+      // form below.)
       if (!through && openingMinMm < OPENING_MIN_MM) {
         closeFace();
         closedFaces++;
+        closedAtInnerEnd.push(fi);
         faceMetrics.push(closedMetrics());
         continue;
       }
