@@ -252,8 +252,10 @@ onward every release gets a full entry here, and breaking changes to the
   from that point, but the flat band from the face's edge to the rounding
   was cut as if it did not. One of its triangles could turn over and cross
   the rounding in the exported STL. Such a stretch of band is now cut along
-  its other diagonal, which changes no shape. Where neither diagonal works,
-  that face's rim rounding is halved until one does, or the rim stays sharp.
+  its other diagonal, which changes no shape (by more than a few microns,
+  where Smooth leaves a subdivided face a little out of flat). Where neither
+  diagonal works, that face's rim rounding is halved until one does, or the
+  rim stays sharp.
   In a sweep of 200 random states with Straight sides, Rounding, Truncate,
   Distort and Subdivide, 7 had such a fold and 6 of them crossed; none do
   now. Four of them keep their rounding. In each of the other three, one

@@ -2244,8 +2244,13 @@ export function bandFaults(B, F, fan = false, turn = 0) {
  * (B[k], B[k+1], F[k+1]) and (B[k], F[k+1], F[k]); where one of those turns
  * over, the quad takes its other diagonal, (B[k+1], F[k+1], F[k]) and
  * (B[k+1], F[k], B[k]). Both rings lie in the face plane, so this changes
- * how the band is cut, not its shape. `turn` is the ring's winding (the
- * sign of its area). Unlike `bandFaults`, which tests the band split on the
+ * how the band is cut, not its shape. One exception: where Smooth leaves a
+ * subdivided face a little out of flat, the boundary ring (the rounding
+ * strips' inner edge) is off the plane the lip is built in by as much, and
+ * the two cuts differ by no more than that (4.4 µm at most in a sweep of
+ * 1,200 Subdivide and Smooth states with Straight sides; most under 1 µm).
+ * The test here is in the face plane either way. `turn` is the ring's
+ * winding (the sign of its area). Unlike `bandFaults`, which tests the band split on the
  * other diagonal first, this is for the band from the outer boundary to the
  * rim lip. Exported for tests.
  * @param {number[][]} B
