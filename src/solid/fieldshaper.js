@@ -649,7 +649,12 @@ function innerSkin(outer, wallMm) {
   return { skin: radialSkin(geo, ri), wallMinMm, wallMaxMm, thinnest };
 }
 
-/** A cheap fingerprint of a skeleton (FNV-1a over its corner bits and faces). */
+/**
+ * A cheap fingerprint of a skeleton (FNV-1a over its corner bits and
+ * faces): where a field is kept. Two skeletons can share one (two
+ * tetrahedra of different sizes do), so a field is taken only for the
+ * skeleton it was made of (`sameSkeleton`).
+ */
 function fingerprint(skeleton) {
   let h = 0x811c9dc5;
   const mix = (x) => {
@@ -664,6 +669,21 @@ function fingerprint(skeleton) {
   }
   return `${h.toString(16)}:${skeleton.positions.length}:${skeleton.faces.length}`;
 }
+
+/** A skeleton as kept with its field: its corners and faces, exactly. */
+const keptSkeleton = (skeleton) => ({
+  positions: Float64Array.from(skeleton.positions),
+  faces: Int32Array.from(skeleton.faces.flatMap((f) => [f.length, ...f])),
+});
+
+/** Whether a skeleton is the one kept (to the bit, as the fingerprint reads it). */
+const sameSkeleton = (kept, skeleton) => {
+  const { positions, faces } = keptSkeleton(skeleton);
+  if (positions.length !== kept.positions.length || faces.length !== kept.faces.length) return false;
+  for (let i = 0; i < positions.length; i++) if (!Object.is(positions[i], kept.positions[i])) return false;
+  for (let i = 0; i < faces.length; i++) if (faces[i] !== kept.faces[i]) return false;
+  return true;
+};
 
 /**
  * Kept between builds: per shape, the unrefined field (it does not depend
@@ -698,10 +718,13 @@ export function clearFieldCache() {
  * @param {number[]} [rounds]  the refinement's rounds (`refineRounds`)
  */
 export function fieldSkins(skeleton, smoothFrac, rounds = [FOLD_DEG]) {
-  const shape = remember(kept, fingerprint(skeleton), SHAPES_KEPT, () => {
+  const key = fingerprint(skeleton);
+  // Another skeleton with the same fingerprint: its field is not this one's.
+  if (kept.has(key) && !sameSkeleton(kept.get(key).skeleton, skeleton)) kept.delete(key);
+  const shape = remember(kept, key, SHAPES_KEPT, () => {
     const t0 = performance.now();
     const base = radiusField(skeleton);
-    return { base, baseMs: performance.now() - t0, smooths: new Map() };
+    return { skeleton: keptSkeleton(skeleton), base, baseMs: performance.now() - t0, smooths: new Map() };
   });
   return remember(shape.smooths, `${smoothFrac}:${rounds.join("/")}`, SMOOTHS_KEPT, () => {
     const t0 = performance.now();

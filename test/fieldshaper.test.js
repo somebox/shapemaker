@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { runPipeline, hullSkeletonForBase, scaleSkeleton } from "../src/pipeline.js";
 import { selfIntersections } from "../src/geom/crossings.js";
-import { fieldSkins, fieldWall } from "../src/solid/fieldshaper.js";
+import { clearFieldCache, fieldSkins, fieldWall } from "../src/solid/fieldshaper.js";
 import { faceFrames } from "../src/faceframe.js";
 import { PRINTABLE_BORDER_MM } from "../src/limits.js";
 import { limitsForState } from "../src/compile.js";
@@ -102,6 +102,17 @@ describe("field shaper", () => {
     // At Smooth 0 an Even wall keeps its own ceiling (12.7 mm, not 37.8).
     const even = limitsForState({ ...base, soften: 0, wallMode: "even" }).wallMmMax;
     assert.ok(even < 0.5 * limitsForState({ ...base, soften: 0, wallMode: "scaled" }).wallMmMax, `${even}`);
+  });
+
+  it("keeps a field for the solid it was made of, not another with the same fingerprint", () => {
+    // Two tetrahedra whose 32-bit fingerprints are the same: the second
+    // took the first's field, and came out its size (149.57, not 185.00).
+    const tetra = (s) => ({ positions: Float64Array.from([s, s, s, s, -s, -s, -s, s, -s, -s, -s, s]), faces: [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]] });
+    clearFieldCache();
+    for (const s of [86.35628638975322, 106.80941708106548, 86.35628638975322]) {
+      const { outer } = fieldSkins(tetra(s), 0.3);
+      assert.ok(Math.abs(outer.rMax - s * Math.sqrt(3)) < 1e-9, `${s}: ${outer.rMax}`);
+    }
   });
 
   it("keeps a plane a plane and a ball within its samples", () => {
