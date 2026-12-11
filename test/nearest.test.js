@@ -106,7 +106,10 @@ describe("the gap between two skins' edges", () => {
 
   it("measures segments that cross, are parallel or are points", () => {
     const X = [0, 0, 0, 1, 0, 0, 0.5, -1, 1, 0.5, 1, 1, 0, 2, 0, 1, 2, 0, 3, 0, 0, 3, 0, 0];
-    assert.equal(segmentGap2(X, 0, 3, 6, 9), 1);
+    const on = [0, 0, 0], other = [0, 0, 0, 0];
+    assert.equal(segmentGap2(X, 0, 3, 6, 9, on, other), 1);
+    // Halfway along both: (0.5, 0, 0) on the first, (0.5, 0, 1) on the second.
+    assert.deepEqual([on, other], [[0.5, 0, 0], [0.5, 0, 1, 0.5]]);
     assert.equal(segmentGap2(X, 0, 3, 12, 15), 4);
     assert.equal(segmentGap2(X, 18, 21, 0, 3), 4);
     assert.equal(segmentGap2(X, 18, 21, 18, 21), 0);

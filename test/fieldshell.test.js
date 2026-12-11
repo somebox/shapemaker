@@ -131,7 +131,7 @@ describe("field shell on the samples", () => {
     assert.ok(field.info.borderMm.min < plain.info.borderMm.min);
   });
 
-  it("measures its wall between the skins' triangles and mends it, by no more than half a wall", () => {
+  it("measures its wall between the skins' triangles and mends it, by no more than three quarters of a wall", () => {
     const stella = firstStellationT(hullSkeletonForBase("octahedron", {}));
     for (const [base, extra] of [["octahedron", { spike: stella }], ["cube", { spike: 0.35 }]]) {
       for (const soften of [10, 25]) {
@@ -139,11 +139,12 @@ describe("field shell on the samples", () => {
         const held = solid.info.field.wallHeld;
         assert.ok(held.measured > 0 && held.moved > 0);
         // Under a sharp valley at low Smooth the wall can stay a little
-        // short, never by much: least between an edge of each skin, which
-        // the mends (of points) do not reach (0.925 of it on the stellated
-        // octahedron at Smooth 25).
-        assert.ok(held.min > 0.9 * DEFAULT_STATE.wallMm, `${base} ${soften}: ${held.min}`);
-        // No inner point is more than half a wall under the field's inner skin on its ray.
+        // short, never by much (0.958 of it on the dimpled cube at Smooth
+        // 25). The stellated octahedron's is least between an edge of each
+        // skin, an inner ridge over an outer valley: 0.968 at Smooth 25,
+        // 0.925 while only points were mended.
+        assert.ok(held.min > 0.95 * DEFAULT_STATE.wallMm, `${base} ${soften}: ${held.min}`);
+        // No inner point is more than three quarters of a wall under the field's inner skin on its ray.
         const sk = scaleSkeleton(hullSkeletonForBase(base, extra), 50);
         const inner = fieldWall(fieldSkins(sk, soften / 100, refineRounds(4)), DEFAULT_STATE.wallMm).skin;
         const Q = solid.mesh.positions64, P = Q.length / 6;
@@ -152,7 +153,7 @@ describe("field shell on the samples", () => {
           const l = Math.hypot(Q[i * 3], Q[i * 3 + 1], Q[i * 3 + 2]);
           deepest = Math.max(deepest, inner.exit(Q[i * 3] / l, Q[i * 3 + 1] / l, Q[i * 3 + 2] / l) - l);
         }
-        assert.ok(deepest <= 0.5 * DEFAULT_STATE.wallMm + 1e-9, `${base} ${soften}: ${deepest}`);
+        assert.ok(deepest <= 0.75 * DEFAULT_STATE.wallMm + 1e-9, `${base} ${soften}: ${deepest}`);
       }
     }
   });

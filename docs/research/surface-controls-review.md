@@ -1284,16 +1284,28 @@ near the inner skin's flat triangles where they cut across that corner.
   the closest place. Twice more for those that moved;
 - then every vertex of the outer skin against the inner skin's triangles:
   one nearer than the wall takes the three corners of the nearest inner
-  triangle deeper along their rays, the same way.
+  triangle deeper along their rays, the same way;
+- then every edge of the inner skin that folds out (a ridge) against the
+  outer skin's edges that fold in (valleys), from a grid: where a ridge
+  passes a valley nearer than the wall, the skins are nearest inside an
+  edge of each, which neither measure above sees, and the ridge's two ends
+  go deeper, the one nearer the place by all of what is missing (over how
+  squarely its ray meets the way), the other by at least half. Only these
+  edges can hold a nearest place: a ball under the outer skin cannot touch
+  the fold of a ridge, nor a ball over the inner skin the fold of a
+  valley. Twice more for those that moved.
 
 Along its own ray an inner point stays a point of a star-shaped skin
 under the outer one, so nothing can cross.
 
 Only points where either skin bends (a normal more than 8° from a
 neighbour's) are measured: elsewhere the skins are near parallel and the
-field's wall holds as it is. No inner point moves deeper than half a wall
-in all: without that cap, corrections at a valley added up to walls of
-11 to 13 mm. The shell reports what it measured and moved
+field's wall holds as it is. No inner point moves deeper than three
+quarters of a wall in all: without a cap, corrections at a valley added
+up to walls of 11 to 13 mm. (Half a wall, as first set, left the edges'
+mends short: 0.853 of a 0.12 mm wall on the stellated octahedron at
+Smooth 25, against 0.951 with three quarters; a whole wall gains no more
+than 0.006 of it on 48 builds.) The shell reports what it measured and moved
 (`info.field.wallHeld`).
 
 Then every point of both skins is measured once more, as built, against
@@ -1303,11 +1315,14 @@ skin's edges (`leastEdgeGap`: where a ridge passes a groove the skins are
 nearest between two edges, not at a point): that least is the wall the
 shell reports (`info.wall.min`), not the samples' before they were mended
 and the shell scaled back (`info.field.sampleWall`). On 48 builds it
-equals the bench's own measure of the mesh; the samples' had it from
-13 % thick (0.400 for 0.355 mm) to 9 % thin (1.035 for 1.135 mm). The
-mends move points, so a gap between edges can stay under the wall: 0.925
-of it on the stellated octahedron at Smooth 25 (1.295 mm for 1.4), and
-down to 0.75 of a 0.12 mm wall. The openings and borders are measured as built
+equals the bench's own measure of the mesh, to 0.0006 mm; the samples'
+had it from
+13 % thick (0.400 for 0.355 mm) to 9 % thin (1.035 for 1.135 mm). With
+the edges mended, the stellated octahedron at Smooth 25 holds 0.968 of
+the wall (1.355 mm for 1.4; 0.925 when only points were mended, and down
+to 0.75 of a 0.12 mm wall). On 48 builds of the probe the least is 0.876
+of a 0.12 mm wall, on the spiked icosahedron at Smooth 25: 0.880 with
+points only, and more room for the mends does not raise it. The openings and borders are measured as built
 too: scaled back with the shell, and along the rim's straight sides,
 which pass up to 29 % nearer the middle than its points on a spike's
 face. An opening the scale back brings under the floor is laid out
@@ -1564,15 +1579,16 @@ fault on either.
 | Median at Smooth 15 / 40 / 80 | 50 / 48 / 35 ms | 172 / 155 / 143 ms |
 | Triangles, median at Smooth 40 | 62,000 | 30,000 |
 | Reach / (Size/2): least / median | 0.47 / 0.92 | 0.995 / 1.000 |
-| Wall least / asked (sample layout, 54 hollow builds) | – | worst 0.953 |
+| Wall least / asked (sample layout, 54 hollow builds) | – | worst 0.965 |
 | Fold p99: median / p95 / worst | – | 4.8° / 17.1° / 24.1° |
 
 Times are cold builds (every cache cleared, so the field is built from
 scratch each time; moving the slider reuses it, section 14) with six at
 once. The slowest are the dimpled icosidodecahedron (0.97 s) and the
-spiked icosahedron (0.71 s) at 15 %, as on the bench. The thinnest walls
-are 4.7 % under at the spiked icosahedron's tips and the stella's
-valleys, within what was accepted in 13.4. Four builds come short of
+spiked icosahedron (0.71 s) at 15 %, as on the bench. The thinnest wall
+is 3.5 % under, at the stella's valleys at 15 %, within what was accepted
+in 13.4 (4.7 % at the spiked icosahedron's tips at 40 % until the edges
+were mended, 13.3). Four builds come short of
 Size by 0.01 to 0.26 mm, where an opening takes the widest place (the
 truncated cube at 40 %). Three use Rounding, so the ring layout.
 

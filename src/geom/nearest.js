@@ -128,23 +128,22 @@ export function rimFromAxis(pts, axis) {
   return least;
 }
 
-/** v held to 0…1. */
-const unit = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-
 /**
- * Squared distance between segments ab and cd (offsets into X), and the
- * nearest place on ab into `out` (Ericson 5.1.9). Where the two are
- * parallel the place is one of the ends', which a point-to-triangle measure
- * finds as well.
+ * Squared distance between segments ab and cd (offsets into X), the
+ * nearest place on ab into `out` and on cd into `out2` (Ericson 5.1.9), and
+ * how far along cd that is into `out2[3]`. Where the two are parallel the
+ * place is one of the ends', which a point-to-triangle measure finds as
+ * well.
  * @param {ArrayLike<number>} X
  * @param {number} a
  * @param {number} b
  * @param {number} c
  * @param {number} d
  * @param {number[]|Float64Array} [out]
+ * @param {number[]|Float64Array} [out2]
  * @returns {number}
  */
-export function segmentGap2(X, a, b, c, d, out) {
+export function segmentGap2(X, a, b, c, d, out, out2) {
   const d1x = X[b] - X[a], d1y = X[b + 1] - X[a + 1], d1z = X[b + 2] - X[a + 2];
   const d2x = X[d] - X[c], d2y = X[d + 1] - X[c + 1], d2z = X[d + 2] - X[c + 2];
   const rx = X[a] - X[c], ry = X[a + 1] - X[c + 1], rz = X[a + 2] - X[c + 2];
@@ -155,23 +154,24 @@ export function segmentGap2(X, a, b, c, d, out) {
   if (!(A > 0) && !(E > 0)) {
     s = t = 0;
   } else if (!(A > 0)) {
-    t = unit(F / E);
+    t = Math.min(1, Math.max(0, F / E));
   } else {
     const C = d1x * rx + d1y * ry + d1z * rz;
     if (!(E > 0)) {
-      s = unit(-C / A);
+      s = Math.min(1, Math.max(0, -C / A));
     } else {
       const Bd = d1x * d2x + d1y * d2y + d1z * d2z;
       const den = A * E - Bd * Bd;
-      s = den > 0 ? unit((Bd * F - C * E) / den) : 0;
+      s = den > 0 ? Math.min(1, Math.max(0, (Bd * F - C * E) / den)) : 0;
       t = (Bd * s + F) / E;
-      if (t < 0) { t = 0; s = unit(-C / A); }
-      else if (t > 1) { t = 1; s = unit((Bd - C) / A); }
+      if (t < 0) { t = 0; s = Math.min(1, Math.max(0, -C / A)); }
+      else if (t > 1) { t = 1; s = Math.min(1, Math.max(0, (Bd - C) / A)); }
     }
   }
   const px = X[a] + d1x * s, py = X[a + 1] + d1y * s, pz = X[a + 2] + d1z * s;
   const qx = X[c] + d2x * t, qy = X[c + 1] + d2y * t, qz = X[c + 2] + d2z * t;
   if (out) { out[0] = px; out[1] = py; out[2] = pz; }
+  if (out2) { out2[0] = qx; out2[1] = qy; out2[2] = qz; out2[3] = t; }
   return (px - qx) ** 2 + (py - qy) ** 2 + (pz - qz) ** 2;
 }
 

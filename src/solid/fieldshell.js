@@ -29,7 +29,7 @@
  */
 
 import { triangulation } from "../geom/cdt.js";
-import { closestOnTriangle, leastEdgeGap, rimFromAxis } from "../geom/nearest.js";
+import { closestOnTriangle, leastEdgeGap, rimFromAxis, segmentGap2 } from "../geom/nearest.js";
 import { PairMap } from "./field.js";
 import { edgeList } from "../skeleton.js";
 
@@ -869,7 +869,7 @@ export function leastWall(positions, indices, skin, reach) {
 /** A sample of the inner skin left under the wall moves to this share over it. */
 const WALL_OVER = 0.005;
 /** No inner point moves deeper than this share of the wall in all (the field's inner skin holds the wall at its samples; this only mends what lies between). */
-const WALL_MEND_MOST = 0.5;
+const WALL_MEND_MOST = 0.75;
 /** Only where a skin's normals turn by more than this (degrees) from a point to its neighbours is the wall measured there. */
 const WALL_BEND_DEG = 8;
 
@@ -884,6 +884,9 @@ const WALL_BEND_DEG = 8;
  * the outer skin), and one under the wall moves along its ray, in place,
  * until it is not: by what is missing, divided by how squarely the ray
  * meets the way to the closest place; then once more for those that moved.
+ * The same the other way, from the outer skin's points to the inner one's
+ * triangles; and between edges, where a ridge of the inner skin passes a
+ * valley of the outer one (the only edges that can hold a nearest place).
  * Only points where either skin bends are mended (WALL_BEND_DEG), and no
  * inner point moves deeper than WALL_MEND_MOST of the wall in all. Along
  * its own ray an inner point stays a point of a star-shaped skin under the
@@ -897,6 +900,7 @@ const WALL_BEND_DEG = 8;
  * @param {number} wallMm
  * @returns {{ min: number, moved: number, measured: number }}  the least wall
  *   of the finished skins, from a point of either to the other's triangles
+ *   and between their edges
  *   (exact where it is under the wall: the search reaches no further); how
  *   many points moved; how many were mended. Exported for tests.
  */
@@ -1065,6 +1069,146 @@ export function holdWall(positions, P, tris, wallMm) {
       next.push(i);
     }
     which = next;
+  }
+  // And between edges: where an inner edge passes an outer one nearer than
+  // the wall (a ridge across a groove), the nearest places are inside both
+  // edges, which neither pass above measures. The inner edge's ends go
+  // deeper along their rays: by what is missing, over how squarely they
+  // meet the way between the two places at the inner one. Two skins are
+  // nearest inside an edge of each only where the outer skin folds in (a
+  // valley: a ball under it cannot touch the fold of a ridge) and the
+  // inner one folds out (a ridge), so only those edges are looked at: ones
+  // with an end where a skin bends, as above, the outer ones in a grid of
+  // cells as long as most of them, and at least a wall wide.
+  {
+    // Per half-edge: 1 where the outer skin folds in there, 2 where the
+    // inner one folds out (either, at the edge of a skin).
+    const fold = new Uint8Array(3 * T);
+    for (let k = 0; k < 3 * T; k++) {
+      const u = adj[k], t = Math.floor(k / 3);
+      if (u >= 0 && u < t) continue;
+      const a = tris[k], b = tris[t * 3 + ((k + 1) % 3)];
+      if (!bends[a] && !bends[b]) continue;
+      if (u < 0) { fold[k] = 3; continue; }
+      const c = tris[t * 3 + ((k + 2) % 3)];
+      let d = tris[u * 3];
+      if (d === a || d === b) d = tris[u * 3 + 1];
+      if (d === a || d === b) d = tris[u * 3 + 2];
+      for (const off of [0, P]) {
+        const A = (off + a) * 3, B = (off + b) * 3, C = (off + c) * 3, D = (off + d) * 3;
+        const ux = positions[B] - positions[A], uy = positions[B + 1] - positions[A + 1], uz = positions[B + 2] - positions[A + 2];
+        const vx = positions[C] - positions[A], vy = positions[C + 1] - positions[A + 1], vz = positions[C + 2] - positions[A + 2];
+        const up = (uy * vz - uz * vy) * (positions[D] - positions[A]) + (uz * vx - ux * vz) * (positions[D + 1] - positions[A + 1]) + (ux * vy - uy * vx) * (positions[D + 2] - positions[A + 2]);
+        if (off === 0 ? up > 0 : up < 0) fold[k] |= off === 0 ? 1 : 2;
+      }
+    }
+    let E = 0, Q = 0;
+    for (let k = 0; k < 3 * T; k++) {
+      if (fold[k] & 1) E++;
+      if (fold[k] & 2) Q++;
+    }
+    /** The outer edges that fold in: their ends (outer point offsets) and boxes. */
+    const ends = new Int32Array(2 * E), box = new Float64Array(6 * E), lengths = new Float64Array(E);
+    /** The inner edges that fold out: their ends (outer point offsets). */
+    const inner = new Int32Array(2 * Q);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let k = 0, e = 0, q = 0; k < 3 * T; k++) {
+      const t = Math.floor(k / 3);
+      const a = tris[k], b = tris[t * 3 + ((k + 1) % 3)];
+      if (fold[k] & 2) { inner[2 * q] = a * 3; inner[2 * q + 1] = b * 3; q++; }
+      if (!(fold[k] & 1)) continue;
+      ends[2 * e] = a * 3; ends[2 * e + 1] = b * 3;
+      for (let c = 0; c < 3; c++) {
+        const x = positions[a * 3 + c], y = positions[b * 3 + c];
+        box[6 * e + c] = x < y ? x : y;
+        box[6 * e + 3 + c] = x < y ? y : x;
+        if (box[6 * e + c] < lo[c]) lo[c] = box[6 * e + c];
+        if (box[6 * e + 3 + c] > hi[c]) hi[c] = box[6 * e + 3 + c];
+      }
+      lengths[e] = Math.hypot(positions[b * 3] - positions[a * 3], positions[b * 3 + 1] - positions[a * 3 + 1], positions[b * 3 + 2] - positions[a * 3 + 2]);
+      e++;
+    }
+    if (E && Q) {
+      lengths.sort();
+      const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+      const cell = Math.max(wallMm, lengths[Math.floor(0.9 * (E - 1))], span / 128);
+      const nx = Math.floor((hi[0] - lo[0]) / cell) + 1, ny = Math.floor((hi[1] - lo[1]) / cell) + 1, nz = Math.floor((hi[2] - lo[2]) / cell) + 1;
+      const at3 = (x, c, n) => {
+        const i = Math.floor((x - lo[c]) / cell);
+        return i < 0 ? 0 : i >= n ? n - 1 : i;
+      };
+      const start = new Int32Array(nx * ny * nz + 1);
+      const eachCell = (f, fn) => {
+        const o = 6 * f;
+        for (let i = at3(box[o], 0, nx); i <= at3(box[o + 3], 0, nx); i++) {
+          for (let j = at3(box[o + 1], 1, ny); j <= at3(box[o + 4], 1, ny); j++) {
+            for (let k = at3(box[o + 2], 2, nz); k <= at3(box[o + 5], 2, nz); k++) fn((i * ny + j) * nz + k);
+          }
+        }
+      };
+      for (let f = 0; f < E; f++) eachCell(f, (c) => start[c + 1]++);
+      for (let c = 0; c < nx * ny * nz; c++) start[c + 1] += start[c];
+      const list = new Int32Array(start[nx * ny * nz]);
+      const put = start.slice(0, nx * ny * nz);
+      for (let f = 0; f < E; f++) eachCell(f, (c) => { list[put[c]++] = f; });
+      const seenEdge = new Int32Array(E).fill(-1);
+      const onOuter = [0, 0, 0], onInner = [0, 0, 0, 0];
+      const w2 = wallMm * wallMm;
+      let which = new Int32Array(Q);
+      for (let e = 0; e < Q; e++) which[e] = e;
+      let mark = 0;
+      for (let pass = 0; pass < 3 && which.length; pass++) {
+        const next = [];
+        for (const e of which) {
+          mark++;
+          const a = 3 * P + inner[2 * e], b = 3 * P + inner[2 * e + 1];
+          const bl = [0, 0, 0], bh = [0, 0, 0];
+          for (let c = 0; c < 3; c++) {
+            const x = positions[a + c], y = positions[b + c];
+            bl[c] = x < y ? x : y;
+            bh[c] = x < y ? y : x;
+          }
+          let best = w2, ox = 0, oy = 0, oz = 0, ix = 0, iy = 0, iz = 0, along = 0;
+          const i0 = at3(bl[0] - wallMm, 0, nx), i1 = at3(bh[0] + wallMm, 0, nx);
+          const j0 = at3(bl[1] - wallMm, 1, ny), j1 = at3(bh[1] + wallMm, 1, ny);
+          const k0 = at3(bl[2] - wallMm, 2, nz), k1 = at3(bh[2] + wallMm, 2, nz);
+          for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+            const row = (i * ny + j) * nz;
+            for (let c = row + k0; c <= row + k1; c++) {
+              for (let m = start[c]; m < start[c + 1]; m++) {
+                const f = list[m];
+                if (seenEdge[f] === mark) continue;
+                seenEdge[f] = mark;
+                const o = 6 * f;
+                const dx = Math.max(box[o] - bh[0], 0, bl[0] - box[o + 3]);
+                const dy = Math.max(box[o + 1] - bh[1], 0, bl[1] - box[o + 4]);
+                const dz = Math.max(box[o + 2] - bh[2], 0, bl[2] - box[o + 5]);
+                if (dx * dx + dy * dy + dz * dz >= best) continue;
+                const d2 = segmentGap2(positions, ends[2 * f], ends[2 * f + 1], a, b, onOuter, onInner);
+                if (d2 < best) {
+                  best = d2;
+                  ox = onOuter[0]; oy = onOuter[1]; oz = onOuter[2];
+                  ix = onInner[0]; iy = onInner[1]; iz = onInner[2];
+                  along = onInner[3];
+                }
+              }
+            }
+          }
+          if (pass === 2 || !(best < w2)) continue;
+          const d = Math.sqrt(best);
+          // The way from the outer place down to the inner one, against the inner place's ray.
+          const l = Math.hypot(ix, iy, iz) || 1;
+          const down = -((ix - ox) * ix + (iy - oy) * iy + (iz - oz) * iz) / ((d || 1) * l);
+          const by = ((1 + WALL_OVER) * wallMm - d) / Math.max(0.5, down);
+          // (The end nearer the place takes the most of it; both at least half.)
+          deeper(inner[2 * e] / 3, by * Math.min(1, 1.5 - along));
+          deeper(inner[2 * e + 1] / 3, by * Math.min(1, 0.5 + along));
+          moved++;
+          next.push(e);
+        }
+        which = next;
+      }
+    }
   }
   // The wall as built, from every point of each skin to the other: by a
   // grid where it is under the wall (the walk above can miss a flank
