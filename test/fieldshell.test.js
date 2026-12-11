@@ -168,10 +168,23 @@ describe("field shell on the samples", () => {
     for (const f of run.solid.info.faceMetrics) {
       if (f.closed) continue;
       const w = widths.get(f.faceIndex);
-      // Never wider than built; a little narrower where a rim point is a
-      // sample, read off the skin a hair apart.
-      assert.ok(f.openingMinDiameterMm <= w * (1 + 1e-9) && f.openingMinDiameterMm > 0.98 * w, `face ${f.faceIndex}: ${f.openingMinDiameterMm} reported, ${w} built`);
+      assert.ok(Math.abs(f.openingMinDiameterMm - w) <= 1e-9 * w, `face ${f.faceIndex}: ${f.openingMinDiameterMm} reported, ${w} built`);
     }
+  });
+
+  it("measures each opening after the refinement has put points into its rim", () => {
+    // A rim point the refinement adds is read on the skin, off the straight
+    // side it splits: here nearer the middle. Measured before it, the
+    // narrowest opening read 2.365 mm, and is 2.355 as built.
+    const run = runPipeline({ ...DEFAULT_STATE, edgeDiv: 4, smoothEngine: "field", base: "tetrahedron", spike: 2, soften: 25, circumdiameterMm: 20, borderFraction: 0.3, borderMm: null });
+    const widths = meshOpenings(run);
+    const open = run.solid.info.faceMetrics.filter((f) => !f.closed);
+    assert.ok(open.length > 0);
+    for (const f of open) {
+      const w = widths.get(f.faceIndex);
+      assert.ok(Math.abs(f.openingMinDiameterMm - w) <= 1e-9 * w, `face ${f.faceIndex}: ${f.openingMinDiameterMm} reported, ${w} built`);
+    }
+    assert.ok(Math.abs(run.solid.info.openingMinDiameterMm - 2.355) < 1e-3, `${run.solid.info.openingMinDiameterMm}`);
   });
 
   it("closes an opening that the scale back brings under the floor", () => {

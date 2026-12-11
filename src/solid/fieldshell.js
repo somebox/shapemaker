@@ -70,6 +70,36 @@ const pairOf = (a, b) => (a < b ? a * PAIR + b : b * PAIR + a);
 const cellOf = (i, j, k = 0) => ((i + 32768) * 65536 + (j + 32768)) * 65536 + (k + 32768);
 
 /**
+ * An opening's rim as the field puts it (points on the outer skin) against
+ * its face's outline there: its width across the line through the centre
+ * and `origin` (twice the least distance of the rim from that line, along
+ * its straight sides between its points as well as at them), and the least
+ * and most distance from a rim point to the outline (its border).
+ * @param {number[][]} rim
+ * @param {number[][]} edge
+ * @param {number[]} origin
+ */
+function rimMeasures(rim, edge, origin) {
+  const cl = Math.hypot(origin[0], origin[1], origin[2]);
+  const across = 2 * rimFromAxis(rim, [origin[0] / cl, origin[1] / cl, origin[2] / cl]);
+  let lo = Infinity, hi = 0;
+  for (const q of rim) {
+    let near = Infinity;
+    for (let k = 0; k < edge.length; k++) {
+      const a = edge[k], b = edge[(k + 1) % edge.length];
+      const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+      const apx = q[0] - a[0], apy = q[1] - a[1], apz = q[2] - a[2];
+      const ll = abx * abx + aby * aby + abz * abz;
+      const u = ll > 0 ? Math.max(0, Math.min(1, (abx * apx + aby * apy + abz * apz) / ll)) : 0;
+      near = Math.min(near, Math.hypot(apx - u * abx, apy - u * aby, apz - u * abz));
+    }
+    lo = Math.min(lo, near);
+    hi = Math.max(hi, near);
+  }
+  return { across, lo, hi };
+}
+
+/**
  * @param {{ positions: ArrayLike<number>, faces: number[][] }} skeleton  the faces the shell is laid out on (mm)
  * @param {{ origin: number[], u: number[], w: number[], normal: number[], inradius: number, edgeDistMin: number }[]} frames  theirs
  * @param {ReturnType<import("./fieldshaper.js").fieldShaper>} shaper
@@ -351,26 +381,9 @@ function layOut(skeleton, frames, shaper, opts, shut) {
     // line through the centre and the face's middle, and its border.
     let borderMinMm = null, borderMaxMm = null, openingMinDiameterMm = 0;
     if (outline2) {
-      const cl = Math.hypot(ox, oy, oz);
-      const ax = ox / cl, ay = oy / cl, az = oz / cl;
       const edge = boundary.map((v) => shaper.outerPoint([plain[v * 3], plain[v * 3 + 1], plain[v * 3 + 2]]));
       const rim = outline2.map(([x, y]) => shaper.outerPoint(to3(x, y)));
-      // Along the rim's straight sides between its points as well as at them.
-      const across = 2 * rimFromAxis(rim, [ax, ay, az]);
-      let lo = Infinity, hi = 0;
-      for (const q of rim) {
-        let near = Infinity;
-        for (let k = 0; k < edge.length; k++) {
-          const a = edge[k], b = edge[(k + 1) % edge.length];
-          const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
-          const apx = q[0] - a[0], apy = q[1] - a[1], apz = q[2] - a[2];
-          const ll = abx * abx + aby * aby + abz * abz;
-          const u = ll > 0 ? Math.max(0, Math.min(1, (abx * apx + aby * apy + abz * apz) / ll)) : 0;
-          near = Math.min(near, Math.hypot(apx - u * abx, apy - u * aby, apz - u * abz));
-        }
-        lo = Math.min(lo, near);
-        hi = Math.max(hi, near);
-      }
+      const { across, lo, hi } = rimMeasures(rim, edge, frame.origin);
       if (across < openingMinMm) {
         // Too small to print as the field puts it: closed.
         outline2 = null;
@@ -652,6 +665,21 @@ function layOut(skeleton, frames, shaper, opts, shut) {
       const ri = shaper.inner.exit(dx, dy, dz, near[i]);
       positions[(P + i) * 3] = dx * ri; positions[(P + i) * 3 + 1] = dy * ri; positions[(P + i) * 3 + 2] = dz * ri;
     }
+  }
+  // The openings once more, as built: the refinement above can put points
+  // into a rim and a face's outline, read on the skin between the points
+  // measured first, and a rim point read there can lie nearer the middle
+  // than the straight side it split. (Before the scale back, as the first
+  // measure: `fieldShell` scales them with the shell, and closes what is
+  // then under the floor.)
+  const at = (id) => [positions[id * 3], positions[id * 3 + 1], positions[id * 3 + 2]];
+  for (let fi = 0; fi < outlines.length; fi++) {
+    if (!outlines[fi]) continue;
+    const { across, lo, hi } = rimMeasures(outlines[fi].map(at), boundaryOf(fi).map(at), frames[fi].origin);
+    const f = faceMetrics[fi];
+    f.openingMinDiameterMm = across;
+    f.borderMinMm = lo;
+    f.borderMaxMm = hi;
   }
   // Decision 3: the largest radius is the solid's. Read between samples
   // near a sharp tip, the skin can rise a little over its largest sample
