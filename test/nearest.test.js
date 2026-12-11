@@ -3,7 +3,10 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { closestOnTriangle, rimFromAxis } from "../src/geom/nearest.js";
+import { closestOnTriangle, leastEdgeGap, rimFromAxis, segmentGap2 } from "../src/geom/nearest.js";
+import { leastWall } from "../src/solid/fieldshell.js";
+import { wallUnder } from "../scripts/lib/sweep.mjs";
+import { wallOf } from "../scripts/lib/shell-bench.mjs";
 
 const distance = (p, X) => {
   const q = [0, 0, 0];
@@ -51,5 +54,61 @@ describe("rim from an axis", () => {
     // Along the axis it does not count: the rim is seen down the axis.
     const tilted = [[2, 0, 5], [0, 2, -5], [-2, 0, 5], [0, -2, -5]];
     assert.ok(Math.abs(rimFromAxis(tilted, [0, 0, 1]) - Math.SQRT2) < 1e-15);
+  });
+});
+
+describe("the gap between two skins' edges", () => {
+  // A triangle's edge along x, and another's along z 0.3 mm over it: no
+  // corner of either is nearer the other than 2 mm.
+  const P = [-2, 0, 0, 2, 0, 0, 0, -2, 0, 0, 0.3, -2, 0, 0.3, 2, 0, 2, 0];
+  const I = [0, 1, 2, 3, 4, 5];
+
+  it("is found where an edge passes another, by each wall measure", () => {
+    const near = (x, want) => assert.ok(Math.abs(x - want) < 1e-12, `${x}`);
+    near(leastEdgeGap(P, I, [0, 1], 5), 0.3);
+    near(leastWall(P, I, [0, 0, 0, 1, 1, 1], 5), 0.3);
+    const mesh = { positions64: Float64Array.from(P), indices: Uint32Array.from(I) };
+    const tk = Uint8Array.from([0, 1]), vk = Uint8Array.from([0, 0, 0, 1, 1, 1]);
+    near(wallUnder(mesh, tk, vk, 5).min, 0.3);
+    const bench = wallOf(mesh, tk, vk, 5);
+    near(bench.min, 0.3);
+    assert.deepEqual(bench.at.map((x) => Math.round(x * 1e12) / 1e12), [0, 0, 0]);
+    // Out of reach, or on one skin only: none.
+    assert.equal(leastEdgeGap(P, I, [0, 1], 0.25), Infinity);
+    assert.equal(leastEdgeGap(P, I, [0, 2], 5), Infinity);
+  });
+
+  it("is the least over every pair of edges", () => {
+    // Random triangles on two skins against every pair of their edges.
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 20 - 10;
+    for (let trial = 0; trial < 20; trial++) {
+      const n = 30, Q = [], J = [], skin = [];
+      for (let t = 0; t < n; t++) {
+        const [cx, cy, cz] = [rand(), rand(), rand()];
+        for (let q = 0; q < 3; q++) Q.push(cx + rand() / 5, cy + rand() / 5, cz + rand() / 5);
+        J.push(3 * t, 3 * t + 1, 3 * t + 2);
+        skin.push(t % 2);
+      }
+      let want = Infinity;
+      for (let a = 0; a < n; a += 2) for (let b = 1; b < n; b += 2) {
+        for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) {
+          const d = Math.sqrt(segmentGap2(Q, (3 * a + p) * 3, (3 * a + (p + 1) % 3) * 3, (3 * b + q) * 3, (3 * b + (q + 1) % 3) * 3));
+          want = Math.min(want, d);
+        }
+      }
+      const reach = 3;
+      const got = leastEdgeGap(Q, J, skin, reach);
+      if (want < reach) assert.ok(Math.abs(got - want) < 1e-12, `trial ${trial}: ${got} vs ${want}`);
+      else assert.equal(got, Infinity, `trial ${trial}`);
+    }
+  });
+
+  it("measures segments that cross, are parallel or are points", () => {
+    const X = [0, 0, 0, 1, 0, 0, 0.5, -1, 1, 0.5, 1, 1, 0, 2, 0, 1, 2, 0, 3, 0, 0, 3, 0, 0];
+    assert.equal(segmentGap2(X, 0, 3, 6, 9), 1);
+    assert.equal(segmentGap2(X, 0, 3, 12, 15), 4);
+    assert.equal(segmentGap2(X, 18, 21, 0, 3), 4);
+    assert.equal(segmentGap2(X, 18, 21, 18, 21), 0);
   });
 });

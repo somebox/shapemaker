@@ -29,7 +29,7 @@
  */
 
 import { triangulation } from "../geom/cdt.js";
-import { closestOnTriangle, rimFromAxis } from "../geom/nearest.js";
+import { closestOnTriangle, leastEdgeGap, rimFromAxis } from "../geom/nearest.js";
 import { PairMap } from "./field.js";
 import { edgeList } from "../skeleton.js";
 
@@ -706,8 +706,10 @@ function layOut(skeleton, frames, shaper, opts, shut) {
 }
 
 /**
- * The least distance under `reach` from a point of either skin to the
- * other skin's triangles; Infinity if none comes that near. `skin` names
+ * The least distance under `reach` between the two skins' triangles:
+ * from a point of either skin to the other skin's triangles, and between
+ * an edge of each (`leastEdgeGap`: a ridge across a groove is nearest
+ * there, not at a corner); Infinity if none comes that near. `skin` names
  * each point's skin (0 outer, 1 inner, anything else neither: a point
  * inside the wall, of a rim or its rounding). A triangle is on a skin when
  * all its corners are, and a point is measured where it is on a triangle of
@@ -729,6 +731,8 @@ export function leastWall(positions, indices, skin, reach) {
   // Each triangle's skin (2: on neither) and box; the cell, from the boxes' sizes.
   const triSkin = new Uint8Array(T);
   const onOwn = new Uint8Array(skin.length);
+  /** Each measured point's distance to the other skin (`reach` where none is nearer). */
+  const near = new Float64Array(skin.length).fill(reach);
   const box = new Float64Array(T * 6);
   const sizes = [];
   let extent = 0;
@@ -813,17 +817,24 @@ export function leastWall(positions, indices, skin, reach) {
       }
       for (const v of points) {
         const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+        let own = reach * reach;
         for (let m = 0; m < n; m++) {
           const t = cand[m], o = t * 6;
           const dx = Math.max(box[o] - x, 0, x - box[o + 3]), dy = Math.max(box[o + 1] - y, 0, y - box[o + 4]), dz = Math.max(box[o + 2] - z, 0, z - box[o + 5]);
-          if (dx * dx + dy * dy + dz * dz >= best) continue;
+          if (dx * dx + dy * dy + dz * dz >= own) continue;
           closestOnTriangle(x, y, z, positions, indices[t * 3] * 3, indices[t * 3 + 1] * 3, indices[t * 3 + 2] * 3, q);
           const d2 = (q[0] - x) ** 2 + (q[1] - y) ** 2 + (q[2] - z) ** 2;
-          if (d2 < best) best = d2;
+          if (d2 < own) own = d2;
         }
+        near[v] = Math.sqrt(own);
+        if (own < best) best = own;
       }
     }
   }
+  // Between an edge of each, within the least the points found (only a
+  // nearer gap counts), passing over edges each point's own distance
+  // shows too short to come nearer.
+  best = Math.min(best, leastEdgeGap(positions, indices, triSkin, Math.sqrt(best), undefined, near) ** 2);
   return best < reach * reach ? Math.sqrt(best) : Infinity;
 }
 

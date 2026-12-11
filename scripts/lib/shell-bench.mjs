@@ -12,7 +12,7 @@ import { runPipeline, clearPipelineCache } from "../../src/pipeline.js";
 import { DEFAULT_STATE } from "../../src/schema.js";
 import { fieldSkins, fieldWall, clearFieldCache, refineRounds } from "../../src/solid/fieldshaper.js";
 import { selfIntersections } from "../../src/geom/crossings.js";
-import { closestOnTriangle } from "../../src/geom/nearest.js";
+import { closestOnTriangle, leastEdgeGap } from "../../src/geom/nearest.js";
 import { skeletonOf, parentOf } from "./field-bench.mjs";
 
 /** Wall of every bench part (the default). */
@@ -115,7 +115,9 @@ export function dist2Tri(px, py, pz, P, a, b, c) {
  * Returns the least, the 1st percentile, the median and the largest, over
  * both skins' vertices, and where the least is. A vertex counts only on a
  * triangle of its own skin: one on no triangle (a corner of the skeleton
- * on no face) is not the wall, nor one only on a rim.
+ * on no face) is not the wall, nor one only on a rim. The least is between
+ * an edge of each skin too (`leastEdgeGap`), where a ridge passes a groove
+ * nearer than any corner; the other figures are the vertices'.
  */
 export function wallOf(mesh, tk, vk, reach) {
   const P = mesh.positions64, I = mesh.indices;
@@ -149,13 +151,18 @@ export function wallOf(mesh, tk, vk, reach) {
     }
     return Math.sqrt(best);
   };
+  const near = new Float64Array(vk.length).fill(reach);
   for (let i = 0; i < vk.length; i++) {
     if (vk[i] > 1 || !onSkin[i]) continue;
     const d = look(vk[i] === 0 ? gI : gO, i);
     if (!Number.isFinite(d)) continue;
+    near[i] = Math.min(d, reach);
     all.push(d);
     if (d < least) { least = d; at = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]; }
   }
+  const edgeAt = [0, 0, 0];
+  const gap = leastEdgeGap(P, I, tk, reach, edgeAt, near);
+  if (gap < least) { least = gap; at = edgeAt; }
   all.sort((a, b) => a - b);
   const q = (f) => all[Math.min(all.length - 1, Math.floor(f * all.length))];
   return { min: least, p01: q(0.01), median: q(0.5), max: all[all.length - 1], at };

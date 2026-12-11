@@ -127,3 +127,209 @@ export function rimFromAxis(pts, axis) {
   }
   return least;
 }
+
+/** v held to 0…1. */
+const unit = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * Squared distance between segments ab and cd (offsets into X), and the
+ * nearest place on ab into `out` (Ericson 5.1.9). Where the two are
+ * parallel the place is one of the ends', which a point-to-triangle measure
+ * finds as well.
+ * @param {ArrayLike<number>} X
+ * @param {number} a
+ * @param {number} b
+ * @param {number} c
+ * @param {number} d
+ * @param {number[]|Float64Array} [out]
+ * @returns {number}
+ */
+export function segmentGap2(X, a, b, c, d, out) {
+  const d1x = X[b] - X[a], d1y = X[b + 1] - X[a + 1], d1z = X[b + 2] - X[a + 2];
+  const d2x = X[d] - X[c], d2y = X[d + 1] - X[c + 1], d2z = X[d + 2] - X[c + 2];
+  const rx = X[a] - X[c], ry = X[a + 1] - X[c + 1], rz = X[a + 2] - X[c + 2];
+  const A = d1x * d1x + d1y * d1y + d1z * d1z;
+  const E = d2x * d2x + d2y * d2y + d2z * d2z;
+  const F = d2x * rx + d2y * ry + d2z * rz;
+  let s = 0, t = 0;
+  if (!(A > 0) && !(E > 0)) {
+    s = t = 0;
+  } else if (!(A > 0)) {
+    t = unit(F / E);
+  } else {
+    const C = d1x * rx + d1y * ry + d1z * rz;
+    if (!(E > 0)) {
+      s = unit(-C / A);
+    } else {
+      const Bd = d1x * d2x + d1y * d2y + d1z * d2z;
+      const den = A * E - Bd * Bd;
+      s = den > 0 ? unit((Bd * F - C * E) / den) : 0;
+      t = (Bd * s + F) / E;
+      if (t < 0) { t = 0; s = unit(-C / A); }
+      else if (t > 1) { t = 1; s = unit((Bd - C) / A); }
+    }
+  }
+  const px = X[a] + d1x * s, py = X[a + 1] + d1y * s, pz = X[a + 2] + d1z * s;
+  const qx = X[c] + d2x * t, qy = X[c + 1] + d2y * t, qz = X[c + 2] + d2z * t;
+  if (out) { out[0] = px; out[1] = py; out[2] = pz; }
+  return (px - qx) ** 2 + (py - qy) ** 2 + (pz - qz) ** 2;
+}
+
+/**
+ * The least distance under `reach` between an edge of a triangle on skin 0
+ * and an edge of one on skin 1 (`triSkin` per triangle; anything else is on
+ * neither); Infinity if none comes that near. With the least distance from
+ * the points of each skin to the other's triangles, this is the least
+ * distance between the skins' triangles: two triangles apart are nearest
+ * at a corner of one or between an edge of each (two edges that pass each
+ * other: a ridge across a groove). The nearest place on the skin-0 edge
+ * goes into `at` if given.
+ *
+ * Exact: skin 1's edges are kept in a grid of cells `reach` wide (fewer,
+ * larger cells on a large shape: at most 128 a side), and each of skin 0's
+ * edges, in the grid's order, is measured against those in the cells within
+ * the least gap so far of its box. With `near` (per point, its distance to
+ * the other skin's triangles, or any less), an edge only too short to come
+ * nearer than the gap g looked for is passed over: two edges nearest at a
+ * place inside both are nearest square to both, so a point s·L along an
+ * edge of length L from that place is at most √(g² + (s·L)²) from the
+ * other skin, and an edge can come under g only where L > a(u) + a(v),
+ * a(p) = √(near(p)² − g²). (Nearest at an end of either, the gap is a
+ * point's to the other skin, which `near` already has.)
+ * @param {ArrayLike<number>} positions
+ * @param {ArrayLike<number>} indices
+ * @param {ArrayLike<number>} triSkin
+ * @param {number} reach
+ * @param {number[]} [at]
+ * @param {ArrayLike<number>} [near]
+ * @returns {number}
+ */
+export function leastEdgeGap(positions, indices, triSkin, reach, at, near) {
+  const T = indices.length / 3;
+  const N = positions.length / 3;
+  // Whether edge u…v (point indices) of length L can come under the gap g² = g2.
+  const short = near
+    ? (u, v, L, g2) => L <= Math.sqrt(Math.max(0, near[u] * near[u] - g2)) + Math.sqrt(Math.max(0, near[v] * near[v] - g2))
+    : () => false;
+  const length = (u, v) => Math.hypot(positions[v * 3] - positions[u * 3], positions[v * 3 + 1] - positions[u * 3 + 1], positions[v * 3 + 2] - positions[u * 3 + 2]);
+  // Each skin's edges once each: as keys u·N + v (u < v), sorted.
+  const counts = [0, 0];
+  for (let t = 0; t < T; t++) if (triSkin[t] === 0 || triSkin[t] === 1) counts[triSkin[t]] += 3;
+  if (!counts[0] || !counts[1]) return Infinity;
+  const keys = [new Float64Array(counts[0]), new Float64Array(counts[1])];
+  const fill = [0, 0];
+  for (let t = 0; t < T; t++) {
+    const s = triSkin[t];
+    if (s !== 0 && s !== 1) continue;
+    for (let q = 0; q < 3; q++) {
+      const u = indices[t * 3 + q], v = indices[t * 3 + ((q + 1) % 3)];
+      keys[s][fill[s]++] = u < v ? u * N + v : v * N + u;
+    }
+  }
+  // Per skin: the edges' ends (point offsets), lengths and boxes, of those
+  // long enough to come under `reach`.
+  const ends = [], lens = [], boxes = [];
+  for (let s = 0; s < 2; s++) {
+    const sorted = keys[s].sort();
+    let n = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i] === sorted[i - 1]) continue;
+      const u = Math.floor(sorted[i] / N), v = sorted[i] - u * N;
+      if (short(u, v, length(u, v), reach * reach)) continue;
+      sorted[n++] = sorted[i];
+    }
+    const e = new Int32Array(2 * n), l = new Float64Array(n), b = new Float64Array(6 * n);
+    for (let i = 0; i < n; i++) {
+      const u = Math.floor(sorted[i] / N), v = sorted[i] - u * N;
+      e[2 * i] = u * 3; e[2 * i + 1] = v * 3;
+      l[i] = length(u, v);
+      for (let c = 0; c < 3; c++) {
+        const x = positions[u * 3 + c], y = positions[v * 3 + c];
+        b[6 * i + c] = x < y ? x : y;
+        b[6 * i + 3 + c] = x < y ? y : x;
+      }
+    }
+    ends.push(e);
+    lens.push(l);
+    boxes.push(b);
+  }
+  const [E0, E1] = ends, [B0, B1] = boxes, L0 = lens[0];
+  const n0 = E0.length / 2, n1 = E1.length / 2;
+  if (!n0 || !n1) return Infinity;
+  // Skin 1's edges in a dense grid over their boxes (counted, then filled).
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let f = 0; f < n1; f++) {
+    for (let c = 0; c < 3; c++) {
+      if (B1[6 * f + c] < lo[c]) lo[c] = B1[6 * f + c];
+      if (B1[6 * f + 3 + c] > hi[c]) hi[c] = B1[6 * f + 3 + c];
+    }
+  }
+  const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const cell = Math.max(reach, span / 128, 1e-12);
+  const nx = Math.floor((hi[0] - lo[0]) / cell) + 1, ny = Math.floor((hi[1] - lo[1]) / cell) + 1, nz = Math.floor((hi[2] - lo[2]) / cell) + 1;
+  const at3 = (x, c, n) => {
+    const i = Math.floor((x - lo[c]) / cell);
+    return i < 0 ? 0 : i >= n ? n - 1 : i;
+  };
+  const start = new Int32Array(nx * ny * nz + 1);
+  for (let f = 0; f < n1; f++) {
+    const o = 6 * f;
+    for (let i = at3(B1[o], 0, nx); i <= at3(B1[o + 3], 0, nx); i++) {
+      for (let j = at3(B1[o + 1], 1, ny); j <= at3(B1[o + 4], 1, ny); j++) {
+        for (let k = at3(B1[o + 2], 2, nz); k <= at3(B1[o + 5], 2, nz); k++) start[(i * ny + j) * nz + k + 1]++;
+      }
+    }
+  }
+  for (let c = 0; c < nx * ny * nz; c++) start[c + 1] += start[c];
+  const list = new Int32Array(start[nx * ny * nz]);
+  const put = Int32Array.from(start);
+  for (let f = 0; f < n1; f++) {
+    const o = 6 * f;
+    for (let i = at3(B1[o], 0, nx); i <= at3(B1[o + 3], 0, nx); i++) {
+      for (let j = at3(B1[o + 1], 1, ny); j <= at3(B1[o + 4], 1, ny); j++) {
+        for (let k = at3(B1[o + 2], 2, nz); k <= at3(B1[o + 5], 2, nz); k++) list[put[(i * ny + j) * nz + k]++] = f;
+      }
+    }
+  }
+  // Skin 0's edges in the grid's order, so that one after another looks at
+  // the same cells.
+  const order = new Float64Array(n0);
+  for (let e = 0; e < n0; e++) {
+    const o = 6 * e;
+    order[e] = ((at3(B0[o], 0, nx) * ny + at3(B0[o + 1], 1, ny)) * nz + at3(B0[o + 2], 2, nz)) * n0 + e;
+  }
+  order.sort();
+  const seen = new Int32Array(n1).fill(-1);
+  const place = [0, 0, 0];
+  let best = reach * reach;
+  for (let q = 0; q < n0; q++) {
+    const e = order[q] % n0;
+    if (short(E0[2 * e] / 3, E0[2 * e + 1] / 3, L0[e], best)) continue;
+    const o = 6 * e;
+    const r = Math.sqrt(best);
+    const i0 = at3(B0[o] - r, 0, nx), i1 = at3(B0[o + 3] + r, 0, nx);
+    const j0 = at3(B0[o + 1] - r, 1, ny), j1 = at3(B0[o + 4] + r, 1, ny);
+    const k0 = at3(B0[o + 2] - r, 2, nz), k1 = at3(B0[o + 5] + r, 2, nz);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const row = (i * ny + j) * nz;
+      for (let c = row + k0; c <= row + k1; c++) {
+        for (let m = start[c]; m < start[c + 1]; m++) {
+          const f = list[m];
+          if (seen[f] === e) continue;
+          seen[f] = e;
+          const p = 6 * f;
+          const dx = Math.max(B1[p] - B0[o + 3], 0, B0[o] - B1[p + 3]);
+          const dy = Math.max(B1[p + 1] - B0[o + 4], 0, B0[o + 1] - B1[p + 4]);
+          const dz = Math.max(B1[p + 2] - B0[o + 5], 0, B0[o + 2] - B1[p + 5]);
+          if (dx * dx + dy * dy + dz * dz >= best) continue;
+          const d2 = segmentGap2(positions, E0[2 * e], E0[2 * e + 1], E1[2 * f], E1[2 * f + 1], place);
+          if (d2 < best) {
+            best = d2;
+            if (at) { at[0] = place[0]; at[1] = place[1]; at[2] = place[2]; }
+          }
+        }
+      }
+    }
+  }
+  return best < reach * reach ? Math.sqrt(best) : Infinity;
+}

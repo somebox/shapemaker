@@ -16,6 +16,7 @@ import { firstStellationT } from "../../src/solid/spike.js";
 import { meshTopology, placeForStl } from "../../src/mesh.js";
 import { compile } from "../../src/compile.js";
 import { selfIntersections } from "../../src/geom/crossings.js";
+import { leastEdgeGap } from "../../src/geom/nearest.js";
 import { dist2Tri, foldsOf, reachOf } from "./shell-bench.mjs";
 
 const stella = firstStellationT(hullSkeletonForBase("octahedron", {}));
@@ -205,6 +206,8 @@ export function measureDesign(design, engine) {
  * bench's wallOf looks within four walls, too slowly for meshes of
  * hundreds of thousands of triangles.) The least, the 1st percentile and
  * how many vertices fall under 0.9 of it; null if there is no inner skin.
+ * The least is between an edge of each skin too (`leastEdgeGap`), where a
+ * ridge passes a groove nearer than any corner.
  */
 export function wallUnder(mesh, tk, vk, wallMm) {
   const P = mesh.positions64, I = mesh.indices, T = I.length / 3;
@@ -239,6 +242,7 @@ export function wallUnder(mesh, tk, vk, wallMm) {
   const lim2 = wallMm * wallMm;
   const all = [];
   let least = Infinity;
+  const near = new Float64Array(vk.length).fill(wallMm);
   for (let v = 0; v < vk.length; v++) {
     if (vk[v] > 1) continue;
     const g = grids[1 - vk[v]];
@@ -259,9 +263,11 @@ export function wallUnder(mesh, tk, vk, wallMm) {
       }
     }
     const d = Math.sqrt(best);
+    near[v] = d;
     all.push(d);
     if (d < least) least = d;
   }
+  least = Math.min(least, leastEdgeGap(P, I, tk, wallMm, undefined, near));
   all.sort((a, b) => a - b);
   return { min: least, p01: all[Math.floor(0.01 * all.length)], under90: all.filter((d) => d < 0.9 * wallMm).length, measured: all.length };
 }

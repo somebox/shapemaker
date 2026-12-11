@@ -1298,11 +1298,16 @@ in all: without that cap, corrections at a valley added up to walls of
 
 Then every point of both skins is measured once more, as built, against
 the other skin's triangles, looked up in a grid (the walk above can miss
-a flank across a valley): that least is the wall the shell reports
-(`info.wall.min`), not the samples' before they were mended and the shell
-scaled back (`info.field.sampleWall`). On 48 builds it equals the bench's own measure of the mesh;
-the samples' had it from 12 % thick (0.400 for 0.358 mm) to 11 % thin
-(1.035 for 1.159 mm). The openings and borders are measured as built
+a flank across a valley), and every edge of each skin against the other
+skin's edges (`leastEdgeGap`: where a ridge passes a groove the skins are
+nearest between two edges, not at a point): that least is the wall the
+shell reports (`info.wall.min`), not the samples' before they were mended
+and the shell scaled back (`info.field.sampleWall`). On 48 builds it
+equals the bench's own measure of the mesh; the samples' had it from
+13 % thick (0.400 for 0.355 mm) to 9 % thin (1.035 for 1.135 mm). The
+mends move points, so a gap between edges can stay under the wall: 0.925
+of it on the stellated octahedron at Smooth 25 (1.295 mm for 1.4), and
+down to 0.75 of a 0.12 mm wall. The openings and borders are measured as built
 too: scaled back with the shell, and along the rim's straight sides,
 which pass up to 29 % nearer the middle than its points on a spike's
 face. An opening the scale back brings under the floor is laid out
@@ -1311,7 +1316,7 @@ again closed.
 The ring layout (Rounding, widened borders, `fieldLayout: "rings"`)
 reports its wall as built the same way, by the same grid
 (`leastWall`), with no mending: it is under the samples' wall on the
-finished mesh too (1.239 mm for 1.4 on the dimpled cube at Smooth 25,
+finished mesh too (1.235 mm for 1.4 on the dimpled cube at Smooth 25,
 1.370 on a dodecahedron with Rounding). Both layouts give each point's
 skin (`info.field.skinOf`), so the sweeps measure either one, and the
 sample layout's mesh carries the labels for its STL (`surface`) as the
