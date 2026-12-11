@@ -22,14 +22,18 @@ onward every release gets a full entry here, and breaking changes to the
   - **Fold** lays the shape out as nets for paper, card or felt, joined with
     tape, glue flaps or sewn seams, with fold lines scored, perforated or
     marked. A fold strip, cut first, tunes the score.
-  - Files are SVG in millimetres, one per board, one colour per operation
-    (cut, valley fold, mountain fold, engrave). **Flat** on the viewport
-    shows the boards; 3D shows the parts put together.
+  - Board files are SVG in millimetres, one per board, one colour per
+    operation (cut, valley fold, mountain fold, engrave). Cut with clips
+    made by Print also writes one STL per print plate.
+    **Flat** on the viewport shows the boards; 3D shows the parts put
+    together.
   - Cut and Fold build the shape alone, without the printed shell, so they
     are faster and a Print-only setting can't fail them. Each visit starts
     in Print; projects saved with a job reopen into it, and changing the job
-    marks the project modified. In Fold, clicking or stepping a face centres
-    the first net on it without turning the model.
+    marks the project modified. A shared link carries the shape, its
+    openings and its Print settings, and opens in Print. In Fold, clicking
+    or stepping a face centres the first net on it without turning the
+    model.
 - **`scripts/shapemaker.mjs`**, one command line for every process: `plan`,
   `build` and `settings`, on a project file or on flags, writing the files
   the Files tab lists. [`examples/`](examples/) has designs for Cut and

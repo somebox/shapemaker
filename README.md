@@ -24,9 +24,10 @@ required. On first visit, a short tip walks through the loop:
 4. **Export** — the Files tab lists every file the design makes, with
    Download all.
 
-The Files tab also has **Share** (copies a link that restores the same
-design), and **Save** / **Open** for a `.shapemaker.json` project on your
-machine.
+The Files tab also has **Share**, which copies a link to the shape, its
+openings and its print settings, and **Save** / **Open** for a
+`.shapemaker.json` project on your machine. A link always opens in Print; to
+keep a design's Cut or Fold settings, save the project.
 
 ## Print, Cut or Fold
 
@@ -46,7 +47,8 @@ and Openings stay the same in every process.
 | [![A spiked dodecahedron as a folded model](media/fold-3d.png)](media/fold-3d.png) | [![The same model's first board, with cut, valley and mountain lines](media/fold-flat.png)](media/fold-flat.png) |
 
 Cut and Fold write one SVG per board in millimetres, one colour per
-operation. [`docs/examples/`](docs/examples/) has designs for each, and
+operation. Cut with clips made by Print also writes one STL per print
+plate. [`docs/examples/`](docs/examples/) has designs for each, and
 [`docs/PRODUCTION.md`](docs/PRODUCTION.md) the design behind them.
 
 ## Print exports
