@@ -80,7 +80,7 @@ and a cut into two halves, exported as two STLs.
 | Area | Controls |
 |---|---|
 | Shape: start | Platonic solids, icosidodecahedron, cuboctahedron, rhombicosidodecahedron, rhombic 12/30/90, globe, twisted globe, sphere, random hull; named star and ring-ball presets |
-| Shape: size | Overall diameter; Edge length on regular shapes; Density (point count) on the globe, twisted globe, sphere and random hull |
+| Shape: size | Overall diameter; Edge length on regular shapes; Density on the sphere and random hull (point count) and the globe and twisted globe (meridian count) |
 | Shape: distort | Jitter (amount, direction, seed), dual, truncate, spike, smooth |
 | Openings | Open or closed faces, polygon or ellipse outline, border, fillet, subdivide (radial or grid split) |
 | Build: Print | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
