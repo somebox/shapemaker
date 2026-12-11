@@ -200,6 +200,16 @@ describe("Stage-2 rounding does not fold through itself", () => {
 });
 
 /**
+ * The shell as its STL holds it, for the crossing scan: placed on its
+ * resting face, with any repair placing needs (`placeForStl`, as
+ * `writeBinaryStl` writes it), and rounded to float32.
+ */
+function asStl(r) {
+  const { positions, indices } = placeForStl(r.mesh, r.orientation.matrix);
+  return { positions: new Float32Array(positions), indices };
+}
+
+/**
  * The triangles of face `f` that lie flat in a plane parallel to it (the
  * band of the outer face and the band of the inner face), one entry per
  * plane, farthest along the face's normal first: whether any turn with the
@@ -254,6 +264,7 @@ describe("the band from a Straight face's edge to its rim", () => {
       assert.ok(Math.abs(used - mm) < 1e-9, `face ${f}: rim rounding ${used} mm, was ${mm} mm`);
       assert.deepEqual(bandTurns(r, Number(f)), [[true, false], [false, true]], `face ${f}`);
     }
+    assert.deepEqual(selfIntersections(asStl(r), 5), []);
   });
 
   it("halves the rim's radius where neither diagonal holds, and zips the inner band for the radius kept", () => {
@@ -261,13 +272,13 @@ describe("the band from a Straight face's edge to its rim", () => {
     // diagonals at the full radius (0.0847 mm), and holds at half of it.
     // The inner band is zipped to the lip's last ring at that half radius:
     // the radius halves for both bands together, so the inner one must
-    // turn one way as well, and the mesh close without crossing itself.
+    // turn one way as well, and the STL close without crossing itself.
     const r = compile({ ...base, seed: 269, wallMm: 4, roundingMm: 3, jitter: 20 });
     assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
     const used = r.metrics.faceMetrics[2334].roundingUsedMm;
     assert.ok(Math.abs(used - 0.0847161420390566 / 2) < 1e-9, `face 2334: rim rounding ${used} mm`);
     assert.deepEqual(bandTurns(r, 2334), [[true, false], [false, true]]);
-    assert.deepEqual(selfIntersections(r.mesh, 5), []);
+    assert.deepEqual(selfIntersections(asStl(r), 5), []);
     assert.equal(flatInStl(placedStl(r)), 0);
   });
 });
