@@ -374,8 +374,10 @@ Subdivide is None:
   opening (a border cut loose, two holes joined inside the wall): those
   checks look at rims and rays, not at all two cutters can do to each other
   under the skin, so the result is counted. Break out is not counted (it
-  cuts through neighbours on purpose), and where the fillet cannot build
-  the shape at all the form's shell stands.
+  cuts through neighbours on purpose). Where the fillet cannot build the
+  shape either, it is refused as the fillet refuses a hole that would come
+  out through a neighbour, with the same ways out (Break out, Straight
+  sides, a thinner Wall or a wider Border).
 - When **Subdivide is None** on such a shape, or where no form can take
   its **Through** holes, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp

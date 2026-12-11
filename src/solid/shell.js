@@ -3158,8 +3158,6 @@ export function buildShell(skeleton, opts) {
   let indices = new Uint32Array(outTris);
   let triFaces = new Uint32Array(faceIds);
   let looseDropped = 0, looseVolume = 0;
-  /** The form's shell stands only because the fillet path could not build the Smooth asked for. */
-  let stoodUncounted = false;
   if (through) {
     ({ positions, indices, faceIds: triFaces, dropped: looseDropped, droppedVolume: looseVolume } =
       subtractAll({ positions, indices, faceIds: triFaces }, cutters, { keepLargest: breakOut }));
@@ -3167,8 +3165,10 @@ export function buildShell(skeleton, opts) {
     // two cutters can do to each other under the skin. So the cut shell is
     // counted: one body, with a hole per opening. Anything else (a border
     // cut loose, two holes joined inside the wall) and the form cannot
-    // take these holes: the fillet path builds the shape, if it can build
-    // it at all. (Break out cuts through neighbours on purpose.)
+    // take these holes: the fillet path builds the shape. Where it cannot
+    // either, the shape is refused as the fillet path refuses a hole that
+    // would come out through a neighbour, with the same ways out. (Break
+    // out cuts through neighbours on purpose.)
     if (shaper && throughJobs.length && !breakOut) {
       const { bodies, genus } = meshTopology(indices, positions.length / 3);
       if (bodies !== 1 || genus !== throughJobs.length - 1) {
@@ -3177,8 +3177,16 @@ export function buildShell(skeleton, opts) {
             ...opts, soften: opts.formHold?.asked ?? soften, formHold: undefined, form: false, formFallback: "through",
           });
         } catch {
-          // It cannot: the form's shell stands.
-          stoodUncounted = true;
+          const loose = bodies - 1;
+          throw validationError(
+            "solid",
+            "openingAxis",
+            (loose > 0
+              ? `Through sides would cut ${loose} piece${loose === 1 ? "" : "s"} loose from this shape`
+              : "Through holes would run into each other inside the wall") +
+              " — turn on Break out (Advanced), or set Sides to Straight, a thinner Wall or a wider Border",
+            { clampTo: "normal" },
+          );
         }
       }
     }
@@ -3370,7 +3378,7 @@ export function buildShell(skeleton, opts) {
   };
   // Held under the Smooth asked for, and nothing in it came of that Smooth:
   // every Smooth held at this setting has this shell.
-  if (shaper && opts.formHold && !stoodUncounted) memory.held = { setting: soften, solid };
+  if (shaper && opts.formHold) memory.held = { setting: soften, solid };
   return solid;
 }
 

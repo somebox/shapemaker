@@ -1642,8 +1642,12 @@ shapes: of the 54 sweep states it built, 16 crossed.
     (`meshTopology`). The plan looks at rims and rays, not at all two
     cutters can do to each other under the skin. Where the count is off
     the fillet pass builds the shape, at the Smooth asked for. Not under
-    Break out, which cuts through neighbours on purpose; and where the
-    fillet pass cannot build the shape at all, the form's shell stands.
+    Break out, which cuts through neighbours on purpose. Where the fillet
+    pass cannot build the shape either, the form's shell stood at first;
+    it is now refused, as the fillet pass refuses a hole that would come
+    out through a neighbour (one of 900 random Through states with Smooth:
+    a dimpled cuboctahedron whose form came out with 24 holes more than
+    its 48 openings).
 - **Where no setting fits** (also: Smooth 1%, with nothing under it) the
   fillet pass builds the shape as before.
 
@@ -1767,8 +1771,8 @@ of 55 ms.
   would work out again: the fit comes of the form and the openings alone,
   and the held setting of the Smooth asked for (the search's path is fixed,
   13.2). The shell is shared only where nothing in it came of the Smooth
-  asked for: not where the count sent the shape to the fillet pass, and not
-  where the form's shell stands because the fillet pass could not build it.
+  asked for: not where the count sent the shape to the fillet pass (where
+  that cannot build it either, the shape is refused).
 
 ### 14.3 Measured
 

@@ -497,6 +497,26 @@ describe("Through openings on a Smooth form", () => {
     assert.deepEqual(topology(r.mesh), { genus: 11, bodies: 1 });
   });
 
+  it("refuses a form whose holes run into each other where the fillet cannot build the shape either", () => {
+    // On this dimpled shape's form the cut shell had 24 holes more than its
+    // 48 openings (genus 71 for 47): holes come out through their
+    // neighbours. The fillet path refuses that at any Smooth without Break
+    // out, and the form's shell used to stand, with nothing said.
+    const state = {
+      base: "cuboctahedron", seed: 4608, spike: 0.35, soften: 10, borderFraction: 0.6, filletMm: 4.5, wallMm: 2.4, edgeDiv: 4,
+    };
+    const r = build(state);
+    assert.equal(r.validation.ok, false);
+    const [e] = r.validation.errors;
+    assert.equal(e.key, "openingAxis");
+    assert.equal(e.clampTo, "normal");
+    assert.match(e.message, /^Through holes would run into each other inside the wall — turn on Break out/);
+    // As at Smooth 0; and either way out builds.
+    assert.equal(build({ ...state, soften: 0 }).validation.errors[0].key, "openingAxis");
+    assert.equal(build({ ...state, breakOut: true }).validation.ok, true);
+    assert.equal(build({ ...state, openingAxis: "normal" }).validation.ok, true);
+  });
+
   it("does not end a hole over its own rounded rim, where that lies low on the form", () => {
     // A rim's arc ends on the hole's wall, up to twice its radius under
     // the rim point where the skin falls away steeply.
