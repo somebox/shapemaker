@@ -7,6 +7,8 @@ import { extractPanels } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
 import { area, apply, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
 import { plateMesh, weldPlates, PRINT_BEDS } from "../src/sheet/printclips.js";
+import { writeBinaryStl } from "../src/export/stl.js";
+import { DEGENERATE_AREA2 } from "../src/mesh.js";
 import { loadCsg, weldTouching } from "../src/solid/csg.js";
 
 const skeletonOf = (state) =>
@@ -179,7 +181,8 @@ describe("sheet cut mode", () => {
     assert.equal(weldedClips, 120);
     assert.equal(welded, 60);
     for (const plate of plates) {
-      const { positions: P, indices } = plateMesh(plate, 3);
+      const mesh = plateMesh(plate, 3);
+      const { positions: P, indices } = mesh;
       const key = (k) => `${P[3 * k]},${P[3 * k + 1]},${P[3 * k + 2]}`;
       const edges = new Set();
       for (let t = 0; t < indices.length; t += 3) {
@@ -191,6 +194,19 @@ describe("sheet cut mode", () => {
         if (!edges.has(`${b}|${a}`)) open++;
       }
       assert.equal(open, 0, `plate ${plate.letter} has open edges`);
+      // One plate here has a corner float32 lays on the far edge of its
+      // triangle. Its triangles share their points, so the writer flips
+      // that edge: it wrote the flat triangle, and then refused the plate
+      // while its triangles shared none.
+      const stl = new DataView(writeBinaryStl(mesh));
+      let flat = 0;
+      for (let t = 0; t < stl.getUint32(80, true); t++) {
+        const p = Array.from({ length: 9 }, (_, k) => stl.getFloat32(84 + t * 50 + 12 + k * 4, true));
+        const u = [p[3] - p[0], p[4] - p[1], p[5] - p[2]], v = [p[6] - p[0], p[7] - p[1], p[8] - p[2]];
+        const a2 = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+        if (a2 < DEGENERATE_AREA2) flat++;
+      }
+      assert.equal(flat, 0, `plate ${plate.letter} has a triangle with no area`);
     }
   });
 
