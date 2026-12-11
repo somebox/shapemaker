@@ -18,9 +18,14 @@
  * projects onto the rounded parent solid (parent inset by R, Minkowski-expanded
  * by R) — never inflating flat face interiors outward. On spiked meshes, each
  * convex spike pyramid fillets its tip and ridges inward via its own flank
- * planes while concave valley edges relax outward. When `level === 0`
- * (`Subdivide = None`), Smooth is applied directly in the shell solidifier via
- * `buildEdgeRounding` so the base face/opening count is preserved.
+ * planes while concave valley edges relax outward. The sub-faces stay flat
+ * between their moved corners: this skeleton is the shape sheets are cut
+ * from. A printed shell is curved instead: the pipeline lays it out on these
+ * faces with their corners unmoved and moves it onto the parent's form
+ * (solid/form.js), and builds on this skeleton itself only for Through
+ * sides and where the parent has no form. When `level === 0`
+ * (`Subdivide = None`), Smooth is applied in the shell solidifier, so the
+ * base face/opening count is preserved.
  */
 
 import { assertSkeleton, assertStarShaped, edgeList } from "./skeleton.js";

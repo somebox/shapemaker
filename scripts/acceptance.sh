@@ -5,8 +5,8 @@
 # Draft/Fine on the default solid (2) + jittered random (1) + 3 random
 # seeds × Draft/Fine (6) + M5 irregular extremes (8) = 77, plus rounding,
 # truncate, split halves, subdiv+rounding, spike, the dual / ellipse
-# ring-ball cases, normal-axis and through openings, and Scaled walls (every other
-# case builds Even walls, the default). Count is EXPECTED below.
+# ring-ball cases, normal-axis and through openings, Smooth as a form, and Scaled
+# walls (every other case builds Even walls, the default). Count is EXPECTED below.
 #
 # Requires: node, and .venv with prototype/requirements.txt installed.
 set -euo pipefail
@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=128
+EXPECTED=153
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue
@@ -251,6 +251,88 @@ emitHollowOpen("sphere_spike__hollow_open.stl", {
   base: "sphere", spike: 1.4, filletMm: 1.5,
 });
 
+// Smooth as a form (convex shapes): a corner of four faces at full Smooth
+// on a thick Even wall, Scaled walls with Rounding, and an irregular hull.
+emitHollowOpen("cuboctahedron_soften100_wall63__hollow_open.stl", {
+  base: "cuboctahedron", soften: 100, wallMm: 6.3, borderFraction: 0.36, filletMm: 4.5,
+});
+emitHollowOpen("icosidodeca_soften60_scaled_rounding1__hollow_open.stl", {
+  base: "icosidodeca", soften: 60, wallMode: "scaled", roundingMm: 1, borderFraction: 0.36,
+});
+emitHollowOpen("random_soften40__hollow_open.stl", {
+  base: "random", soften: 40,
+});
+
+// Smooth as a form (spiked shapes): long thin spikes on Even walls, low
+// Smooth under the wall's own radius, Scaled walls with Rounding, and
+// spikes on an irregular hull.
+emitHollowOpen("icosahedron_spike2_soften40__hollow_open.stl", {
+  base: "icosahedron", spike: 2, soften: 40,
+});
+emitHollowOpen("octahedron_spike_stella_soften5__hollow_open.stl", {
+  base: "octahedron", spike: Math.sqrt(3), soften: 5, filletMm: 1,
+});
+emitHollowOpen("dodecahedron_spike22_soften35_scaled_rounding1__hollow_open.stl", {
+  base: "dodecahedron", spike: 2.2, soften: 35, wallMode: "scaled", roundingMm: 1,
+});
+emitHollowOpen("random_spike15_soften30__hollow_open.stl", {
+  base: "random", spike: 1.5, soften: 30,
+});
+
+// Smooth as a form (dimpled shapes): Even walls, low Smooth under the
+// wall's own radius, Scaled walls with Rounding, and peaks no one ball fits.
+emitHollowOpen("icosahedron_dimple05_soften40__hollow_open.stl", {
+  base: "icosahedron", spike: 0.5, soften: 40,
+});
+emitHollowOpen("cube_dimple03_soften5__hollow_open.stl", {
+  base: "cube", spike: 0.3, soften: 5, filletMm: 1,
+});
+emitHollowOpen("dodecahedron_dimple04_soften60_scaled_rounding1__hollow_open.stl", {
+  base: "dodecahedron", spike: 0.4, soften: 60, wallMode: "scaled", roundingMm: 1,
+});
+emitHollowOpen("icosidodeca_dimple05_soften30__hollow_open.stl", {
+  base: "icosidodeca", spike: 0.5, soften: 30,
+});
+
+// Smooth as a form with Straight sides: an inner skin that stays plain
+// (form no deeper than the wall), Scaled walls with Rounding, a star whose
+// walls lean beside tight edges, and an irregular hull.
+emitHollowOpen("cuboctahedron_axisnormal_soften3__hollow_open.stl", {
+  base: "cuboctahedron", openingAxis: "normal", soften: 3,
+});
+emitHollowOpen("dodecahedron_axisnormal_soften60_scaled_rounding1__hollow_open.stl", {
+  base: "dodecahedron", openingAxis: "normal", soften: 60, wallMode: "scaled", roundingMm: 1,
+});
+emitHollowOpen("octahedron_spike_stella_axisnormal_soften40__hollow_open.stl", {
+  base: "octahedron", spike: Math.sqrt(3), openingAxis: "normal", soften: 40, filletMm: 1,
+});
+emitHollowOpen("random_axisnormal_soften40__hollow_open.stl", {
+  base: "random", openingAxis: "normal", soften: 40,
+});
+// ... and a dimpled shape where single walls turn toward the centre
+// (they would lie along the smoothed surface) and the rest stay straight.
+emitHollowOpen("cuboctahedron_dimple04_axisnormal_soften60__hollow_open.stl", {
+  base: "cuboctahedron", spike: 0.4, openingAxis: "normal", soften: 60,
+});
+// A leaning wall that passed through the band's facets once the shape stood
+// on the form: the face is built again with that wall turned.
+emitHollowOpen("cuboctahedron_spike2_axisnormal_soften70_scaled_wall08__hollow_open.stl", {
+  base: "cuboctahedron", spike: 2, openingAxis: "normal", soften: 70, wallMode: "scaled", wallMm: 0.8,
+  borderFraction: 0.2, filletMm: 1.5,
+});
+// A distorted solid whose low spikes meet over ridges here and in valleys
+// there: the spikes joined by ridges blend with the rest as one part, and
+// the valleys between two of them have blends of their own.
+emitHollowOpen("icosahedron_spike11_j15both_s3_soften40__hollow_open.stl", {
+  base: "icosahedron", spike: 1.1, jitter: 15, jitterMode: "both", seed: 3, soften: 40, borderFraction: 0.36,
+});
+// Thin triangle spikes between octagon spikes that meet over ridges: at this
+// radius the triangles are rounded away, and the octagons' faces carry on
+// over them as one surface.
+emitHollowOpen("cube_trunc20_spike13_soften40__hollow_open.stl", {
+  base: "cube", truncate: 20, spike: 1.3, soften: 40,
+});
+
 // Dual + ellipse openings — the ring-ball family.
 emitHollowOpen("icosidodeca_dual__hollow_open.stl", {
   base: "icosidodeca", dual: true,
@@ -321,6 +403,31 @@ emitHollowOpen("cube_subdiv1_wall8_axisthrough__hollow_open.stl", {
 });
 emitHollowOpen("globe_axisthrough_wallscaled__hollow_open.stl", {
   base: "globe", openingAxis: "through", wallMode: "scaled",
+});
+// Through sides cut from a Smooth form: a rim rounded along the bent skin,
+// the highest Smooth a cube's holes fit, a ball with holes under Scaled
+// walls, and a dimpled shape.
+emitHollowOpen("dodecahedron_axisthrough_soften40_rounding1__hollow_open.stl", {
+  base: "dodecahedron", openingAxis: "through", soften: 40, roundingMm: 1, wallMm: 2.4,
+});
+emitHollowOpen("cube_axisthrough_soften80__hollow_open.stl", {
+  base: "cube", openingAxis: "through", soften: 80,
+});
+emitHollowOpen("icosahedron_axisthrough_soften100_scaled__hollow_open.stl", {
+  base: "icosahedron", openingAxis: "through", soften: 100, wallMode: "scaled",
+});
+emitHollowOpen("cube_dimple06_axisthrough_soften20__hollow_open.stl", {
+  base: "cube", spike: 0.6, openingAxis: "through", soften: 20,
+});
+// Smooth held where the holes fit the form no further: a cube asked for a
+// ball (held at 87%), and a spiked shape whose rounded rims lie lower on
+// the form than its holes may be cut (held at 34%).
+emitHollowOpen("cube_axisthrough_soften100_held__hollow_open.stl", {
+  base: "cube", openingAxis: "through", soften: 100, borderFraction: 0.36, filletMm: 4.5,
+});
+emitHollowOpen("tetrahedron_spike13_axisthrough_soften100_rounding05_held__hollow_open.stl", {
+  base: "tetrahedron", spike: 1.3, openingAxis: "through", soften: 100, roundingMm: 0.5,
+  borderFraction: 0.36, filletMm: 0,
 });
 // Break out — holes notch neighbouring faces (icosahedron: all 60), cut
 // past thin cavity slivers (dodecahedron), and free loose pieces that are

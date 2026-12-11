@@ -662,8 +662,9 @@ describe("the crossing scan", () => {
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const e1 = sub(v1, v0), e2 = sub(v2, v0), d = sub(p1, p0);
-    const pv = cross(d, e2), det = dot(e1, pv);
-    if (Math.abs(det) <= eps) return false;
+    const pv = cross(d, e2), det = dot(e1, pv), n = cross(e1, e2);
+    // Nearly parallel to the plane: the sine of the edge's angle to it.
+    if (!(Math.abs(det) > eps * Math.sqrt(dot(n, n) * dot(d, d)))) return false;
     const inv = 1 / det, tv = sub(p0, v0), qv = cross(tv, e1);
     const u = dot(tv, pv) * inv, v = dot(d, qv) * inv, t = dot(e2, qv) * inv;
     return u > eps && v > eps && u + v < 1 - eps && t > eps && t < 1 - eps;
@@ -703,10 +704,44 @@ describe("the crossing scan", () => {
       assert.deepEqual(selfIntersections({ positions, indices }), want, `${count} triangles`);
       assert.deepEqual(selfIntersections({ positions: Float32Array.from(positions), indices }),
         everyPair({ positions: Float32Array.from(positions), indices }), `${count} triangles, float32`);
+      // With only the first triangles tested against each other, and the rest against those.
+      const own = Math.floor(count / 3);
+      const first = want.filter(([t]) => t < own);
+      assert.ok(first.length > 2 && first.length < want.length, `${count} triangles: ${first.length} of ${want.length} pairs`);
+      assert.deepEqual(selfIntersections({ positions, indices }, Infinity, own), first, `${count} triangles, ${own} against all`);
+      assert.deepEqual(selfIntersections({ positions, indices }, Infinity, 0), []);
       // A limit stops the scan early: that many pairs, each one a real one.
       const some = selfIntersections({ positions, indices }, 3);
       assert.equal(some.length, 3);
       for (const pair of some) assert.ok(want.some((w) => w[0] === pair[0] && w[1] === pair[1]));
+    }
+  });
+
+  it("finds a crossing at any size", () => {
+    // Two triangles, one edge of each through the other: their edge test's
+    // determinant is 2 at 1 mm, and 2e-12 at 0.1 µm, under an absolute 1e-9.
+    const P = [0, 0, 0, 2, 0, 0, 0, 2, 0, 0.5, 0.5, -1, 0.5, 0.5, 1, 3, 3, 0];
+    for (const scale of [1e3, 1, 1e-2, 1e-4, 1e-6]) {
+      const positions = Float64Array.from(P, (x) => x * scale);
+      assert.deepEqual(selfIntersections({ positions, indices: [0, 1, 2, 3, 4, 5] }), [[0, 1]], `at ${scale}`);
+      // And none once the second is moved clear of the first.
+      const apart = Float64Array.from(P, (x, i) => (i >= 9 && i % 3 === 0 ? x + 5 : x) * scale);
+      assert.deepEqual(selfIntersections({ positions: apart, indices: [0, 1, 2, 3, 4, 5] }), [], `apart at ${scale}`);
+    }
+  });
+
+  it("finds a crossing through a sliver, with the corners in any order", () => {
+    // A sliver 10 mm long and a nanometre high, an edge of the other
+    // triangle through its middle, square to it. Against the lengths of
+    // the sliver's two edges, not its area, that edge looked parallel to it.
+    const P = [0, 0, 0, 10, 0, 0, 5, 1e-9, 0, 5, 0.5e-9, -1, 5, 0.5e-9, 1, 8, 3, 0];
+    const turns = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+    for (const a of turns) {
+      for (const b of turns) {
+        const indices = [...a, ...b.map((k) => k + 3)];
+        assert.deepEqual(selfIntersections({ positions: P, indices }), [[0, 1]], `sliver ${a}, other ${b}`);
+        assert.deepEqual(everyPair({ positions: P, indices }), [[0, 1]], `every pair: sliver ${a}, other ${b}`);
+      }
     }
   });
 
@@ -752,7 +787,7 @@ describe("the crossing scan", () => {
     // bound here.
     const n = 50000, tally = {};
     const apart = soup(n, (t) => [0, 0, 0, 0.5, 0, 0, 0, 0.5, 0].map((p, i) => (i % 3 === 1 && t >= n / 2 ? p + 2 : p)));
-    assert.deepEqual(selfIntersections(apart, Infinity, tally), []);
+    assert.deepEqual(selfIntersections(apart, Infinity, Infinity, tally), []);
     assert.ok(tally.halving < 9 * n * Math.log2(n), `halving passed over ${tally.halving} triangles`);
   });
 });

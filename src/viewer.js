@@ -112,6 +112,9 @@ export function createViewer(container, opts = {}) {
   let printOverlayOn = false;
   let faceIdAttr = null;
   let edgeLengths = null;
+  /** The edge each pick segment is part of (`edgeSegments`), and each edge's first segment. */
+  let edgeOfSegment = null;
+  let edgeFirstSegment = null;
   let selectedEdge = null;
   let hoverEdge = null;
   let hasFramed = false;
@@ -128,7 +131,10 @@ export function createViewer(container, opts = {}) {
    * Replace geometry and placement.
    * @param {object} mesh
    * @param {object} orientation
-   * @param {{ frame?: boolean, skeleton?: { positions: Float64Array, edges: number[][] }, depth?: string, heightMm?: number }} [opts]
+   * @param {{ frame?: boolean, skeleton?: { positions: Float64Array, edges: number[][] }, edgePaths?: EdgePaths, depth?: string, heightMm?: number }} [opts]
+   *   `edgePaths`: where the skeleton's edges run on the print, where that
+   *   is not the skeleton (a print on a form). Edges are picked and lit
+   *   there; their lengths stay the shape's.
    */
   /** Dispose every geometry/material at or below `obj` (Groups included). */
   function disposeObject3D(obj) {
@@ -158,7 +164,7 @@ export function createViewer(container, opts = {}) {
     return verts;
   }
 
-  function setMesh(mesh, orientation, { frame = false, skeleton = null, depth = "hollow", heightMm = null } = {}) {
+  function setMesh(mesh, orientation, { frame = false, skeleton = null, edgePaths = null, depth = "hollow", heightMm = null } = {}) {
     // Defensive: drop any live split preview when the underlying mesh
     // changes, and tell the session adapter so its lock state follows —
     // regenerate() normally disables split first, but this must hold even
@@ -199,6 +205,11 @@ export function createViewer(container, opts = {}) {
       flatShading: true,
       clippingPlanes: sectionEngaged ? [sectionPlane] : [],
       clipShadows: true,
+      // Set back a hair so lines drawn on the surface (an edge traced along
+      // a curved form, a flat-edge mark) are not cut into dashes by it.
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
     meshObj = new THREE.Mesh(geo, mat);
     modelGroup.add(meshObj);
@@ -210,17 +221,17 @@ export function createViewer(container, opts = {}) {
 
     if (skeleton?.edges?.length) {
       edgeLengths = new Float64Array(skeleton.edges.length);
-      const pts = [];
       const pos = skeleton.positions;
       for (let e = 0; e < skeleton.edges.length; e++) {
         const [i, j] = skeleton.edges[e];
-        const ax = pos[i * 3], ay = pos[i * 3 + 1], az = pos[i * 3 + 2];
-        const bx = pos[j * 3], by = pos[j * 3 + 1], bz = pos[j * 3 + 2];
-        pts.push(ax, ay, az, bx, by, bz);
-        edgeLengths[e] = Math.hypot(bx - ax, by - ay, bz - az);
+        edgeLengths[e] = Math.hypot(pos[j * 3] - pos[i * 3], pos[j * 3 + 1] - pos[i * 3 + 1], pos[j * 3 + 2] - pos[i * 3 + 2]);
       }
+      const drawn = edgeSegments({ ...skeleton, edgePaths }, skeleton.edges.map((_, e) => e));
+      edgeOfSegment = drawn.edgeOf;
+      edgeFirstSegment = new Int32Array(skeleton.edges.length + 1).fill(drawn.edgeOf.length);
+      for (let k = drawn.edgeOf.length - 1; k >= 0; k--) edgeFirstSegment[drawn.edgeOf[k]] = k;
       const eg = new THREE.BufferGeometry();
-      eg.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+      eg.setAttribute("position", new THREE.Float32BufferAttribute(drawn.pts, 3));
       edgePick = new THREE.LineSegments(
         eg,
         new THREE.LineBasicMaterial({
@@ -275,11 +286,10 @@ export function createViewer(container, opts = {}) {
     }
     if (!edgePick || edgeIndex == null) return;
     const src = edgePick.geometry.getAttribute("position");
-    const a = edgeIndex * 2;
-    const pts = [
-      src.getX(a), src.getY(a), src.getZ(a),
-      src.getX(a + 1), src.getY(a + 1), src.getZ(a + 1),
-    ];
+    const pts = [];
+    for (let k = edgeFirstSegment[edgeIndex]; k < edgeOfSegment.length && edgeOfSegment[k] === edgeIndex; k++) {
+      for (const a of [2 * k, 2 * k + 1]) pts.push(src.getX(a), src.getY(a), src.getZ(a));
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
     edgeHighlight = new THREE.LineSegments(
@@ -310,8 +320,10 @@ export function createViewer(container, opts = {}) {
    * @param {{
    *   skeleton: { positions: Float64Array, edges: number[][] },
    *   flatEdgeIndices?: number[],
+   *   flatPaths?: EdgePaths | null,
    *   overhangFaceIndices?: number[],
-   * } | null} risk
+   * } | null} risk  `flatPaths`: on a form, the flat runs of the edges
+   *   (drawn in place of whole `flatEdgeIndices` edges)
    */
   function setPrintRisk(risk) {
     lastRisk = risk;
@@ -338,23 +350,10 @@ export function createViewer(container, opts = {}) {
     const risk = printOverlayOn ? lastRisk : null;
     if (!risk || !meshObj) return;
     const group = new THREE.Group();
-    const { skeleton, flatEdgeIndices = [], overhangFaceIndices = [] } = risk;
+    const { skeleton, flatEdgeIndices = [], flatPaths = null, overhangFaceIndices = [] } = risk;
 
     if (flatEdgeIndices.length && skeleton?.edges && skeleton?.positions) {
-      const pts = [];
-      for (const ei of flatEdgeIndices) {
-        const e = skeleton.edges[ei];
-        if (!e) continue;
-        const [a, b] = e;
-        pts.push(
-          skeleton.positions[a * 3],
-          skeleton.positions[a * 3 + 1],
-          skeleton.positions[a * 3 + 2],
-          skeleton.positions[b * 3],
-          skeleton.positions[b * 3 + 1],
-          skeleton.positions[b * 3 + 2],
-        );
-      }
+      const pts = flatPaths ? pathSegments(flatPaths) : edgeSegments(skeleton, flatEdgeIndices).pts;
       if (pts.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
@@ -737,7 +736,7 @@ export function createViewer(container, opts = {}) {
       const hit = raycaster.intersectObject(edgePick, false)[0];
       const seg = hit?.index;
       if (seg != null) {
-        const edgeIndex = Math.floor(seg / 2);
+        const edgeIndex = edgeOfSegment[Math.floor(seg / 2)] ?? -1;
         const occluded =
           faceHit &&
           hit.distance > faceHit.distance + raycaster.params.Line.threshold * 2;
@@ -915,6 +914,61 @@ export function createViewer(container, opts = {}) {
       opts.onEdgeSelect?.(null);
     },
   };
+}
+
+/**
+ * @typedef {{ offsets: Uint32Array, points: Float64Array }} EdgePaths
+ *   each edge as points along it: edge e's are offsets[e] … offsets[e+1] − 1
+ */
+
+/**
+ * Line segments (xyz pairs) for edges `which` of `skeleton`: along its
+ * `edgePaths` where it has them (a print on a form, where a straight line
+ * between the corners runs inside the surface), else one straight between
+ * its corners. `edgeOf` names each segment's edge.
+ * @param {{ positions: ArrayLike<number>, edges: number[][], edgePaths?: EdgePaths | null }} skeleton
+ * @param {number[]} which
+ * @returns {{ pts: number[], edgeOf: number[] }}
+ */
+function edgeSegments(skeleton, which) {
+  const pts = [];
+  const edgeOf = [];
+  const paths = skeleton.edgePaths;
+  for (const e of which) {
+    const edge = skeleton.edges[e];
+    if (!edge) continue;
+    if (!paths) {
+      const P = skeleton.positions;
+      const [a, b] = edge;
+      pts.push(P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]);
+      edgeOf.push(e);
+      continue;
+    }
+    const { offsets, points } = paths;
+    for (let k = offsets[e]; k + 1 < offsets[e + 1]; k++) {
+      const p = k * 3;
+      pts.push(points[p], points[p + 1], points[p + 2], points[p + 3], points[p + 4], points[p + 5]);
+      edgeOf.push(e);
+    }
+  }
+  return { pts, edgeOf };
+}
+
+/**
+ * Line segments (xyz pairs) along every line of `paths`.
+ * @param {EdgePaths} paths
+ * @returns {number[]}
+ */
+function pathSegments(paths) {
+  const pts = [];
+  const { offsets, points } = paths;
+  for (let e = 0; e + 1 < offsets.length; e++) {
+    for (let k = offsets[e]; k + 1 < offsets[e + 1]; k++) {
+      const p = k * 3;
+      pts.push(points[p], points[p + 1], points[p + 2], points[p + 3], points[p + 4], points[p + 5]);
+    }
+  }
+  return pts;
 }
 
 /** XY plate with 10 mm minor / 50 mm major lines, Z = 0. */

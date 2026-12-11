@@ -3,7 +3,7 @@
  * with flat two-sided shading and depth-tested feature lines, 2× supersampled,
  * written as PNG. No WebGL, no dependencies beyond node:zlib.
  */
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -158,4 +158,61 @@ function crc32(buf) {
   let c = 0xffffffff;
   for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
+}
+
+// PNG tiles to one sheet (renderPng writes one unfiltered IDAT).
+export function decodePng(png) {
+  let at = 8, w = 0, h = 0;
+  const parts = [];
+  while (at < png.length) {
+    const len = png.readUInt32BE(at), type = png.toString("ascii", at + 4, at + 8);
+    if (type === "IHDR") { w = png.readUInt32BE(at + 8); h = png.readUInt32BE(at + 12); }
+    if (type === "IDAT") parts.push(png.subarray(at + 8, at + 8 + len));
+    at += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(parts));
+  const rgb = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) raw.copy(rgb, y * w * 3, y * (w * 3 + 1) + 1, (y + 1) * (w * 3 + 1));
+  return { w, h, rgb };
+}
+export function encodePng(w, h, rgb) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) rgb.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3);
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+}
+/** rows of tiles (null: left blank) → one PNG. */
+export function sheet(rows, tile, gap = 6) {
+  const cols = Math.max(...rows.map((r) => r.length));
+  const W = cols * tile + (cols + 1) * gap, H = rows.length * tile + (rows.length + 1) * gap;
+  const rgb = Buffer.alloc(W * H * 3, 255);
+  rows.forEach((row, y) => row.forEach((png, x) => {
+    if (!png) return;
+    const t = decodePng(png);
+    const ox = gap + x * (tile + gap), oy = gap + y * (tile + gap);
+    for (let j = 0; j < t.h; j++) t.rgb.copy(rgb, ((oy + j) * W + ox) * 3, j * t.w * 3, (j + 1) * t.w * 3);
+  }));
+  return encodePng(W, H, rgb);
 }

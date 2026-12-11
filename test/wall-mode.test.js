@@ -18,13 +18,42 @@ import { radialSample } from "../src/geom/annulus.js";
 import { edgeInteriorFractions } from "../src/geom/edgesub.js";
 import {
   bandFaults, bandSplits, buildShell, evenWallsRefused, fanPoint, filletSegmentsFor, insetFillet,
-  kernelPoint, rimClearance, ringWidth,
+  kernelPoint, OPENING_GENERATORS, rimClearance, ringWidth,
 } from "../src/solid/shell.js";
 import { fixPatch } from "../src/controls.js";
 import { selfIntersections } from "./self-intersect.js";
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+
+/**
+ * A state's shell on the shape's own faces, with Smooth set as strips: what
+ * the fillet path builds, where a form does not hold (`filletInstead` in
+ * buildShell) or Through sides find no Smooth the holes fit. A print with
+ * Smooth otherwise lies on its form, which has no strips to draw in or
+ * fit. A subdivided shape's Smooth is in its skeleton, as for Through
+ * sides (`facets` in pipeline.js). Returns the shell, its wall as built,
+ * and the warning compile gives for its unfitted faces.
+ */
+function facetShell(partial) {
+  const { skeleton, state } = compileShape(partial);
+  const smoothedSub = state.subdiv > 0 && state.soften > 0;
+  const solid = buildShell(skeleton, {
+    wallMm: state.wallMm, borderMm: state.borderMm, borderFraction: state.borderFraction,
+    filletMm: state.filletMm, roundingMm: state.roundingMm, edgeDiv: state.edgeDiv,
+    openings: state.openings, depth: state.depth,
+    openingGenerator: OPENING_GENERATORS[state.openingStyle], openingAxis: state.openingAxis,
+    breakOut: state.breakOut, wallMode: state.wallMode,
+    soften: smoothedSub ? 0 : state.soften, form: false,
+  });
+  const { info } = solid;
+  const unfit = info.unfitFaces > 0
+    ? unfitWarning(info.unfitFaces, skeleton.faces.length, state, {
+      outer: info.unfitOuterFaces, roundedBy: info.unfitRoundedBy,
+    })
+    : undefined;
+  return { mesh: solid.mesh, wall: info.wall, unfit };
+}
 
 /**
  * A 60 mm box with a shallow gable roof and a thin triangle (face 7) planed
@@ -913,24 +942,22 @@ describe("wallMode", () => {
     // closed every crossing, with a wall of 0.03 mm at its thinnest and
     // 680 of 2,364 inner points under three quarters of the 1.4 mm asked.
     // Those halvings are taken back: the faces stay as they were, and the
-    // warning says so.
-    const r = compile({
+    // warning says so. (Smooth's strips: `facetShell`.)
+    const r = facetShell({
       base: "cube", seed: 4799, truncate: 15, wallMm: 1.4, roundingMm: 1.5, borderFraction: 0.36,
       filletMm: 4.5, openingStyle: "ellipse", edgeDiv: 4, soften: 80, wallMode: "even",
     });
-    assert.equal(r.validation.ok, true);
-    const note = r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
-    assert.match(note?.message ?? "", /^14 of 14 faces could not be fitted/);
-    assert.ok(r.metrics.wallMm.min > 1.39, `reports ${r.metrics.wallMm.min}`);
+    assert.match(r.unfit?.message ?? "", /^14 of 14 faces could not be fitted/);
+    assert.ok(r.wall.min > 1.39, `reports ${r.wall.min}`);
     // A random shape with Smooth 80: fitted, 641 of its 4,865 inner points
     // were under three quarters of the wall and it crossed in 300 places
     // with no warning. Held back it crosses in 13, with the warning.
-    const held = compile({
+    const held = facetShell({
       base: "random", seed: 2303, jitter: 8, jitterMode: "radial", points: 12, wallMm: 2.4,
       roundingMm: 0, borderFraction: 0.6, filletMm: 1.5, soften: 80, wallMode: "even",
     });
-    assert.ok(held.validation.warnings.some((w) => /^4 of 20 faces could not be fitted/.test(w.message)));
-    assert.ok(held.metrics.wallMm.min >= 1.2, `reports ${held.metrics.wallMm.min}`);
+    assert.match(held.unfit?.message ?? "", /^4 of 20 faces could not be fitted/);
+    assert.ok(held.wall.min >= 1.2, `reports ${held.wall.min}`);
     assert.ok(selfIntersections(held.mesh, 50).length < 50);
   });
 
@@ -942,24 +969,22 @@ describe("wallMode", () => {
     // 0.8 mm wall that put 1,873 of 18,974 inner points outside, up to
     // 1.3 mm, and the shell crossed itself in over 400 places. Those
     // halvings are taken back as well: six more faces are named in the
-    // warning, and nothing crosses.
-    const r = compile({
+    // warning, and nothing crosses. (Smooth's strips: `facetShell`.)
+    const r = facetShell({
       base: "octahedron", seed: 467, dual: true, spike: 1, jitter: 8, jitterMode: "both", points: 12,
       wallMm: 0.8, roundingMm: 1.5, borderFraction: 0.36, edgeDiv: 4, soften: 100, wallMode: "even",
     });
-    assert.equal(r.validation.ok, true);
-    const note = r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
-    assert.match(note?.message ?? "", /^22 of 36 faces could not be fitted/);
+    assert.match(r.unfit?.message ?? "", /^22 of 36 faces could not be fitted/);
     assert.deepEqual(selfIntersections(r.mesh, 5), []);
     assert.deepEqual(selfIntersections({ positions: r.mesh.positions64, indices: r.mesh.indices }, 5), []);
     // A random shape with Smooth 100 and a 1 mm wall, where no face is
     // left unfitted either way: 79 of its 6,963 inner points stood up to
     // 2.1 mm outside and it crossed in 194 places. It crosses in 12.
-    const other = compile({
+    const other = facetShell({
       base: "random", seed: 4022, points: 12, wallMm: 1, roundingMm: 0, borderFraction: 0.36,
       edgeDiv: 4, soften: 100, wallMode: "even",
     });
-    assert.ok(!other.validation.warnings.some((w) => /could not be fitted/.test(w.message)));
+    assert.equal(other.unfit, undefined);
     assert.ok(selfIntersections(other.mesh, 50).length < 20);
   });
 
@@ -1001,14 +1026,15 @@ describe("wallMode", () => {
     // Without Rounding nothing is drawn in, and the wall is the one asked.
     const sharp = compile({ ...state, roundingMm: 0 }).metrics.wallMm;
     assert.ok(Math.abs(sharp.min - 1.4) < 1e-9, `reports ${sharp.min}`);
-    // Smooth alone is drawn in the same way: a dual cube whose 2.4 mm wall
-    // is 1.21 mm at its thinnest, just over the half it may not go under.
-    const smooth = compile({
+    // Smooth's strips alone are drawn in the same way (`facetShell`): a
+    // dual cube whose 2.4 mm wall is 1.21 mm at its thinnest, just over
+    // the half it may not go under.
+    const smooth = facetShell({
       base: "cube", seed: 4823, dual: true, truncate: 15, points: 12, wallMm: 2.4, roundingMm: 0,
       borderFraction: 0.6, filletMm: 0, soften: 80, wallMode: "even",
     });
     assert.deepEqual(selfIntersections(smooth.mesh, 5), []);
-    assert.ok(smooth.metrics.wallMm.min >= 1.2 && smooth.metrics.wallMm.min < 1.25, `reports ${smooth.metrics.wallMm.min}`);
+    assert.ok(smooth.wall.min >= 1.2 && smooth.wall.min < 1.25, `reports ${smooth.wall.min}`);
   });
 
   it("measures the wall behind a face with an opening to the border the face is built with", () => {
@@ -1018,13 +1044,12 @@ describe("wallMode", () => {
     // ring lies off that border by up to as much. Measured to such fans,
     // two halvings were taken back here that leave half of the 0.4 mm wall
     // behind them, and the thinnest wall reported was 0.211 mm. Measured
-    // to the borders they are kept, and it is 0.200 mm.
-    const r = compile({
+    // to the borders they are kept, and it is 0.200 mm. (The shell on the
+    // smoothed skeleton, as Through sides have it: `facetShell`.)
+    const { min } = facetShell({
       base: "random", seed: 1702, subdiv: 1, soften: 100, wallMm: 0.4, roundingMm: 5,
       borderFraction: 0.6, wallMode: "even",
-    });
-    assert.equal(r.validation.ok, true);
-    const { min } = r.metrics.wallMm;
+    }).wall;
     assert.ok(min >= 0.2 && min < 0.205, `reports ${min}`);
   });
 
@@ -1060,12 +1085,16 @@ describe("wallMode", () => {
     assert.equal(note({ depth: "solid", roundingMm: 0, soften: 0 }).message, lead);
   });
 
-  it("does not advise a thinner wall under Scaled walls", () => {
+  it("does not advise a thinner wall under Scaled walls", async () => {
     // A Scaled inner surface is a copy of the outer one: the outlines are
-    // at fault, and the wall does not change them.
+    // at fault, and the wall does not change them. (Through sides: a
+    // subdivided shape's print keeps Smooth's flat facets with them, and
+    // those dent the outlines. With other sides it lies on the form.)
+    await loadCsg();
     const state = {
       base: "octahedron", seed: 2419, jitter: 8, jitterMode: "surface", truncate: 40,
-      subdiv: 1, soften: 80, roundingMm: 0.5, openings: false, wallMm: 2.4, wallMode: "scaled",
+      subdiv: 1, soften: 80, roundingMm: 0.5, wallMm: 2.4, wallMode: "scaled",
+      openingAxis: "through", breakOut: true,
     };
     const fitted = (r) => r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
     const note = fitted(compile(state));
@@ -1077,15 +1106,18 @@ describe("wallMode", () => {
   });
 
   it("points a solid shape's unfitted faces at Rounding, not at the wall", () => {
-    // Smooth dents a needle outline so that no point fans it. A solid
-    // shape has no inner surface and no wall to thin.
-    const r = compile({
+    // A solid shape has no inner surface and no wall to thin. (Smooth's
+    // flat facets dented two needle outlines of this shape so that no
+    // point fanned them. Its print now lies on the form, which they do
+    // not reach: the advice is checked as such.)
+    const state = {
       base: "random", seed: 1259, subdiv: 1, soften: 80, roundingMm: 1.5, edgeDiv: 4,
       openings: false, depth: "solid",
-    });
+    };
+    const r = compile(state);
     assert.equal(r.validation.ok, true);
-    const note = r.validation.warnings.find((w) => /could not be fitted/.test(w.message));
-    assert.ok(note, "warns about the faces");
+    assert.ok(!r.validation.warnings.some((w) => /could not be fitted/.test(w.message)));
+    const note = unfitWarning(2, r.skeleton.faces.length, r.state);
     assert.equal(note.key, "roundingMm");
     assert.doesNotMatch(note.message, /wall|inside/);
   });
@@ -1117,19 +1149,22 @@ describe("wallMode", () => {
 
   const fitted = (state) => compile(state).validation.warnings.find((w) => /could not be fitted/.test(w.message));
 
+  /** The same warning for the shell with Smooth as strips (`facetShell`). */
+  const facetFitted = (state) => facetShell(state).unfit;
+
   it("does not name Rounding where Smooth set every strip along the faces", () => {
     const state = {
       base: "icosidodeca", seed: 4006, jitter: 20, jitterMode: "radial", wallMm: 1.4, wallMode: "even",
       roundingMm: 1.5, soften: 80, borderFraction: 0.6, filletMm: 4.5,
     };
-    const note = fitted(state);
+    const note = facetFitted(state);
     assert.equal(note.key, "wallMm");
     assert.match(note.message, /^4 of 32 faces .*; a thinner wall usually helps, less Smooth sometimes$/);
     // Rounding is not what was built along them: with less of it, and
     // with none, they are the same four. Without Smooth they all fit.
-    assert.match(fitted({ ...state, roundingMm: 0.7 }).message, /^4 of 32 faces .* less Smooth sometimes$/);
-    assert.match(fitted({ ...state, roundingMm: 0 }).message, /^4 of 32 faces .* less Smooth sometimes$/);
-    assert.equal(fitted({ ...state, soften: 0 }), undefined);
+    assert.match(facetFitted({ ...state, roundingMm: 0.7 }).message, /^4 of 32 faces .* less Smooth sometimes$/);
+    assert.match(facetFitted({ ...state, roundingMm: 0 }).message, /^4 of 32 faces .* less Smooth sometimes$/);
+    assert.equal(facetFitted({ ...state, soften: 0 }), undefined);
   });
 
   it("names Smooth and Rounding where each set a strip along the faces", () => {
@@ -1142,18 +1177,19 @@ describe("wallMode", () => {
   });
 
   it("does not advise a thinner wall where every face failed on its outer outline", () => {
-    // Under Subdivide, Smooth shapes the form and Rounding sets the
-    // strips. They dent four needle outlines so that no point fans them,
-    // and the wall does not change an outer outline.
+    // On a subdivided shape's smoothed skeleton, as Through sides have it,
+    // Smooth shapes the faces and Rounding sets the strips. They dent four
+    // needle outlines so that no point fans them, and the wall does not
+    // change an outer outline.
     const state = {
       base: "random", seed: 2734, points: 12, subdiv: 1, soften: 50, wallMm: 4, wallMode: "even",
       roundingMm: 3, borderFraction: 0.2, filletMm: 0,
     };
-    const note = fitted(state);
+    const note = facetFitted(state);
     assert.equal(note.key, "roundingMm");
     assert.match(note.message, /^4 of 80 faces .*; less rounding can help$/);
-    assert.match(fitted({ ...state, wallMm: 2 }).message, /^4 of 80 faces .*; less rounding can help$/);
-    assert.equal(fitted({ ...state, roundingMm: 0 }), undefined);
+    assert.match(facetFitted({ ...state, wallMm: 2 }).message, /^4 of 80 faces .*; less rounding can help$/);
+    assert.equal(facetFitted({ ...state, roundingMm: 0 }), undefined);
   });
 
   it("short Distort edges do not cap the Wall slider", () => {

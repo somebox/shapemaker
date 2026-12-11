@@ -164,6 +164,59 @@ describe("splitMeshAtPlane", () => {
     assert.equal(new DataView(stl).getUint32(80, true), a.indices.length / 3);
   });
 
+  it("cuts a print on Smooth's form in the middle of its own height, set down on its lowest point", () => {
+    // A pose found on the skeleton puts its corners on the bed; this spiked
+    // form lies well inside them, and would be cut below its middle.
+    const r = compileFresh({ base: "icosahedron", spike: 2, soften: 40 });
+    assert.ok(r.validation.ok);
+    const rank = rankSplitOrientations(r.skeleton, { mesh: r.mesh, canonicalMatrix: r.orientation.matrix });
+    const { matrix } = rank.find((o) => o.kind === "face");
+    assert.ok(heightOf(placeMesh(r.mesh, matrix)).lo > 1, "this test needs a pose that lifts the print");
+    const split = splitAtOrientation(r.mesh, r.skeleton, matrix);
+    assert.ok(split, "a ranked plane seals");
+    const { lo, heightMm } = heightOf(placeMesh(r.mesh, split.matrix));
+    assert.ok(Math.abs(lo) < 1e-9, `lowest point at ${lo}`);
+    assert.ok(Math.abs(split.heightMm - heightMm) < 1e-9);
+    assert.ok(split.planeZ >= 0.35 * heightMm - 1e-6 && split.planeZ <= 0.65 * heightMm + 1e-6, `plane ${split.planeZ} of ${heightMm}`);
+  });
+
+  it("reads a print's height and cut levels from the points its triangles use, not spare ones in the buffer", () => {
+    // A field shell can keep a point no triangle uses. Here one sits 100 mm
+    // under the bed: counted, it would stretch the height and put the whole
+    // plane band above the print. Another sits at the height the plane is
+    // cut at: counted, it would push the plane off it.
+    const r = compileFresh({ base: "cube", depth: "solid", openings: false });
+    const M = r.orientation.matrix;
+    const plain = placeMesh(r.mesh, M);
+    const { heightMm } = heightOf(plain);
+    const plainSplit = splitAtOrientation(r.mesh, r.skeleton, M);
+    assert.ok(plainSplit);
+    const P = r.mesh.positions64 ?? Float64Array.from(r.mesh.positions);
+    const n = P.length / 3;
+    const c = [0, 1, 2].map((k) => { let s = 0; for (let i = 0; i < n; i++) s += P[i * 3 + k]; return s / n; });
+    const down = [M[2], M[6], M[10]];
+    /** A point straight under the middle, placed at height z. */
+    const at = (z) => {
+      const t = transformPoint(M, c[0], c[1], c[2])[2] - z;
+      return c.map((v, k) => v - t * down[k]);
+    };
+    const spares = [at(-100), at(plainSplit.planeZ)];
+    assert.ok(Math.abs(transformPoint(M, ...spares[0])[2] + 100) < 1e-9, "a spare point lies 100 mm under the bed");
+    assert.ok(Math.abs(transformPoint(M, ...spares[1])[2] - plainSplit.planeZ) < 1e-9, "a spare point lies on the plane");
+    const positions64 = Float64Array.from([...P, ...spares.flat()]);
+    const padded = { ...r.mesh, positions64, positions: new Float32Array(positions64) };
+
+    const split = splitAtOrientation(padded, r.skeleton, M);
+    assert.ok(split, "a plane is found");
+    assert.ok(Math.abs(split.heightMm - heightMm) < 1e-9, `height ${split.heightMm}, print ${heightMm}`);
+    assert.equal(split.planeZ, plainSplit.planeZ);
+    assert.deepEqual(Array.from(split.matrix), Array.from(plainSplit.matrix));
+
+    // Ranking poses reads the same band and levels on each.
+    const supports = (mesh) => rankSplitOrientations(r.skeleton, { mesh, canonicalMatrix: M }).map((o) => o.support);
+    assert.deepEqual(supports(padded), supports(r.mesh));
+  });
+
   it("icosidodeca hollow closed (annulus caps)", () => {
     const r = compileFresh({
       base: "icosidodeca",

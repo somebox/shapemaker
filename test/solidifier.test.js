@@ -655,19 +655,24 @@ describe("edge rounding with subdivision", () => {
       assert.equal(topo.edges.length, soften === 0 ? 30 : 60, `soften ${soften}: edges`);
       assert.equal(topo.internalKeys.size, 120, `soften ${soften}: seams`);
     }
-    // And the rounded mesh under Smooth carries caps only at true corners:
-    // its triangle count stays within 1.3× of the unsmoothed rounded mesh.
-    clearPipelineCache();
-    const flat = compile({ base: "dodecahedron", subdiv: 1, roundingMm: 1 });
-    clearPipelineCache();
-    const bent = compile({ base: "dodecahedron", subdiv: 1, soften: 50, roundingMm: 1 });
-    assert.equal(bent.validation.ok, true, bent.validation.errors[0]?.message);
+    // And the rounded mesh on a smoothed skeleton carries caps only at true
+    // corners: its triangle count stays within 1.3× of the unsmoothed
+    // rounded mesh. (The shell on the skeleton itself, as Through sides and
+    // sheets have it; a print with other sides is curved onto a form.)
+    const shellOn = (soften) => {
+      clearPipelineCache();
+      const state = { base: "dodecahedron", subdiv: 1, soften, circumdiameterMm: 100 };
+      return buildShell(scaleSkeleton(hullSkeletonForBase("dodecahedron", state), 50), {
+        wallMm: 1.4, borderFraction: 0.36, filletMm: 4.5, roundingMm: 1, edgeDiv: 10, wallMode: "even",
+      });
+    };
+    const flat = shellOn(0), bent = shellOn(50);
     assertMeshInvariants(bent.mesh);
     assert.ok(
-      bent.metrics.triangleCount < 1.3 * flat.metrics.triangleCount,
-      `${bent.metrics.triangleCount} vs ${flat.metrics.triangleCount}`,
+      bent.info.triangleCount < 1.3 * flat.info.triangleCount,
+      `${bent.info.triangleCount} vs ${flat.info.triangleCount}`,
     );
-    assert.ok(Math.abs(bent.metrics.roundingMm.max - 1) < 1e-6);
+    assert.ok(Math.abs(bent.info.roundingMm.max - 1) < 1e-6);
   });
 
   it("bent macro edges (smooth 50) round on mixed-face solids", () => {
@@ -706,21 +711,25 @@ describe("edge rounding with subdivision", () => {
 
     // Small physical roundingMm on a smoothed closed cube must not jump to the
     // full face allowance, and metrics.roundingMm reports only physical rounding.
+    // On a convex shape Smooth is a form (solid/form.js) and Rounding adds its
+    // millimetres to the form's radius, so neither slider hides the other.
     clearPipelineCache();
     const smoothOnly = compile({ base: "cube", depth: "solid", openings: false, soften: 50, roundingMm: 0 });
     const smoothPlusSmall = compile({ base: "cube", depth: "solid", openings: false, soften: 50, roundingMm: 1.5 });
     assert.ok(Math.abs(smoothPlusSmall.metrics.roundingMm.max - 1.5) < 1e-6);
-    assert.ok(Math.abs(smoothPlusSmall.metrics.volumeMm3 - smoothOnly.metrics.volumeMm3) < 1e-6);
+    assert.ok(
+      Math.abs(smoothPlusSmall.metrics.formRadiusMm - smoothOnly.metrics.formRadiusMm - 1.5) < 1e-9,
+    );
+    assert.ok(smoothPlusSmall.metrics.volumeMm3 < smoothOnly.metrics.volumeMm3);
 
-    // Smooth affects only the outer shape geometry and never contracts the
-    // openings or alters their border widths.
+    // Smooth keeps the border as laid out on the plain face. The opening
+    // keeps its place as seen from the centre and moves in with the surface,
+    // so it is smaller in millimetres (test/form.test.js).
     clearPipelineCache();
     const open0 = compile({ base: "cube", soften: 0 });
     const open80 = compile({ base: "cube", soften: 80 });
     assert.equal(open80.validation.ok, true);
-    assert.ok(
-      Math.abs(open80.metrics.openingMinDiameterMm - open0.metrics.openingMinDiameterMm) < 1e-9,
-    );
+    assert.ok(open80.metrics.openingMinDiameterMm < open0.metrics.openingMinDiameterMm);
     assert.ok(
       Math.abs(open80.metrics.borderMm.min - open0.metrics.borderMm.min) < 1e-9,
     );

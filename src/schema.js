@@ -247,8 +247,9 @@ export const CONTROL_DEFS = [
   {
     // Pyramid on every face (after truncate, before subdivide). t is the
     // apex radius in parent circumradius units; 0 skips. t above the face
-    // inradius spikes; t below dimples. Smooth is inert (halfspace inset
-    // is the convex hull of a star). Rounding stays live but ridge-only:
+    // inradius spikes; t below dimples. Smooth moves either onto a form of
+    // its own (solid/form.js); a shape spiked on some faces and dimpled on
+    // others keeps the fillet. Without Smooth, Rounding is ridge-only:
     // reflex valleys skip the rolling-ball strip.
     key: "spike",
     group: "shape",
@@ -259,10 +260,15 @@ export const CONTROL_DEFS = [
     step: 0.01,
   },
   {
-    // Softens corners, ridges, and concave spike valleys into flowing
-    // surfaces on any shape. With Subdivide, the subdivided skeleton is
-    // faired; with Subdivide None, the shell rounds its edges and corners
-    // instead, so every face and opening stays.
+    // Rounds the overall form. The printed shell of a convex, spiked or
+    // dimpled shape moves onto a rolling-ball form (solid/form.js): flat
+    // faces stay, edges, corners, spike tips and a dimpled shape's ridges
+    // and peaks round and valleys fill, up to a ball at 100. Through
+    // holes are cut from the form, which is held at a setting that still
+    // takes them. A subdivided shape's skeleton has its corners moved
+    // onto the rounded parent and flat facets between them (subdivide.js:
+    // what sheets are cut from); its printed shell is curved onto the
+    // parent's form like any other, except with Through sides.
     key: "soften",
     group: "shape",
     label: "Smooth",

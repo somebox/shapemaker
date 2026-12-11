@@ -43,20 +43,20 @@ python3 scripts/dev-server.py 8000
 | Acceptance | `bash scripts/acceptance.sh` | Yes (`.venv`) |
 
 `npm test` runs four test files at a time, so a run leaves the rest of the
-machine free: about 9 s on a 30-core Mac, with 35 s of processor time.
-`TEST_JOBS` sets another number:
+machine free: about 30 s on a 30-core Mac, with 100 s of processor time.
+More at once finishes no sooner, because the longest file
+(`test/form.test.js`) takes 30 s by itself. `TEST_JOBS` sets another number:
 
 ```bash
-TEST_JOBS=8 npm test   # faster: about 6 s
-TEST_JOBS=2 npm test   # lighter: about 13 s
-TEST_JOBS=1 npm test   # one file at a time: about 23 s
-node --test test/*.test.js   # Node's own default, one file per core: about 5 s
+TEST_JOBS=2 npm test   # lighter: about 38 s
+TEST_JOBS=1 npm test   # one file at a time: about 72 s
+node --test test/*.test.js   # Node's own default, one file per core: about 31 s
 ```
 
 Acceptance exports STLs through the same `compile()` the browser uses, then
 requires each to be watertight, winding-consistent, degeneracy-free,
 positive-volume, and free of self-intersections (see `prototype/README.md`).
-It runs one export and one check at a time: about 2.5 minutes on one core.
+It runs one export and one check at a time: about 5 minutes on one core.
 
 `hollow_closed.stl` is expected to report **two bodies**: a hollow closed shell
 is one material volume bounded by two disconnected watertight surfaces.

@@ -211,7 +211,175 @@ Triangles split 4:1 in both. **Smooth** (0–100%) is a localized form fillet
 that modifies the geometry of corners, edges, spike tips, and concave inner
 joints without inflating flat face interiors or multiplying openings when
 Subdivide is None:
-- When **Subdivide is None (`subdiv = 0`)**, Smooth runs directly in the
+- When **Subdivide is None (`subdiv = 0`)** on a **convex, spiked or dimpled
+  shape**, with any Sides or no openings, Smooth is a form the
+  shell moves onto
+  (`src/solid/form.js`). The shell is laid out on the plain faces (borders,
+  openings, rim roundovers, both skins), then every vertex moves along its ray
+  from the centre onto the rolling-ball form $K_R \oplus B_R$: the solid inset
+  by $R = s \cdot r_{\text{in}}$ and grown by a ball of the same radius. Face
+  interiors stay flat and in place; edges are cylinder strips and corners
+  sphere patches that meet tangentially, including at corners of four or more
+  faces. $R$ stops at 99% of the nearest face's distance, where the form is
+  close to the ball inscribed in those faces. Openings keep their place as seen from the centre and move in with
+  the surface, so they get smaller in millimetres as Smooth rises; Border is
+  reported as laid out. Rounding adds its millimetres to $R$ and still rounds
+  the rims. The inner skin is the outer form scaled (Scaled walls), or the
+  same inset body with a ball of $R - \text{wall}$ (Even walls; the plain
+  sharp inner faces while $R \le \text{wall}$). Under that inner form an
+  Even wall's inner skin is laid out on the outer skin's rays, not by the
+  corner offsets, so a face narrower than the wall cannot fold it.
+  A **spiked** shape's form is made of parts: a body under the valleys and
+  one cone per spike (the spike's own faces carried down through the solid),
+  each rolled with the same ball of radius $R$, so a spike's tip and ridges
+  round exactly as a convex solid's do and its faces stay flat. Where the
+  parts cross, in the valleys and round the base corners, they are blended
+  into a fillet that reaches as far up each face as a ball of radius $R$
+  resting in the valley would touch it. $R$ is measured against the nearest
+  face plane, so 100% is again close to a ball and long spikes come all the
+  way in. An Even wall's inner skin is a form at every setting (the parts
+  inset by the wall, sharp, while $R \le \text{wall}$); the wall is never
+  thinner than set and is thicker in the valleys, and the readout gives the
+  range. Spikes that meet over a ridge (a base edge that is no valley: on a
+  truncated solid, the spikes on the larger faces) are one part of the
+  blend, a cluster. Such a ridge is rounded by the ball like any edge (the
+  two spikes' cones are bounded by the same faces round its ends, and are
+  one surface there), and the cluster blends with its other neighbours as
+  one, as wide as the shallowest valley round it allows, nearly flat ones
+  aside. A small spike between a cluster's spikes that the radius has
+  swallowed leaves their faces carried on over it. Each cone counts only
+  inside a window round its spike, which ends where the cone holds no
+  weight in the blend: along the window's edge, and at the corners where
+  that edge crosses the edge of the window of a cone it rests on
+  ([section 23](research/smooth-and-rounding.md)). Two cones of one cluster that cross have a fillet
+  between them, as wide as the angle they cross at allows (twice the
+  radius times sin² of half of it): along a valley between two spikes of
+  the cluster, where two faces are carried on under a third spike, and
+  where the planes that hold two cones down meet. Cones that only lie on
+  one another and bend apart have none, and on a regular solid no two
+  cross where it shows
+  ([research, section 22](research/smooth-and-rounding.md)). Where a form
+  does not stand with clusters that blend (spikes a millimetre or two
+  high, on some distorted solids), its clusters have no blend. A valley
+  between two spikes of such a cluster has a blend of its own, as wide as
+  that valley alone allows, in a band along its line, off round each end
+  ([section 19](research/smooth-and-rounding.md)), and the corners where
+  the cluster's spikes meet keep creases a few millimetres long
+  ([section 20](research/smooth-and-rounding.md)). Two things
+  are left on irregular solids. Beside some corners of low, distorted
+  spikes a cluster's cone gives way early, and the form lies up to a
+  millimetre under the spike's face there (the planes that hold a cone
+  down are turned away from the upper half of its spike where they can
+  be: [section 21](research/smooth-and-rounding.md)). And where a cone
+  holds weight at every size its window could have, the window ends where
+  the surface steps least: by a few tenths of a millimetre on some random
+  hulls, and by over a millimetre on the odd one
+  ([research, section 17](research/smooth-and-rounding.md)).
+  A **dimpled** shape (Spike below every face's own distance) is the mirror
+  case: its ridges run along the base edges, a valley runs from each base
+  corner down into each pit, and every base corner is a peak. Its form is one
+  convex piece per ridge: the ridge's two faces carried on through the solid
+  and cut back by the other faces that leave them whole. Each piece is rolled
+  with the ball of radius $R$, so a ridge rounds exactly as a convex solid's
+  edge does and the faces stay flat. On a solid whose peaks are regular
+  (Platonic and rhombic bases) one ball rests in each peak and every piece
+  there shares it; elsewhere the pieces' balls differ and are blended as far
+  as they stand apart. Within a pit the pieces are blended across its valleys
+  into the same fillet as a spiked shape's, and the fill tapers to nothing
+  toward each peak, where the valley runs into the peak's ball. A piece
+  counts only inside a window round its ridge, which ends where the surface
+  is the same without it. In a pit it does not border, a piece is the
+  surface only where it stands above the pit's own pieces, so one that lies
+  along a face there leaves the face flat
+  ([section 25](research/smooth-and-rounding.md)). $R$ is
+  measured against the nearest face plane, which passes closer to the centre
+  the deeper the dimples, so a deeper dimple ends in a smaller ball at 100%
+  (and an irregular shape, where one face passes much closer than the rest,
+  stops short of a ball). Where peaks are
+  irregular the pieces come to count far round the solid as $R$ grows and the
+  form would take seconds to build; Smooth then stops at the largest radius
+  it can afford, and the status says at what setting. It stops the same way
+  where the form at the radius asked for would stand proud of the faces and
+  a smaller one does not
+  ([section 26](research/smooth-and-rounding.md)). A dimpled form stands
+  proud where it rises over the plain faces by more than six tenths of its
+  widest blend: a fifth over what a blend can add
+  ([section 27](research/smooth-and-rounding.md)). The inner skin
+  of an Even wall is a form at every setting, as on a spiked shape.
+  A shape spiked on some faces and dimpled on others (Spike between its
+  faces' distances), and a shape whose form does not hold, keep the fillet
+  below.
+  **Straight sides** ride on the form too. A vertex moved along its ray does
+  not stay under the one it stood under, so the inner rim is laid out to make
+  up for it: each outer rim point is moved first, the wall is run straight
+  down the face's normal from where it lands to the inner skin's form, and
+  the inner rim point is laid out on the ray through that foot, so it lands
+  there. The rule for a tight inner edge is the one below, applied as seen
+  from the centre, and the inner band takes the rings the form's bend asks
+  for along each spoke of its angular walk. On a convex shape every wall is
+  straight at every setting. On a spiked or dimpled one the walls beside
+  tight edges lean, more as Smooth rises, and the status gives the lean as
+  the wall stands after the move. A leaning wall that would lie flatter than
+  10° along either skin (20° where the rim is rounded), or leave the wall's
+  thickness on its way down, would pass through the bent skin. It turns
+  toward the centre instead, as far as it has to: its inner rim point moves
+  by quarters of the way toward where Tapered sides would put it (a wall
+  along a ray always stands), its neighbours turn part of the way, and the
+  rest of the face stays straight. A face keeps Tapered sides as a whole
+  where that does not do: every wall would have to turn all the way, the
+  turned rim folds over itself, or the rim is rounded and one of its walls
+  lies more than 75° off the normal as it is laid out (its roundover is a
+  hairpin there, and a neighbour's would pass through it). The status counts
+  those faces apart from the ones no straight hole fits.
+  Those limits are set on the form, and the mesh has facets. So once the
+  shell stands on the form, every face with a leaning wall is looked at as
+  built: its wall and rim against each other and against the two skins
+  beside them, triangle by triangle. A face where they cross is built again
+  with the walls that crossed turned all the way to the centre, and keeps
+  Tapered sides if it crosses again (counted with the faces above). The
+  inner band itself is cut so that it lies on the form: a spoke is looked at
+  once more between two looks that find the surface unturned, where a
+  valley's fill can lie, and the triangles between two spokes join rings
+  that lie level on them
+  ([research, section 18](research/smooth-and-rounding.md)).
+  **Through sides** are cut from the form. The closed shell is laid out and
+  moved onto it, then each opening's straight cutter is subtracted (Through,
+  below): the outline it has on the plain shape, straight down the face's
+  normal, so a hole keeps its size while the surface moves in under it. The
+  rays that size a cutter are run against the form's two skins
+  (`crossings` in `src/solid/form.js`). With Rounding the flare at the
+  cutter's top follows the outer skin round the rim: at each rim point it is
+  the arc between the hole's wall and the skin's slope there, ending 2% of
+  its radius over the skin, and smaller where the skin falls away steeply.
+  The form brings the outer skin down toward where the holes of neighbouring
+  faces run into each other, so it cannot always take them: not where two
+  holes would come within a quarter of the border (0.4 mm at least) of each
+  other on the outer skin (between their flares, where rims are rounded),
+  where a rim would leave the form or meet it at under about 12°, where the
+  form stands over a face's plane above its opening, where a hole cannot
+  open without coming out, or where a rounded rim lies lower on the form
+  than its hole may be cut (a cutter ends under its rim's arc, and no
+  deeper than the rule that sizes it ends any).
+  **Smooth is then held** at a whole setting under the one asked for whose
+  form does take them, and the status says which. The search halves 0 to
+  100 the same way whatever was asked, so every setting past the last that
+  fits gives the same shape: a cube with the default border holds at 87%
+  from 88% on. What each setting tried came to is kept beside the
+  pipeline's caches, under everything but Smooth, with the shell built at
+  the held setting: a further Smooth past the limit on the same shape is
+  answered from there, and builds nothing that an earlier one built. Where
+  no setting fits, the shape keeps the fillet below, at
+  the Smooth asked for, with a status line of its own. It keeps the fillet
+  too where the cut shell does not come out as one body with a hole per
+  opening (a border cut loose, two holes joined inside the wall): those
+  checks look at rims and rays, not at all two cutters can do to each other
+  under the skin, so the result is counted. Break out is not counted (it
+  cuts through neighbours on purpose). Where the fillet cannot build the
+  shape either, it is refused as the fillet refuses a hole that would come
+  out through a neighbour, with the same ways out (Break out, Straight
+  sides, a thinner Wall or a wider Border).
+- When **Subdivide is None** on such a shape, or where no form can take
+  its **Through** holes, Smooth runs directly in the
   solidifier (`buildEdgeRounding` with `roundValleys: true`), replacing sharp
   corners and spike tips with spherical dome caps, sharp ridges with
   cylindrical fillet strips, and concave spike valleys with concave circular
@@ -223,6 +391,25 @@ Subdivide is None:
   inset by $R = s \cdot r_{\text{in}}$ and expanded by $R$, with Grid quads
   split along their canonical $(F_f, V'_a)$ diagonal when `soften > 0`),
   keeping flat face interiors in plane while rounding corners and edges inward.
+  The sub-faces stay flat between their moved corners. That skeleton is the
+  shape: sheets are cut from it, and face numbers, the size readout and the
+  print-risk marks are read from it.
+  The **printed shell** of such a shape is curved, as at Subdivide None. It
+  is laid out on the same faces with their corners where they were before
+  Smooth moved them, so every sub-face lies flat in the face it was cut
+  from, and each vertex then moves along its ray onto the form of the solid
+  the shape was subdivided from. The surface is the one Subdivide None has
+  at that Smooth, carrying the sub-faces' borders and openings; the seams
+  between sub-faces are no edges of it. The shell rests on the plane its
+  resting sub-face was cut from (a facet of the smoothed skeleton cuts under
+  the form), and Wall and Border limits are read from the flat layout.
+  **Straight sides** run down the form's own normal at the middle of each
+  sub-face, not down the normal of the plane it was cut from, which the skin
+  can lie far off (up to 55° at the corner of a cube smoothed to a ball).
+  **Through sides** are cut from the flat facets still: the shell is built
+  on the smoothed skeleton as before, and a status line says so. So is the
+  shell of a shape no form holds on (spiked on some faces and dimpled on
+  others).
 
 Operation order is fixed and load-bearing: **jitter → dual → truncate →
 spike → subdivide → smooth**.
@@ -535,6 +722,9 @@ emits a triangle that turns over (`zipperBand`); a band where every triangle
 keeps its orientation is a true annulus. A face where less than 5% of the
 opening fits the inset, or whose band cannot be walked, keeps Tapered.
 Under Scaled walls the same construction applies to the scaled inner face.
+On a form (Smooth, above) it runs in the plain inner plane as the centre
+sees it, on where the walls have to start for them to stand straight after
+the move; the wall-that-keeps-them-straight figure is not given there.
 
 An inner edge moves in linearly with the wall, so each edge stays clear of
 the opening up to `wall × (outer clearance − flat) / (outer clearance −
@@ -570,7 +760,10 @@ into neighbouring inner faces, and overlapping cutters merge. Two cases are
 validation errors: the face's own wall can't open before a ray comes out
 through another face's outside (sharp ridges; Fix → Straight), or no part of
 the opening reaches the cavity (Wall). Openings under 0.2 mm across stay
-closed, reported as a warning.
+closed, reported as a warning. On a Smooth form (above) the same cutters are
+subtracted once the shell is on the form, with their depth from rays against
+its skins; an opening that would be one of those two errors there sends the
+shape to the fillet path, which decides.
 
 **Break out** (`breakOut`, in Build → Advanced, active under Through only,
 default off) lifts the first error. Such a face cuts as shallow as opens its
@@ -1113,7 +1306,8 @@ particular polyhedron.
 
 Preview and export may use different quality settings, but they use the same
 solidifier. Pipeline caches are bounded and exclude resting-face selection from
-the mesh key.
+the mesh key. What a solid found out about its Through holes on Smooth's form
+is kept the same way, under the solid's key without Smooth.
 
 Project parsing, migration, and serialization are separate from `compile()`.
 The parser produces canonical state; `compile()` validates and builds it.

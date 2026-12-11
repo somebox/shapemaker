@@ -262,21 +262,23 @@ describe("an ellipse as it is built", () => {
     assert.ok(Math.min(...rad) > 2, `nearest sample ${Math.min(...rad)}`);
     assert.ok(2 * rimClearance(rad, ang) < 0.2, `built ${2 * rimClearance(rad, ang)} across`);
 
-    // On a shape at a coarse mesh setting: thirteen ellipses 0.25 to
-    // 0.95 mm wide were built under 0.2 mm across. One takes the bare
-    // inset; for twelve that reaches past the outline Smooth leaves them,
-    // and they stay closed, counted with that cause.
+    // On a shape at a coarse mesh setting, ellipses 0.25 to 0.95 mm wide
+    // were built under 0.2 mm across. Some take the bare inset; where that
+    // reaches past the outline Rounding leaves them, they stay closed,
+    // counted with that cause. (At Smooth 0: with Smooth this subdivided
+    // shape's print lies on its form, whose outlines do not cut them so.
+    // Without the checks on the rim as built, 26 faces stay closed here.)
     const r = compile({
       base: "octahedron", seed: 2953, jitter: 20, jitterMode: "both", truncate: 15, subdiv: 1,
-      soften: 20, roundingMm: 1.5, wallMm: 1.4, wallMode: "scaled", borderFraction: 0.6,
+      soften: 0, roundingMm: 1.5, wallMm: 1.4, wallMode: "scaled", borderFraction: 0.6,
       filletMm: 4.5, edgeDiv: 4, openingStyle: "ellipse",
     });
     assert.equal(r.validation.ok, true);
     const note = r.validation.warnings.find((w) => /stay closed/.test(w.message));
     assert.equal(
       note.message,
-      "45 of 192 faces stay closed: 16 too thin for an opening, " +
-        "29 with no room for one inside their rounded edges",
+      "30 of 192 faces stay closed: 17 too thin for an opening, " +
+        "13 with no room for one inside their rounded edges",
     );
   });
 });

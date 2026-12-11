@@ -3,7 +3,7 @@
  * Must not branch on pipeline stages.
  */
 
-import { compile, compileShapeView, limitsForState, restOnFace } from "./compile.js";
+import { compile, compileShapeView, faceSkeletons, limitsForState, restOnFace } from "./compile.js";
 import { shapeMeasures } from "./metrics.js";
 import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
@@ -22,7 +22,7 @@ import {
 } from "./session.js";
 import { adaptStateForBase } from "./adapt-base.js";
 import { isKnownBase } from "./bases.js";
-import { hullSkeletonForBase, scaleSkeleton } from "./pipeline.js";
+import { shellSkeletonForBase, scaleSkeleton } from "./pipeline.js";
 import { computeLimits } from "./limits.js";
 import { parsePresetsEnvelope } from "./presets.js";
 import { startFromRecipe, startStatuses } from "./starts.js";
@@ -689,7 +689,7 @@ function applyEdit(patchIn, commit) {
   if (reshapes || brokenBorder) {
     const nextBase = normalized.base ?? draft.base;
     // Guard against a draft carrying an unknown base (e.g. a corrupt URL
-    // hash): hullSkeletonForBase would throw a validationError with no
+    // hash): shellSkeletonForBase would throw a validationError with no
     // catch here. Skip adaptation — the draft is already failing compile.
     if (isKnownBase(nextBase)) {
       const probe = { ...draft, ...normalized, faceIndex: -1 };
@@ -698,7 +698,7 @@ function applyEdit(patchIn, commit) {
       // adaptation and let compile() report it against the control.
       let unit = null;
       try {
-        unit = hullSkeletonForBase(nextBase, probe);
+        unit = shellSkeletonForBase(nextBase, probe);
       } catch (err) {
         if (!err?.validation) throw err;
       }
@@ -879,11 +879,14 @@ function regenerate({
     last.state.faceIndex >= 0 &&
     last.state.faceIndex < last.skeleton.faces.length
   ) {
-    const mapped = followFace(last.skeleton, last.state.faceIndex, next.skeleton);
+    // (Layouts with layouts, shapes with shapes: `faceSkeletons`.)
+    const [from, to] = faceSkeletons(last, next);
+    const mapped = followFace(from, last.state.faceIndex, to);
     if (mapped !== next.state.faceIndex) {
       // Limits and orientation-dependent metrics deliberately stay from
       // compile. A printed shell's STL is written in this pose, so it is
-      // checked here as compile checked its own.
+      // checked here as compile checked its own (and placed as compile
+      // places it: a print on a form rests on its mesh).
       try {
         stable = shapeOnly
           ? { ...next, orientation: computeOrientation(next.skeleton, mapped), state: { ...next.state, faceIndex: mapped } }
@@ -910,6 +913,8 @@ function regenerate({
   viewer.setMesh(stable.mesh, stable.orientation, {
     frame: shouldFrame,
     skeleton: stable.skeleton,
+    // (Picked and lit where they run on the print: compile.js.)
+    edgePaths: stable.printSkeleton?.edgePaths,
     depth: stable.state.depth,
     heightMm: h,
   });
@@ -920,10 +925,17 @@ function regenerate({
     const printRisk =
       stable === next
         ? stable.metrics.printRisk
-        : computePrintRisk(stable.skeleton, stable.orientation.matrix);
+        : computePrintRisk(
+          stable.printSkeleton ?? stable.skeleton,
+          stable.orientation.matrix,
+          // (A print on a form rests on its mesh: compile.js.)
+          stable.printSkeleton && stable.printSkeleton !== stable.skeleton ? stable.mesh : null,
+        );
     viewer.setPrintRisk({
-      skeleton: stable.skeleton,
+      // (Marked where the print's corners are: compile.js.)
+      skeleton: stable.printSkeleton ?? stable.skeleton,
       flatEdgeIndices: printRisk.flatEdgeIndices,
+      flatPaths: printRisk.flatPaths ?? null,
       overhangFaceIndices: printRisk.overhangFaceIndices,
     });
   } else {

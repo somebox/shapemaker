@@ -202,6 +202,15 @@ performance budget, and export guarantees before promoting it from backlog.
   production job live apart, and only state affects compiled geometry, so a
   new process never touches the shape pipeline. See
   [`PRODUCTION.md`](PRODUCTION.md).
+- **Surface controls are settled ahead of the new softening engine
+  (2026-11-29).** Smooth softens the solid before the shell is built and
+  openings warp with it; Round, a share of each face, replaces Rounding in
+  millimetres and rounds edges and rims; Inner wall goes; Straight and
+  Through sides stay only at Smooth 0; Size is the widest extent of the
+  printed part; old links convert approximately under link version 2 and
+  project format 2. See
+  [research/surface-controls-review.md](research/surface-controls-review.md),
+  section 9.6.
 - **First `localStorage` use is onboarding (and collapsible panel groups), not
   session recovery.** The seen-flag / group-open keys are convenience UI state;
   portable projects and URL hash remain the recovery paths. Optional local

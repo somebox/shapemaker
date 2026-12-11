@@ -1,9 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { adaptStateForBase } from "../src/adapt-base.js";
-import { hullSkeletonForBase, scaleSkeleton, clearPipelineCache } from "../src/pipeline.js";
+import {
+  hullSkeletonForBase, shellSkeletonForBase, scaleSkeleton, clearPipelineCache,
+} from "../src/pipeline.js";
 import { computeLimits } from "../src/limits.js";
 import { compile } from "../src/compile.js";
+import { loadCsg } from "../src/solid/csg.js";
 import { encodeHash, decodeHash } from "../src/hashcodec.js";
 import { BASES, BASE_IDS } from "../src/bases.js";
 import { serializeProjectV1, parseProject } from "../src/project-format.js";
@@ -172,13 +175,14 @@ describe("adaptStateForBase", () => {
 describe("a reshape into a shape where less than a 0.1 mm wall fits", () => {
   /**
    * An edit of a shape setting, as applyEdit in main.js runs it: the new
-   * shape's limits, the adaptation, then the build.
+   * shape's limits (on the skeleton its print is laid out on), the
+   * adaptation, then the build.
    */
   function reshape(draft, edit) {
     clearPipelineCache();
     const next = { ...DEFAULT_STATE, ...draft, ...edit };
     const probe = { ...next, faceIndex: -1 };
-    const sk = scaleSkeleton(hullSkeletonForBase(next.base, probe), probe.circumdiameterMm / 2);
+    const sk = scaleSkeleton(shellSkeletonForBase(next.base, probe), probe.circumdiameterMm / 2);
     const limits = computeLimits(sk, probe);
     const { patch } = adaptStateForBase({ currentState: next, nextBase: next.base, nextLimits: limits });
     const state = { ...next, ...patch };
@@ -208,8 +212,12 @@ describe("a reshape into a shape where less than a 0.1 mm wall fits", () => {
     assert.equal(back.result.validation.ok, true);
   });
 
-  it("Smooth on a truncated, subdivided tetrahedron: no wall fits, and the build refuses the Wall instead of throwing", () => {
-    const draft = { base: "tetrahedron", truncate: 40, subdiv: 1, soften: 50 };
+  it("Smooth on a truncated, subdivided tetrahedron: no wall fits, and the build refuses the Wall instead of throwing", async () => {
+    // Through sides: they are cut from the smoothed skeleton's flat facets.
+    // With other sides the print is laid out on the faces before Smooth
+    // moved them and lies on the form, and a 1.4 mm wall fits.
+    await loadCsg();
+    const draft = { base: "tetrahedron", truncate: 40, subdiv: 1, soften: 50, openingAxis: "through" };
     assert.equal(compile(draft).validation.ok, true);
 
     // A ceiling of about 2e-7 mm. A wall clamped to fit under it throws

@@ -35,6 +35,66 @@ onward every release gets a full entry here, and breaking changes to the
 - **Phones work.** The panel no longer covers the model: the model, status,
   rows and tabs stack, with the tabs under the thumb, and sideways the tabs are
   a rail. Touch targets are at least 44 px.
+
+- **Smooth on a convex, spiked or dimpled shape is a form the shell moves
+  onto**, not a fillet laid over its faces (Subdivide None, with any Sides
+  or no openings).
+  Corners where four or five faces meet come out smooth (they folded up to
+  36°), Smooth reaches all the way to a ball, and Rounding adds to the form's
+  radius instead of competing with it. On spiked shapes the tips and ridges
+  round with the same ball and long spikes come all the way in (a tall
+  icosahedron star's tips stopped at 37.2 mm of 50 at Smooth 100; they now
+  reach the ball at 22.9 mm), and the valleys fill with a fillet (on a
+  distorted shape with low spikes, spikes that meet over ridges blend with
+  their other neighbours as one, and where two of them cross, along a
+  valley between them or round a corner, they have a fillet of their
+  own). On dimpled
+  shapes the ridges and peaks round with the ball and the pits' valleys fill,
+  tapering toward the peaks (a dimpled icosahedron's peaks stopped at 42.2 mm
+  of 50 at Smooth 100; the shape is now a ball of 18.3 mm). Where a dimpled
+  shape's form would take too long to build (irregular peaks, many faces,
+  high Smooth), Smooth is held at the highest setting that does not, and the
+  status says so. Openings
+  keep their place as seen from the centre and get smaller in millimetres as
+  the surface moves in. Straight sides stay straight on the form: on a convex
+  shape every wall runs down its face's normal at every Smooth setting; on
+  spiked and dimpled shapes the walls beside tight edges lean, as they do on
+  plain faces, and the status says how far. A wall that would lie along the
+  smoothed surface turns toward the centre by itself and the rest of its
+  face stays straight; where that does not do, the face keeps Tapered sides,
+  with a status line of its own. A face with a leaning wall is also checked
+  once it is built, and a wall that still passes through the faceted surface
+  turns the same way. Through sides are cut from the form as
+  straight holes of the size they have on the plain shape, with rims rounded
+  along the bent surface. Where the holes would run into each other or off
+  the form's side at the Smooth asked for, Smooth is held at a setting they
+  still fit and the status says which: the shape stops changing there (a
+  cube with the default border holds at 87%), and Smooth moved further past
+  it is answered from the shell already built. Shapes spiked on some faces
+  and dimpled on others keep the fillet. A print on the form is turned as
+  its resting face asks and set down on its own lowest point (the form can
+  lie inside that face, and an opening takes its flat middle away); its
+  size is the mesh's, and its edges run along the form between where its
+  corners lie on it. Print risk reads it there: a face with any of it on
+  the bed is supported, and only the stretches of a curved edge that run
+  flat are marked. Split cuts it in the middle of that height. An opening
+  the form narrows under 0.2 mm stays closed, as on a flat face: measured
+  along the rim's sides as well as at its points (they can pass a few
+  percent nearer the middle), and the Fillet slider's ceiling leaves such a
+  face out.
+
+- **Smooth curves the print of a subdivided shape too.** With Subdivide
+  Once or Twice, Smooth moved the corners and left flat facets between them.
+  A print now lies on the same form as with Subdivide None, with the
+  sub-faces' borders and openings on it: an icosahedron cut twice is a ball
+  at Smooth 100, not a faceted one. Straight sides run down the form's own
+  normal at each opening. It rests, and is measured, on its form as above.
+  The shape itself has not changed: sheets are cut from the faceted
+  skeleton as before, and face numbers, saved designs and links keep their
+  meaning. Through sides on a subdivided shape keep the flat facets, and
+  the status says so. Such a print has about three times the triangles it
+  had.
+
 - **Subdivide moves to Openings**, after Fillet, since it mostly sets how
   many openings there are. Pattern goes with it and is now **Split**
   (Radial or Grid). Smooth stays in Shape. Saved designs and links are
