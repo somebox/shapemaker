@@ -1,13 +1,14 @@
 # Shapemaker
 
 A browser app for designing geometric forms for physical fabrication and art.
-Choose a base shape, scale and modify it with real millimetre dimensions, rest
-it on a face, and export an STL for printing or an SVG line drawing.
+Choose a base shape, scale and modify it with real millimetre dimensions, then
+make it three ways: an STL to 3D print, laser-cut panels with their joints,
+or nets to fold from paper, card or felt.
 
 **Live app:** [somebox.github.io/shapemaker](https://somebox.github.io/shapemaker/)
 
-![Shapemaker — start chooser, shape controls, and an open icosidodecahedron
-frame](media/screenshot-v0.6.png)
+![Shapemaker — the Shape tab, and a spiked dodecahedron with openings at
+Smooth 45%](media/screenshot-v0.17.png)
 
 ## Try it
 
@@ -16,15 +17,50 @@ required. On first visit, a short tip walks through the loop:
 
 1. **Pick a start** — choose a built-in shape from the Start from row.
 2. **Adjust** — the tabs hold Shape (size, jitter, dual, truncate, spike,
-   smooth), Openings (border, fillet, subdivide) and Build (hollow/solid, wall).
-3. **Click a face** — set which side rests on the print bed.
-4. **Export** — the Files tab has the STL for the slicer and an SVG outline.
+   smooth), Openings (border, fillet, subdivide) and Build (Print, Cut or
+   Fold, and that process's settings).
+3. **Click a face** — in Print, set which side rests on the print bed; in
+   Fold, centre the first net on it.
+4. **Export** — the Files tab lists every file the design makes, with
+   Download all.
 
-Share a design with the **Share** control (copies a link that restores the
-same settings). **Export** / **Load** under JSON Model File save and reopen
-a `.shapemaker.json` project on your machine.
+The Files tab also has **Share**, which copies a link to the shape, its
+openings and its print settings, and **Save** / **Open** for a
+`.shapemaker.json` project on your machine. A link always opens in Print; to
+keep a design's Cut or Fold settings, save the project.
 
-## Exports
+## Print, Cut or Fold
+
+The switch at the top of the Build tab picks how the shape gets made. Shape
+and Openings stay the same in every process, but Smooth's curved form is
+Print's alone: Cut and Fold are laid out from the shape's flat faces, so
+Smooth changes them only under Subdivide, where it moves the sub-faces'
+corners.
+
+- **Print** — a hollow or solid shell with walls in millimetres, oriented on
+  its resting face, as an STL.
+- **Cut** — panels from sheet plywood, acrylic or MDF, joined by clips, ties
+  or finger joints, laid out for your laser's bed. A fit strip, cut first,
+  sets how tight the joints are.
+- **Fold** — nets for paper, card or felt, joined with tape, glue flaps or
+  sewn seams. Fold lines are scored (valley and mountain on their own
+  layers), perforated or marked.
+
+Cut and Fold are new and untested on material: none of their files has been
+cut, folded or sewn yet. The [test cuts](docs/examples/test-cuts/) come
+first, and [`docs/PRODUCTION.md`](docs/PRODUCTION.md#5-order-of-work) tracks
+them.
+
+| Fold, assembled | Fold, laid out flat |
+|---|---|
+| [![A spiked dodecahedron as a folded model](media/fold-3d.png)](media/fold-3d.png) | [![The same model's first board, with cut, valley and mountain lines](media/fold-flat.png)](media/fold-flat.png) |
+
+Cut and Fold write one SVG per board in millimetres, one colour per
+operation. Cut with clips made by Print also writes one STL per print
+plate. [`docs/examples/`](docs/examples/) has designs for each, and
+[`docs/PRODUCTION.md`](docs/PRODUCTION.md) the design behind them.
+
+## Print exports
 
 | Hidden-line SVG | Oriented STL | In the slicer |
 |---|---|---|
@@ -35,19 +71,22 @@ a `.shapemaker.json` project on your machine.
 - **SVG** — camera-matched hidden-line drawing (silhouette and crease
   edges), editable in vector tools.
 
-Optional **Print risk** and **Section** tools sit on the viewport: overhang /
-flat-bridge overlays, and a height clip to inspect cavities.
+Optional **Print risk**, **Section** and **Split** tools sit on the
+viewport: overhang / flat-bridge overlays, a height clip to inspect cavities,
+and a cut into two halves, exported as two STLs.
 
 ## What you can change
 
 | Area | Controls |
 |---|---|
 | Shape: start | Platonic solids, icosidodecahedron, cuboctahedron, rhombicosidodecahedron, rhombic 12/30/90, globe, twisted globe, sphere, random hull; named star and ring-ball presets |
-| Shape: size | Overall diameter; Edge length on regular shapes |
+| Shape: size | Overall diameter; Edge length on regular shapes; Density on the sphere and random hull (point count) and the globe and twisted globe (meridian count) |
 | Shape: distort | Jitter (amount, direction, seed), dual, truncate, spike, smooth |
 | Openings | Open or closed faces, polygon or ellipse outline, border, fillet, subdivide (radial or grid split) |
-| Build | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
-| Files | STL, SVG and project files, geometry detail, share link |
+| Build: Print | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
+| Build: Cut | Sheet thickness, join (clips, ties, fingers), board, labels; clips: size, per edge, place, made by (laser or print), and for printed clips width and weld; advanced: kerf, fit, print bed |
+| Build: Fold | Join (tape, flaps, sew, with seam allowance and holes), fold lines (score, perforate, mark), board, labels, the face the first net centres on |
+| Files | Every file the design makes, Download all, geometry detail, warnings, Save, Open, Share |
 
 **Ring balls.** Turn **Dual** on and set **Outline** to Ellipse: Dual swaps
 faces for vertices, so a triangulated sphere becomes pentagon and hexagon

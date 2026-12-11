@@ -7,17 +7,44 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
-## Unreleased
+## [0.17.0] — 2026-12-11
+
+### Added
+
+- **Cut and Fold**: two more ways to make a shape, on a Print / Cut / Fold
+  switch at the top of the Build tab. Shape and Openings are the same in
+  every process; Build shows the chosen process's settings, and Files lists
+  its files. Both are untested on material: none of their files has been
+  cut, folded or sewn yet, and the [test cuts](examples/test-cuts/) come
+  first ([PRODUCTION.md §5](PRODUCTION.md#5-order-of-work)).
+  - **Cut** lays the faces out as panels for a laser cutter in sheet stock
+    (plywood, acrylic, MDF), joined by clips, zip ties or finger joints, with
+    edge numbers to match, on a board picked from machine profiles or sheet
+    sizes. A fit strip, cut first, sets how tightly the joints fit.
+  - **Fold** lays the shape out as nets for paper, card or felt, joined with
+    tape, glue flaps or sewn seams, with fold lines scored, perforated or
+    marked. A fold strip, cut first, tunes the score.
+  - Board files are SVG in millimetres, one per board, one colour per
+    operation (cut, valley fold, mountain fold, engrave). Cut with clips
+    made by Print also writes one STL per print plate.
+    **Flat** on the viewport shows the boards; 3D shows the parts put
+    together.
+  - Cut and Fold build the shape alone, without the printed shell, so they
+    are faster and a Print-only setting can't fail them. They are laid out
+    from the shape's flat faces, so Smooth changes them only under
+    Subdivide, where it moves the sub-faces' corners. Each visit starts
+    in Print; projects saved with a job reopen into it, and changing the job
+    marks the project modified. A shared link carries the shape, its
+    openings and its Print settings, and opens in Print. In Fold, clicking
+    or stepping a face centres the first net on it without turning the
+    model.
+- **`scripts/shapemaker.mjs`**, one command line for every process: `plan`,
+  `build` and `settings`, on a project file or on flags, writing the files
+  the Files tab lists. [`examples/`](examples/) has designs for Cut and
+  Fold.
 
 ### Changed
 
-- Cut and Fold are back in the app without `?sheet`: a Print / Cut / Fold
-  switch at the top of the Build tab shows each process's settings, and the
-  Files tab lists its files. Each visit starts in Print; projects saved with a
-  job reopen into it. Cut and Fold build the shape alone, without the printed
-  shell, so they are faster and a Print-only setting can't fail them; changing
-  the job marks the project modified; and in Fold, clicking or stepping a face
-  centres the first net on it without turning the model.
 - Sides option **Cut** is now **Through**, to leave the word Cut for laser
   cutting. Saved designs and links are unaffected: the stored value was
   already `through`.
@@ -35,7 +62,6 @@ onward every release gets a full entry here, and breaking changes to the
 - **Phones work.** The panel no longer covers the model: the model, status,
   rows and tabs stack, with the tabs under the thumb, and sideways the tabs are
   a rail. Touch targets are at least 44 px.
-
 - **Smooth on a convex, spiked or dimpled shape is a form the shell moves
   onto**, not a fillet laid over its faces (Subdivide None, with any Sides
   or no openings).
@@ -104,10 +130,13 @@ onward every release gets a full entry here, and breaking changes to the
   hover). Split's ? describes Radial and Grid. Screen readers hear the same
   text as each button's description.
 - **Smooth is about 5× faster** on dense meshes, with identical results.
-- **Smooth (`soften`) works directly on every shape**: with Subdivide None
-  it rounds the shell's edges and corners and keeps every face and opening,
-  and Smooth is unlocked under Grid and Spike (softening star spikes into
-  rounded lobes and relaxing concave valleys into saddle transitions).
+- **Smooth (`soften`) works on every shape**: it no longer needs Subdivide,
+  and is unlocked under Grid and Spike. On convex, spiked and dimpled shapes
+  it is the form above. The rest keep a fillet that rounds the shell's
+  edges and corners and keeps every face and opening: any other shape (one
+  spiked on some faces and dimpled on others, say), a form refused while it
+  is built, and Through holes that fit the form at no Smooth setting or do
+  not cut it as one body with a hole per opening.
 - **Split is faster on dense shapes**: choosing the cut on a subdivided globe
   (380,000 triangles) takes about a quarter of the time. The cut it picks is
   the same.
