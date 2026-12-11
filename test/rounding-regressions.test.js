@@ -175,6 +175,12 @@ const CROSSING = [
   // face. It is fanned from the middle of the part of the outline's
   // inside that does see all of it.
   { base: "twistedglobe", wallMm: 2.4, roundingMm: 0.5, jitter: 20, jitterMode: "radial", truncate: 40, borderFraction: 0.36, filletMm: 0, seed: 2190, wallModes: ["even"] },
+  // Straight sides on needle faces from Subdivide: the zip centre sits
+  // 1.1 mm off the centroid of a face 0.3 mm wide, so the rim lips leave on
+  // rays the boundary does not share. The band from the boundary to the
+  // lip's first ring folded in the face plane (one quad's triangle turned
+  // over against its neighbour), and the float32 scan saw it cross the lip.
+  { base: "random", wallMm: 2.4, roundingMm: 0.5, truncate: 15, jitter: 8, jitterMode: "radial", borderFraction: 0.6, filletMm: 0, seed: 1483, points: 12, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", wallModes: ["scaled"] },
 ];
 
 describe("Stage-2 rounding does not fold through itself", () => {
@@ -191,6 +197,90 @@ describe("Stage-2 rounding does not fold through itself", () => {
       });
     }
   }
+});
+
+/**
+ * The shell as its STL holds it, for the crossing scan: placed on its
+ * resting face, with any repair placing needs (`placeForStl`, as
+ * `writeBinaryStl` writes it), and rounded to float32.
+ */
+function asStl(r) {
+  const { positions, indices } = placeForStl(r.mesh, r.orientation.matrix);
+  return { positions: new Float32Array(positions), indices };
+}
+
+/**
+ * The triangles of face `f` that lie flat in a plane parallel to it (the
+ * band of the outer face and the band of the inner face), one entry per
+ * plane, farthest along the face's normal first: whether any turn with the
+ * normal and whether any turn against it. The outer band faces out and the
+ * inner band in, so each plane should turn one way only, [true, false]
+ * then [false, true]; a band folded in its plane has triangles both ways.
+ */
+function bandTurns(r, f) {
+  const sp = r.skeleton.positions;
+  const ring = r.skeleton.faces[f].map((i) => [sp[3 * i], sp[3 * i + 1], sp[3 * i + 2]]);
+  const n = [0, 0, 0];
+  ring.forEach((a, k) => {
+    const b = ring[(k + 1) % ring.length];
+    n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+    n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+    n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+  });
+  const dot = (p) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+  const { positions64: P, indices: I, faceId } = r.mesh;
+  const planes = new Map();
+  for (let t = 0; t < faceId.length; t++) {
+    if (faceId[t] !== f) continue;
+    const [a, b, c] = [0, 1, 2].map((k) => P.subarray(3 * I[3 * t + k], 3 * I[3 * t + k] + 3));
+    const d = [a, b, c].map(dot);
+    if (Math.max(...d) - Math.min(...d) > 1e-7 * Math.hypot(...n)) continue;
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const turn = dot([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]);
+    const key = (d[0] / Math.hypot(...n)).toFixed(5);
+    const plane = planes.get(key) ?? { d: d[0], along: false, against: false };
+    if (turn > 0) plane.along = true;
+    else plane.against = true;
+    planes.set(key, plane);
+  }
+  return [...planes.values()].sort((p, q) => q.d - p.d).map((p) => [p.along, p.against]);
+}
+
+describe("the band from a Straight face's edge to its rim", () => {
+  // Needle faces from Subdivide: the zip centre sits off the centroid, so
+  // the rim lips leave on rays the boundary does not share, and one quad of
+  // the band from the boundary to the lip turned over in the face plane.
+  const base = { base: "random", truncate: 15, jitterMode: "radial", borderFraction: 0.6, filletMm: 0, subdiv: 2, edgeDiv: 4, openingStyle: "ellipse", openingAxis: "normal", wallMode: "scaled" };
+
+  it("takes the other diagonal where it holds, and keeps the rim's radius", () => {
+    // Seed 1483 (in CROSSING above): on three faces one quad of the outer
+    // band turned over. The other diagonal holds on every quad, so each
+    // keeps the radius it had before the band was checked.
+    const r = compile({ ...base, seed: 1483, points: 12, wallMm: 2.4, roundingMm: 0.5, jitter: 8 });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    const kept = { 256: 0.11896417320173769, 258: 0.11949447128211332, 259: 0.1525053664104845 };
+    for (const [f, mm] of Object.entries(kept)) {
+      const used = r.metrics.faceMetrics[f].roundingUsedMm;
+      assert.ok(Math.abs(used - mm) < 1e-9, `face ${f}: rim rounding ${used} mm, was ${mm} mm`);
+      assert.deepEqual(bandTurns(r, Number(f)), [[true, false], [false, true]], `face ${f}`);
+    }
+    assert.deepEqual(selfIntersections(asStl(r), 5), []);
+  });
+
+  it("halves the rim's radius where neither diagonal holds, and zips the inner band for the radius kept", () => {
+    // Seed 269: on face 2334 a quad of the outer band turns over on both
+    // diagonals at the full radius (0.0847 mm), and holds at half of it.
+    // The inner band is zipped to the lip's last ring at that half radius:
+    // the radius halves for both bands together, so the inner one must
+    // turn one way as well, and the STL close without crossing itself.
+    const r = compile({ ...base, seed: 269, wallMm: 4, roundingMm: 3, jitter: 20 });
+    assert.equal(r.validation.ok, true, r.validation.errors[0]?.message);
+    const used = r.metrics.faceMetrics[2334].roundingUsedMm;
+    assert.ok(Math.abs(used - 0.0847161420390566 / 2) < 1e-9, `face 2334: rim rounding ${used} mm`);
+    assert.deepEqual(bandTurns(r, 2334), [[true, false], [false, true]]);
+    assert.deepEqual(selfIntersections(asStl(r), 5), []);
+    assert.equal(flatInStl(placedStl(r)), 0);
+  });
 });
 
 describe("edges float32 cannot hold", () => {
