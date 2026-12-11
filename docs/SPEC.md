@@ -845,7 +845,9 @@ boundary samples lie on rays from the centroid and the lip's on rays from
 `o`: on a needle face a lip point can come so close to the boundary edge
 that a triangle of its quad turns over. That quad is split on its other
 diagonal (`bandSplits`; both rings lie in the face plane, so the rim keeps
-its shape and radius). Where neither diagonal holds, the radius halves
+its shape and radius; where Smooth leaves a subdivided face a little out of
+flat, the boundary ring is off that plane by as much, and the two cuts differ
+by no more, a few microns). Where neither diagonal holds, the radius halves
 with the inner lip's, or the rim stays sharp. An internal invariant failure during rounding
 does not emit a corrupt mesh — the last valid preview stays on screen.
 Before the mesh is checked, an edge whose two ends are one point in float32
