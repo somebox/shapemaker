@@ -80,12 +80,12 @@ and a cut into two halves, exported as two STLs.
 | Area | Controls |
 |---|---|
 | Shape: start | Platonic solids, icosidodecahedron, cuboctahedron, rhombicosidodecahedron, rhombic 12/30/90, globe, twisted globe, sphere, random hull; named star and ring-ball presets |
-| Shape: size | Overall diameter; Edge length on regular shapes |
+| Shape: size | Overall diameter; Edge length on regular shapes; Density (point count) on the globe, twisted globe, sphere and random hull |
 | Shape: distort | Jitter (amount, direction, seed), dual, truncate, spike, smooth |
 | Openings | Open or closed faces, polygon or ellipse outline, border, fillet, subdivide (radial or grid split) |
 | Build: Print | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
-| Build: Cut | Sheet thickness, join (clips, ties, fingers), board, labels; advanced: kerf, fit |
-| Build: Fold | Join (tape, flaps, sew), fold lines (score, perforate, mark), board, labels, the face the first net centres on |
+| Build: Cut | Sheet thickness, join (clips, ties, fingers), board, labels; clips: size, per edge, place, made by (laser or print), and for printed clips width and weld; advanced: kerf, fit, print bed |
+| Build: Fold | Join (tape, flaps, sew, with seam allowance and holes), fold lines (score, perforate, mark), board, labels, the face the first net centres on |
 | Files | Every file the design makes, Download all, geometry detail, warnings, Save, Open, Share |
 
 **Ring balls.** Turn **Dual** on and set **Outline** to Ellipse: Dual swaps
