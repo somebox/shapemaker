@@ -7,7 +7,7 @@
  */
 
 import { extractPanels } from "./panels.js";
-import { buildCut, fitCoupon } from "./cut.js";
+import { buildCut, fitCoupon, gripGauges } from "./cut.js";
 import { buildFold } from "./fold.js";
 import { packParts, BOARD_PROFILES } from "./layout.js";
 import { boardSvg, LAYERS } from "./svg.js";
@@ -29,12 +29,19 @@ export function buildSheet(skeleton, opts) {
   const extracted = extractPanels(skeleton);
   const res = opts.mode === "cut" ? buildCut(extracted, opts) : buildFold(extracted, opts);
   // Printed clips are tried in the strip themselves, so it takes their tabs.
-  const tabbed = res.parts.some((p) => p.print) ? { slotMm: res.dims.tw, slotLongMm: res.dims.w + res.dims.c, key: false } : {};
+  const onPlates = res.parts.some((p) => p.print);
+  const tabbed = onPlates ? { slotMm: res.dims.tw, slotLongMm: res.dims.w + res.dims.c, key: false } : {};
+  // Teeth can't be judged from numbers, so a clip with Grip brings gauges of
+  // every tooth height, made the way the clips are.
+  const gauges = opts.coupon && res.dims.grip > 0 && res.parts.some((p) => p.kind === "clip")
+    ? gripGauges(res.dims, { printed: onPlates, kerfMm: opts.kerfMm }) : null;
+  if (gauges) Object.assign(tabbed, { slotLongMm: res.dims.w + res.dims.c, gauges: onPlates ? [] : gauges });
   const parts = [...res.parts, ...(opts.mode === "cut" && opts.coupon ? [fitCoupon({ ...opts, ...tabbed })] : [])];
   // Printed clips go to print plates instead of the boards.
   const printed = parts.filter((p) => p.print);
   const { boards, oversize } = packParts(parts.filter((p) => !p.print), opts.board, { marginMm: opts.marginMm, gapMm: opts.gapMm });
   const plates = printed.length ? clipPlates(printed, opts.printBed ?? PRINT_BEDS["prusa-core-one"]) : [];
+  const gripTest = gauges && onPlates ? packParts(gauges, opts.printBed ?? PRINT_BEDS["prusa-core-one"], { marginMm: 5, gapMm: 3 }).boards[0] : null;
   const warnings = [...res.warnings];
   if (oversize.length) warnings.push(`${oversize.length} parts are larger than the board (${oversize.slice(0, 3).join(", ")}…)`);
   const offBed = bedWarning(plates);
@@ -45,6 +52,7 @@ export function buildSheet(skeleton, opts) {
     parts,
     boards,
     plates,
+    gripTest,
     joins: res.joins,
     links: res.links ?? [],
     dims: res.dims,

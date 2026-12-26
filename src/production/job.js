@@ -9,6 +9,7 @@
  */
 
 import { BOARD_PROFILES } from "../sheet/layout.js";
+import { GRIPS } from "../sheet/cut.js";
 import { PRINT_BEDS } from "../sheet/printclips.js";
 
 export const PROCESSES = Object.freeze(["print", "cut", "fold"]);
@@ -69,6 +70,11 @@ export const JOB_DEFS = Object.freeze({
     ], { group: "clips", when: spreads }),
     // Never thinner than the sheet: its slots have to take the sheet.
     range("clipWidthMm", "Width", 1, 12, 0.5, "mm", 3, { group: "clips", when: printsClips, floor: (m) => m.sheetMm }),
+    // How far the teeth stand out, by the sheet they suit (GRIPS in cut.js).
+    choice("gripMm", "Grip", 0, [
+      [0, "Off", "Smooth tabs. Use this for acrylic (plexi): teeth can crack it"],
+      ...GRIPS.map(([name, mm]) => [mm, name, `Teeth ${mm} mm high: the tab slides in and resists coming out`]),
+    ], { group: "clips", when: hasClips }),
     range("kerfMm", "Kerf", 0, 0.4, 0.01, "mm", 0, { group: "advanced" }),
     // Tenths of a millimetre, as the fit strip's slots are labelled.
     choice("clearanceMm", "Fit", 0.1, [

@@ -11,6 +11,7 @@ import { apply } from "../sheet/geom2.js";
 import { boardSvg, LAYERS } from "../sheet/svg.js";
 import { plateMesh, PRINT_BEDS, INTERSECTIONS } from "../sheet/printclips.js";
 import { foldTestStrip, FOLD_STRIP_MM } from "../sheet/fold.js";
+import { GRIPS } from "../sheet/cut.js";
 import { packParts } from "../sheet/layout.js";
 import { designStem } from "./names.js";
 import { fmt, plural } from "./summary.js";
@@ -47,7 +48,9 @@ export function sheetViews(prod) {
       label: `Print ${joined ? INTERSECTIONS : plate.letter}${nth && `-${nth}`}`, items: plate.items, size: bed,
     };
   });
-  return [...boards, ...plates];
+  const { gripTest } = prod.sheet;
+  const grip = gripTest ? [{ kind: "grip", plate: gripTest, id: "grip-test", label: "Print grip test", items: gripTest.items, size: bed }] : [];
+  return [...boards, ...grip, ...plates];
 }
 
 /** A small SVG of parts on a board or bed, for the export list. */
@@ -103,6 +106,16 @@ function sheetArtifacts(prod, stem0) {
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
   // Not while intersections are being joined, which will change them.
   const bed = cutting ? PRINT_BEDS[m.printBed] : null;
+  const grip = views.find((v) => v.kind === "grip");
+  if (grip) {
+    const name = `${stem}_grip-test`;
+    files.push({
+      id: grip.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
+      detail: `Print this first · notches: ${GRIPS.map(([g], i) => `${i + 1} ${g}`).join(", ")} · ${bed.label}`,
+      thumb: () => thumbSvg(grip.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
+      bytes: () => writeBinaryStl(plateMesh(grip.plate, prod.sheet.dims.t), { header: name }),
+    });
+  }
   for (const view of prod.weld?.pending ? [] : views.filter((v) => v.kind === "plate")) {
     const { plate } = view;
     const name = `${stem}_${view.id}`;
@@ -170,6 +183,11 @@ export function exportNotes(prod) {
   if (prod.process === "cut") {
     const gauge = prod.sheet.plates.length ? "a printed clip's tab" : "the key";
     notes.push(`Cut the fit strip first and push ${gauge} into its slots; set Fit under Advanced to the slot that takes it snugly.`);
+    if (prod.sheet.dims.grip > 0 && Object.keys(prod.sheet.stats.clips).length) {
+      const from = prod.sheet.gripTest ? "on the grip test print" : "cut beside the strip";
+      notes.push(`Then try the notched handles ${from} in that slot (${GRIPS.map(([g], i) => `${i + 1} notch${i ? "es" : ""} ${g}`).join(", ")}), and set Grip to the highest that still goes in by hand. A panel pushes onto all its tabs at once, so go lower if in doubt.`);
+      notes.push("Clips with teeth mark their slots when pulled out: check the order of assembly before pushing them home.");
+    }
   }
   if (prod.process === "fold" && prod.job.fold.foldStyle === "score" && prod.job.fold.join !== "sew") {
     notes.push("Cut the fold strip on a scrap first: V and M should fold cleanly without cutting through; P is a perforated line for comparison.");

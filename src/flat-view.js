@@ -21,6 +21,7 @@ function partLabel(part) {
   if (part.kind === "clip") return `Clip ${part.name.replace(/^clip /, "")} · edge ${part.joint}${part.print ? " · printed" : ""} · ${see}`;
   if (part.kind === "net") return `Net ${part.name.replace(/^net /, "")} · ${plural(part.panels.length, "face")} · ${see}`;
   if (part.kind === "weld") return `Intersection piece · ${part.clips.length} clips in one · ${see}`;
+  if (part.kind === "gauge") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · try it in the fit strip`;
   if (part.kind === "coupon") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · cut this first to check the slot fit`;
   return part.name;
 }
@@ -47,12 +48,12 @@ export function createFlatView(host, { onPick }) {
     const views = sheetViews(prod);
     index = Math.min(index, Math.max(0, views.length - 1));
     const view = views[index];
-    const plate = view.kind === "plate";
+    const plate = view.kind !== "board";
     const size = view.size;
     tip.hidden = true;
     tabs.replaceChildren(
       ...views.map((v, i) =>
-        Object.assign(el("button", { type: "button", className: `sheet-tab${v.kind === "plate" ? " sheet-tab--plate" : ""}`, textContent: v.label, "aria-pressed": String(v === view) }), {
+        Object.assign(el("button", { type: "button", className: `sheet-tab${v.kind !== "board" ? " sheet-tab--plate" : ""}`, textContent: v.label, "aria-pressed": String(v === view) }), {
           onclick: () => {
             index = i;
             paint(prod);

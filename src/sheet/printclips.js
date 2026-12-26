@@ -10,7 +10,7 @@
 import { packParts } from "./layout.js";
 import { apply, convexHull, compareMm } from "./geom2.js";
 import { printedClipSolid, linkSolid } from "./assembly.js";
-import { chamferedPrism, chamferOf } from "./prism.js";
+import { clipPrism } from "./prism.js";
 
 /** The `letter` of a plate of intersection pieces. */
 export const INTERSECTIONS = "intersections";
@@ -59,9 +59,7 @@ export function plateMesh(plate, t) {
       for (let i = 0; i < I.length; i += 3) tris.push([at(I[i]), at(I[i + 1]), at(I[i + 2])]);
       continue;
     }
-    const outline = part.paths.find((p) => p.layer === "cut" && p.closed).pts.map((q) => apply(tf, q));
-    const thick = part.thick ?? t;
-    tris.push(...chamferedPrism(outline, thick, chamferOf(thick)));
+    tris.push(...clipPrism(part, t, tf));
   }
   // One point per place, as computed (before float32 rounds it).
   const seen = new Map();

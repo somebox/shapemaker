@@ -8,7 +8,7 @@ import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
 import { area, apply, convexHull, edgeRect, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
 import { plateMesh, weldPlates, PRINT_BEDS } from "../src/sheet/printclips.js";
 import { printedClipSolid } from "../src/sheet/assembly.js";
-import { chamferedPrism } from "../src/sheet/prism.js";
+import { chamferedPrism, clipPrism } from "../src/sheet/prism.js";
 import { writeBinaryStl } from "../src/export/stl.js";
 import { DEGENERATE_AREA2 } from "../src/mesh.js";
 import { loadCsg, weldTouching } from "../src/solid/csg.js";
@@ -281,6 +281,69 @@ describe("sheet cut mode", () => {
       assert.ok(kept.some((p) => Math.hypot(p[0] + 9, p[1]) < 1e-6), "arm end kept");
       assert.ok(kept.some((p) => Math.hypot(p[0] + 7.5, p[1]) < 1e-6), "tab foot kept");
     }
+  });
+
+  it("keeps the tabs of wide printed clips on thin sheet", () => {
+    const res = cut({ base: "cube", circumdiameterMm: 150 }, { join: "clips", clipsBy: "print", clipWidthMm: 4, sheetMm: 1 });
+    const clip = res.parts.find((p) => p.print);
+    const top = Math.max(...clipPrism(clip, 1).flat().map((p) => p[1]));
+    assert.ok(Math.abs(top - 1) < 1e-9, `the tab stands ${top} mm through a 1 mm sheet`);
+  });
+
+  describe("grip", () => {
+    const onRhombic = (opts) => cut({ base: "rhombictriaconta", circumdiameterMm: 220 }, { join: "clips", clipsBy: "print", coupon: true, ...opts });
+
+    it("closes every toothed solid, and its plate writes", () => {
+      for (const sheetMm of [1, 2, 3, 5]) {
+        for (const gripMm of [0.1, 0.35]) {
+          const res = onRhombic({ sheetMm, clipWidthMm: 4, gripMm });
+          for (const plate of [res.gripTest, ...res.plates]) {
+            const edges = new Map();
+            for (const { part } of plate.items.slice(0, 3)) {
+              edges.clear();
+              for (const tri of clipPrism(part, sheetMm)) tri.forEach((p, i) => {
+                const e = `${p}|${tri[(i + 1) % 3]}`;
+                edges.set(e, (edges.get(e) ?? 0) + 1);
+              });
+              for (const [e, n] of edges) assert.ok(n === 1 && edges.has(e.split("|").reverse().join("|")), `${sheetMm} mm, ${part.name}: ${e}`);
+            }
+            assert.doesNotThrow(() => writeBinaryStl(plateMesh(plate, sheetMm)));
+          }
+        }
+      }
+    });
+
+    it("ramps in from the tip and drops back facing the clip", () => {
+      const clip = onRhombic({ sheetMm: 2, gripMm: 0.2 }).parts.find((p) => p.print);
+      assert.equal(clip.teeth.length, 4, "two flanks on each of two tabs");
+      for (const { a, b, pts } of clip.teeth) {
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+        const up = (p) => (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1];
+        const out = (p) => Math.abs((p[0] - a[0]) * n[1] - (p[1] - a[1]) * n[0]);
+        for (let i = 0; i < pts.length; i += 2) {
+          assert.ok(Math.abs(out(pts[i + 1]) - 0.2) < 1e-9);
+          const back = up(pts[i + 1]) - up(pts[i]), ramp = up(pts[i + 2] ?? b) - up(pts[i + 1]);
+          assert.ok(back > 0 && ramp > 4 * back, `back ${back}, ramp ${ramp}`);
+        }
+      }
+    });
+
+    it("leaves clips and strip alone when off, and brings gauges when on", () => {
+      const off = onRhombic({ gripMm: 0 }), on = onRhombic({ gripMm: 0.2 });
+      assert.equal(off.gripTest, null);
+      assert.deepEqual(off.parts, onRhombic({}).parts);
+      assert.equal(on.gripTest.items.length, 3);
+      // A gauge's slot is a tab long, or the teeth would miss its ends.
+      const slot = on.parts.find((p) => p.kind === "coupon").paths[1].pts;
+      assert.ok(Math.abs(slot[2][1] - slot[0][1] - on.dims.w - on.dims.c) < 1e-9);
+      // Laser clips: teeth in the outline, gauges on the board.
+      const laser = onRhombic({ clipsBy: "cut", gripMm: 0.2 }), plain = onRhombic({ clipsBy: "cut" });
+      const points = (res) => res.parts.find((p) => p.kind === "clip").paths[0].pts.length;
+      assert.ok(points(laser) > points(plain));
+      assert.equal(laser.gripTest, null);
+      const loops = (res) => res.parts.find((p) => p.kind === "coupon").paths.filter((p) => p.layer === "cut").length;
+      assert.equal(loops(laser), loops(plain) + 3);
+    });
   });
 
   it("glues edges too short for a joint", () => {

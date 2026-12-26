@@ -9,6 +9,15 @@ onward every release gets a full entry here, and breaking changes to the
 
 ## [Unreleased]
 
+### Added
+
+- **Cut: Grip.** Small teeth on the clips' tabs, ramped so a tab slides into
+  its slot and resists coming out. Off, MDF, Ply or Card sets how far they
+  stand out (0.1, 0.2 or 0.35 mm); leave it off for acrylic, which teeth can
+  crack. Works for printed and laser-cut clips, and brings a grip test: three
+  notched handles, one per height, to try in the fit strip. The heights are a
+  first guess, untested on material.
+
 ### Changed
 
 - **Cut: clips go in the Middle or at Intersections.** Intersections replaces
@@ -32,6 +41,9 @@ onward every release gets a full entry here, and breaking changes to the
   with no room for one is glued, and the status line says so.
 - Small printed clips lost the square shoulder beside some of their tabs, on
   most shapes in 3 mm sheet, and wouldn't have sat flat against the panel.
+
+- Printed clips much wider than a thin sheet (3 mm on 1 mm) lost their tabs
+  altogether; the chamfer now shrinks to suit the sheet.
 
 ## [0.17.0] — 2026-12-11
 

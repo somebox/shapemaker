@@ -16,7 +16,7 @@
 import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 import { fromFaceFrame } from "../faceframe.js";
 import { panelOpenings } from "./panels.js";
-import { chamferedPrism, chamferOf } from "./prism.js";
+import { chamferedPrism, chamferOf, clipPrism } from "./prism.js";
 
 const v = {
   add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
@@ -191,8 +191,7 @@ export function printedClipSolid(skeleton, extracted, part, t) {
   // keep the triangles facing outward by flipping them when it does.
   const o = to3([0, 0]), X = v.sub(to3([1, 0]), o), Y = v.sub(to3([0, 1]), o);
   const mirrored = v.dot(v.cross(X, Y), e) < 0;
-  const outline = part.paths.find((p) => p.layer === "cut" && p.closed).pts;
-  return chamferedPrism(outline, tw, chamferOf(tw)).map((tri) => (mirrored ? [tri[0], tri[2], tri[1]] : tri).map(at3));
+  return clipPrism(part, tw).map((tri) => (mirrored ? [tri[0], tri[2], tri[1]] : tri).map(at3));
 }
 
 /** The plate under a panel's corner that joins two clips, in model coordinates. */

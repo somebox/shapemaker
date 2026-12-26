@@ -459,6 +459,16 @@ describe("artifacts", () => {
     assert.match(listArtifacts(prod)[0].detail, /printed clip's tab/);
   });
 
+  it("lists the grip test first among the prints, before the pieces are joined too", async () => {
+    const prod = produce(compileShape(dodeca), { process: "cut", cut: { clipPlace: "intersections", gripMm: 0.2 } });
+    const stls = (p) => listArtifacts(p).filter((f) => f.name.endsWith(".stl")).map((f) => f.id);
+    assert.deepEqual(stls(prod), ["grip-test"]);
+    const done = await finishProduction(prod);
+    assert.equal(done.weld.error, undefined);
+    assert.deepEqual(stls(done).slice(0, 2), ["grip-test", "intersections"]);
+    assert.match(exportNotes(done)[1], /notched handles/);
+  });
+
   it("keeps the key for sheet clips", () => {
     const prod = produce(compileShape(dodeca), { process: "cut" });
     const strip = prod.sheet.parts.find((p) => p.kind === "coupon");

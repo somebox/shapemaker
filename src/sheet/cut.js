@@ -22,10 +22,11 @@
 
 import {
   add, sub, mul, dot, unit, leftNormal, offsetEdges, offsetPolygon, area,
-  edgeRect, convexHull, convexOverlap, compareMm, centroid, len, filletCorners, circle, pointInPoly,
+  edgeRect, convexHull, convexOverlap, compareMm, bbox, centroid, len, filletCorners, circle, pointInPoly,
 } from "./geom2.js";
 import { insideView, panelOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
 import { armBody, plateBody, bodyIndex } from "./bodies.js";
+import { chamferOf } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
 
 const D2R = Math.PI / 180;
@@ -65,6 +66,7 @@ const CLIP_SIZES = Object.freeze({
  *   clipWidthMm?: number,  printed clips only; laser clips are the sheet's thickness
  *   clearanceMm?: number,
  *   kerfMm?: number,
+ *   gripMm?: number,  how far the teeth on a clip's tabs stand out; 0 for none
  *   tieHoleMm?: number,
  *   labels?: boolean,
  *   openings?: { generator: object, borderFraction: number, filletMm: number } | null,
@@ -178,7 +180,7 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size };
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, grip: opts.gripMm ?? 0 };
   const linksOn = new Map();
   for (const link of links) linksOn.set(link.panel, [...(linksOn.get(link.panel) ?? []), link.poly]);
   const parts = [];
@@ -263,7 +265,7 @@ function cutWith(extracted, opts, size) {
       // The intersection this clip belongs to, if any.
       const vertex = p.ends && (i === 0 ? p.ends[0] : i === p.at.length - 1 ? p.ends[1] : undefined);
       const part = printed
-        ? { ...clipPart(p, letter, { ...dims, kerf: 0, labels: false }), print: true }
+        ? { ...clipPart(p, letter, { ...dims, kerf: 0, labels: false, printed }), print: true }
         : clipPart(p, letter, { ...dims, kerf, labels });
       parts.push({ ...part, joint: p.joint.id, at, thick: tw, ...(vertex !== undefined && { vertex }) });
     }
@@ -556,7 +558,7 @@ function panelIdLabel(text, outline, sides) {
  * panels' inner surfaces leave the edge point O at the dihedral θ, the clip
  * sits on the inside and sends one tab through each panel's slot.
  */
-function clipPart(plan, letter, { t, w, web, reach, D, kerf, labels }) {
+function clipPart(plan, letter, { t, w, web, reach, D, tw, kerf, labels, grip, printed }) {
   const a = plan.th;
   const dA = [-1, 0], nA = [0, 1], dB = [-Math.cos(a), -Math.sin(a)], nB = [Math.sin(a), -Math.cos(a)];
   const bisIn = [Math.cos(Math.PI + a / 2), Math.sin(Math.PI + a / 2)];
@@ -572,12 +574,73 @@ function clipPart(plan, letter, { t, w, web, reach, D, kerf, labels }) {
   // the heel. Corners against the panels and the slot tabs stay square.
   poly = filletCorners(poly, poly.map((_, i) => (i === 11 || i === 13 ? D : i === 12 ? D / 3 : 0)));
   if (area(poly) < 0) poly = poly.reverse();
+  const teeth = [[A, dA, nA], [B, dB, nB]].flatMap(([on, d, n]) => tabTeeth(on(hc), on(hc + w), d, n, t, grip));
+  if (!printed) poly = withTeeth(poly, teeth);
   const paths = [{ layer: "cut", closed: true, pts: offsetPolygon(poly, kerf / 2) }];
   if (labels) {
     const at = mul(bisIn, (0.5 * D) / Math.sin(a / 2));
     for (const pts of strokeText(letter, Math.min(3, 0.4 * D), at, [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });
   }
-  return { name: `clip ${letter}`, kind: "clip", paths };
+  return { name: `clip ${letter}`, kind: "clip", paths, ...(printed && { teeth, chamfer: tabChamfer(tw, t) }) };
+}
+
+/** A printed clip's chamfer, small enough to leave a thin sheet's tab whole. */
+const tabChamfer = (tw, t) => Math.min(chamferOf(tw), 0.4 * t);
+
+/**
+ * Teeth on a tab's two flanks, so it slides into its slot and resists coming
+ * out: from the tip each one ramps outward, then drops back almost square,
+ * facing the clip. `inner` and `outer` are the feet of the flanks, d points
+ * from one to the other and n along the tab, t long.
+ */
+function tabTeeth(inner, outer, d, n, t, grip) {
+  if (!(grip > 0)) return [];
+  // The first back stands clear of the slot's rim; at most four teeth, by
+  // the tip, no closer than a printer or a laser can draw them.
+  const rim = Math.min(0.3, 0.25 * t), count = Math.min(4, Math.max(1, Math.floor((t - rim) / 0.8)));
+  const pitch = Math.min(1.2, (t - rim) / count), start = t - count * pitch;
+  const profile = Array.from({ length: count }, (_, i) => start + i * pitch).flatMap((y) => [[y, 0.03], [y + 0.1, grip]]);
+  return [[inner, mul(d, -1)], [outer, d]].map(([foot, out]) => ({
+    a: foot, b: add(foot, mul(n, t)), pts: profile.map(([y, x]) => add(add(foot, mul(n, y)), mul(out, x))),
+  }));
+}
+
+/** An outline with its teeth drawn in, for a clip cut from the sheet. */
+function withTeeth(poly, teeth) {
+  const same = (u, v) => len(sub(u, v)) < 1e-9;
+  return poly.flatMap((p, i) => {
+    const q = poly[(i + 1) % poly.length];
+    for (const { a, b, pts } of teeth) {
+      if (same(a, p) && same(b, q)) return [p, ...pts];
+      if (same(b, p) && same(a, q)) return [p, ...pts.slice().reverse()];
+    }
+    return [p];
+  });
+}
+
+/** Tooth heights on offer, mm, by what they suit; Grip in job.js lists them. */
+export const GRIPS = Object.freeze([["MDF", 0.1], ["Ply", 0.2], ["Card", 0.35]]);
+
+/**
+ * Handles with one clip tab each, a tooth height apiece, to push into the fit
+ * strip: one notch in the back for the lowest teeth, two for the next, three
+ * for the highest.
+ */
+export function gripGauges({ t, w, tw }, { printed, kerfMm = 0 }) {
+  const W = Math.max(18, w + 6), H = 10, step = 4;
+  return GRIPS.map(([name, grip], i) => {
+    const x0 = -w / 2, n = i + 1;
+    const notches = Array.from({ length: n }, (_, k) => (k - (n - 1) / 2) * step)
+      .flatMap((x) => [[x - 1, -H], [x - 1, 1.5 - H], [x + 1, 1.5 - H], [x + 1, -H]]);
+    const poly = [[-W / 2, -H], ...notches, [W / 2, -H], [W / 2, 0], [w / 2, 0], [w / 2, t], [x0, t], [x0, 0], [-W / 2, 0]];
+    const teeth = tabTeeth([x0, 0], [w / 2, 0], [1, 0], [0, 1], t, grip);
+    const pts = printed ? poly : offsetPolygon(withTeeth(poly, teeth), kerfMm / 2);
+    return {
+      name: `grip ${name}`, kind: "gauge", thick: tw,
+      paths: [{ layer: "cut", closed: true, pts }],
+      ...(printed && { teeth, chamfer: tabChamfer(tw, t) }),
+    };
+  });
 }
 
 /**
@@ -585,10 +648,12 @@ function clipPart(plan, letter, { t, w, web, reach, D, kerf, labels }) {
  * slotMm is the sheet thickness, or a printed clip's width, and slotLongMm
  * its tab's span; a printed tab is the gauge then, so no key), a tie hole,
  * and a key cut from the same sheet to push into them. One part, so the key
- * can't be packed away from its strip.
+ * can't be packed away from its strip. With `gauges` (grip on) the slots are
+ * exactly a tab long, for the teeth to bite, and gauges cut from the sheet
+ * lie beside the key.
  */
-export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true }) {
-  const w = Math.max(2 * t, 5, slotLongMm), pitch = Math.max(12, w + 7, slotMm + 7);
+export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true, gauges = null }) {
+  const w = gauges ? slotLongMm : Math.max(2 * t, 5, slotLongMm), pitch = Math.max(12, w + 7, slotMm + 7);
   const deltas = [-0.2, -0.1, 0, 0.1, 0.2];
   const W = pitch * (deltas.length + 1) + 6, H = w + 18;
   const paths = [{ layer: "cut", closed: true, pts: offsetPolygon([[0, 0], [W, 0], [W, H], [0, H]], kerfMm / 2) }];
@@ -601,5 +666,11 @@ export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, s
   });
   paths.push({ layer: "cut", closed: true, pts: offsetPolygon(circle([W - pitch / 2, H / 2], tieHoleMm / 2, 24), -kerfMm / 2) });
   if (key) paths.push({ layer: "cut", closed: true, pts: offsetPolygon([[0, H + 3], [24, H + 3], [24, H + 3 + w], [0, H + 3 + w]], kerfMm / 2) });
+  let x = 0;
+  for (const g of gauges ?? []) {
+    const b = bbox(g.paths[0].pts);
+    paths.push({ ...g.paths[0], pts: g.paths[0].pts.map((p) => add(p, [x - b.minX, H + 6 + w - b.minY])) });
+    x += b.maxX - b.minX + 3;
+  }
   return { name: "fit strip", kind: "coupon", paths };
 }
