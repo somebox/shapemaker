@@ -5,10 +5,11 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
+import { area, apply, insetEdges, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
 import { plateMesh, buildConnectors } from "../src/sheet/printclips.js";
 import { fromFaceFrame } from "../src/faceframe.js";
-import { standing } from "../src/sheet/connectors.js";
+import { standing, sturdy } from "../src/sheet/connectors.js";
+import { panelClashes } from "../src/sheet/bodies.js";
 import { printedClipSolid } from "../src/sheet/assembly.js";
 import { chamferedPrism, clipPrism } from "../src/sheet/prism.js";
 import { writeBinaryStl } from "../src/export/stl.js";
@@ -244,6 +245,65 @@ describe("sheet cut mode", () => {
       assert.deepEqual(cubo.connectorKinds.map((k) => [k.uses.length, k.even]), [[12, false]]);
     });
 
+    // Found by building a few thousand designs and taking them apart again.
+    const GREAT = { base: "icosahedron", spike: 2.384, circumdiameterMm: 240 };
+    const STELLA = { base: "octahedron", spike: 1.732, circumdiameterMm: 220 };
+    const small = { generator: OPENING_GENERATORS.polygon, borderFraction: 0.4, filletMm: 1.5 };
+
+    it("cuts sharp valleys back so each panel can still go onto its tabs", () => {
+      const res = cut(GREAT, { join: "clips", clipPlace: "intersections" });
+      assert.ok(res.extracted.joints.some((j) => j.dihedralDeg > 270), "a valley narrower than a right angle");
+      const { panels } = res.extracted;
+      const outlines = (parts) => parts.filter((p) => p.kind === "panel").map((p) => ({ panel: panels[p.panel], outline: p.paths[0].pts.map(([x, y]) => [-x, y]).reverse() }));
+      assert.deepEqual(panelClashes(outlines(res.parts), 3), { overlap: 0, locked: 0 });
+      // As ties leave them, faces only just meeting, they lock.
+      assert.ok(panelClashes(outlines(cut(GREAT, { join: "ties" }).parts), 3).locked > 0);
+    });
+
+    it("says when the sheet is too thick for the shape", () => {
+      const res = cut({ base: "rhombictriaconta", spike: 0.43, circumdiameterMm: 208 }, { join: "clips", clipPlace: "intersections" });
+      assert.match(res.warnings.join(" "), /too thick for this shape|lock each other out/);
+      assert.doesNotMatch(cut(STELLA, { join: "clips", clipPlace: "intersections" }).warnings.join(" "), /too thick|lock each other/);
+    });
+
+    it("gives steep feet a ledge and tall ones a brace, and thin tabs a floor", () => {
+      const tetra = cut({ base: "tetrahedron", circumdiameterMm: 160 }, { join: "clips", clipPlace: "intersections", clipWidthMm: 1 });
+      assert.equal(tetra.dims.tw, 2);
+      assert.ok(tetra.connectorKinds[0].con.arms.every((a) => a.ledge.length === 2));
+      for (const seed of [1, 2]) {
+        const res = cut({ base: "random", seed, points: 14, circumdiameterMm: 240 }, { join: "clips", clipPlace: "intersections" });
+        assert.ok(res.connectorKinds.every((k) => sturdy(k.con)));
+        assert.ok(res.connectorKinds.some((k) => k.solids.some((x) => Math.max(...x.flat().map((p) => p[2])) > 4)));
+      }
+    });
+
+    it("keeps connectors for thick sheet a sensible size", () => {
+      const res = cut({ base: "cube", circumdiameterMm: 200 }, { join: "clips", clipPlace: "intersections", clipSize: "large", sheetMm: 8 });
+      assert.equal(res.stats.shortConnectors, 0);
+      assert.ok(res.dims.w <= 12 && res.dims.web <= 4);
+    });
+
+    it("makes every kind solid where faces meet exactly", async () => {
+      await loadCsg();
+      const res = cut({ base: "cube", dual: true, circumdiameterMm: 240 }, { join: "clips", clipPlace: "intersections", clipSize: "large", sheetMm: 6, gripMm: 0.2, clearanceMm: 0 });
+      assert.doesNotThrow(() => buildConnectors(res, buildSolid));
+    });
+
+    it("says which panels are badly held", () => {
+      const res = cut({ base: "globe", points: 24, circumdiameterMm: 140 }, { join: "clips", clipPlace: "intersections" });
+      assert.ok(res.stats.weakPanels > 0);
+      assert.match(res.warnings.join(" "), /panels are held in one place or not at all: glue/);
+      assert.equal(cut({ base: "icosidodeca", circumdiameterMm: 200 }, { join: "clips", clipPlace: "intersections" }).stats.weakPanels, 0);
+    });
+
+    it("keeps openings off an edge that a valley cuts back", () => {
+      const res = cut(GREAT, { join: "clips", clipPlace: "intersections", sheetMm: 5, openings: small });
+      for (const part of res.parts.filter((p) => p.kind === "panel")) {
+        const [outline, ...holes] = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
+        for (const h of holes) for (const q of h) assert.ok(pointInPoly(q, outline), `${part.name}: a hole crosses the outline`);
+      }
+    });
+
     it("leaves nothing overlapping, and says when a vertex has no room", async () => {
       await loadCsg();
       const res = cut({ base: "globe", circumdiameterMm: 200 }, { join: "clips", clipPlace: "intersections", sheetMm: 2 });
@@ -272,6 +332,22 @@ describe("sheet cut mode", () => {
     const tight = cut({ base: "rhombicenneaconta", circumdiameterMm: 150 }, { join: "clips", clipSize: "small" });
     assert.ok(tight.stats.glued > 0);
     assert.match(tight.warnings.join(" "), /no room for a clip clear of its neighbours: glue them/);
+  });
+
+  it("lets a short side vanish rather than turn a panel inside out", () => {
+    // The top side is 2 long, and gone once its neighbours move in by 3.
+    const P = [[0, 0], [20, 0], [11, 18], [9, 18]];
+    const left = insetEdges(P, [0, 3, 0, 3]);
+    assert.ok(area(left) > 0 && area(left) < area(P));
+    for (const q of left) assert.ok(q[0] >= -1e-9 && q[0] <= 20 && q[1] >= -1e-9 && q[1] <= 18, String(q));
+    assert.deepEqual(insetEdges(P, [1, 0, 0, 0]).length, 4);
+    assert.equal(insetEdges(P, [9, 9, 9, 9]).length < 3, true);
+  });
+
+  it("glues an edge folded too flat for a clip", () => {
+    const res = cut({ base: "globe", points: 22, spike: 0.57, circumdiameterMm: 220 }, { join: "clips", clipsBy: "print" });
+    for (const jn of res.joins.filter((x) => x.joint.dihedralDeg < 30)) assert.notEqual(jn.kind, "clips");
+    for (const plate of res.plates) assert.doesNotThrow(() => writeBinaryStl(plateMesh(plate, 3)));
   });
 
   it("says when an edge takes fewer clips than asked", () => {

@@ -63,6 +63,34 @@ export function offsetEdges(poly, dist) {
   });
 }
 
+/**
+ * offsetEdges for a convex polygon's insets, where a short side may vanish:
+ * moving the lines on past that point turns it inside out and throws its
+ * corners far away, so there the polygon is cut by each line in turn.
+ * Empty when nothing is left.
+ */
+export function insetEdges(poly, dist) {
+  const out = offsetEdges(poly, dist), n = poly.length;
+  const turned = out.some((p, i) => dot(sub(out[(i + 1) % n], p), sub(poly[(i + 1) % n], poly[i])) < 0);
+  if (!turned || !isConvex(poly)) return out;
+  let left = poly;
+  for (let i = 0; i < n && left.length; i++) {
+    const m = leftNormal(unit(sub(poly[(i + 1) % n], poly[i]))), p = add(poly[i], mul(m, dist[i]));
+    left = cutBy(left, p, m);
+  }
+  return left.filter((p, i) => len(sub(p, left[(i + 1) % left.length])) > 1e-6);
+}
+
+/** The part of a convex polygon on the side of the line through p that m points to. */
+export function cutBy(poly, p, m) {
+  const side = (q) => dot(sub(q, p), m);
+  return poly.flatMap((q, k) => {
+    const r = poly[(k + 1) % poly.length], sq = side(q), sr = side(r);
+    const at = sq * sr < 0 ? [add(q, mul(sub(r, q), sq / (sq - sr)))] : [];
+    return sq >= 0 ? [q, ...at] : at;
+  });
+}
+
 /** Grow a CCW outline by `k` (shrink when negative); miter corners. */
 export function offsetPolygon(poly, k) {
   if (!k) return poly;

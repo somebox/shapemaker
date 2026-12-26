@@ -50,13 +50,11 @@ export function clipPlates(clips, bed) {
  * @returns {{ positions: Float32Array, indices: Uint32Array, surface: Uint8Array }}
  */
 export function plateMesh(plate, t) {
-  const tris = [];
+  const tris = [], meshes = [];
   for (const { part, tf } of plate.items) {
     if (part.mesh) {
       // A connector: already standing on its base.
-      const { positions: P, indices: I } = part.mesh;
-      const at = (k) => [...apply(tf, [P[3 * k], P[3 * k + 1]]), P[3 * k + 2]];
-      for (let i = 0; i < I.length; i += 3) tris.push([at(I[i]), at(I[i + 1]), at(I[i + 2])]);
+      meshes.push({ mesh: part.mesh, tf });
       continue;
     }
     tris.push(...clipPrism(part, t, tf));
@@ -64,7 +62,7 @@ export function plateMesh(plate, t) {
   // One point per place, as computed (before float32 rounds it).
   const seen = new Map();
   const points = [];
-  const indices = new Uint32Array(tris.length * 3);
+  const indices = new Uint32Array(tris.length * 3 + meshes.reduce((n, { mesh }) => n + mesh.indices.length, 0));
   let o = 0;
   for (const tri of tris) {
     for (const p of tri) {
@@ -75,6 +73,13 @@ export function plateMesh(plate, t) {
       }
       indices[o++] = seen.get(key);
     }
+  }
+  // A connector keeps its own points: where two of its faces touch along a
+  // line, points at one place are not one point.
+  for (const { mesh: { positions: P, indices: I }, tf } of meshes) {
+    const base = points.length / 3;
+    for (let k = 0; k < P.length; k += 3) points.push(...apply(tf, [P[k], P[k + 1]]), P[k + 2]);
+    for (const i of I) indices[o++] = base + i;
   }
   const positions = new Float32Array(points);
   return { positions, indices, surface: new Uint8Array(positions.length / 3) };

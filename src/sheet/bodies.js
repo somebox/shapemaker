@@ -5,6 +5,7 @@
  * vertex, which no check on one flat panel sees.
  */
 
+import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 import { fromFaceFrame } from "../faceframe.js";
 import { add, sub, mul, unit, leftNormal } from "./geom2.js";
 
@@ -34,6 +35,36 @@ export function hullBody(r0, r1) {
     normals: [cross3(low[0], low[1]), cross3(top[0], top[1]), ...low.map((d, i) => cross3(d, sub3(r1[i], r0[i])))],
     edges: [...low, ...top, ...r0.map((p, i) => sub3(r1[i], p))],
   };
+}
+
+/** A panel's sheet, t thick and outward of its face, in triangles. */
+export function panelBodies({ outline, frame }, t) {
+  const at = (z) => (i) => fromFaceFrame(frame, ...outline[i]).map((v, k) => v + z * frame.normal[k]);
+  const idx = earcut(outline.flat()), out = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const tri = [idx[i], idx[i + 1], idx[i + 2]];
+    out.push(prism(tri.map(at(0)), tri.map(at(t))));
+  }
+  return out;
+}
+
+/**
+ * Panels that can't be put together: how many overlap another, and how many
+ * pairs block each other. A panel goes onto its tabs from outside, straight
+ * along its own normal, over the length of a tab; where two would each pass
+ * through the other on the way, neither can be the second one in.
+ * @param {{ panel: object, outline: number[][] }[]} cut  outlines as cut, in each panel's frame
+ */
+export function panelClashes(cut, t) {
+  const still = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, t) : []));
+  const lifted = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, 2 * t) : []));
+  const index = bodyIndex();
+  still.forEach((list, i) => list.forEach((body) => index.add(Object.assign(body, { owner: i }))));
+  const hit = (list, i, eps) => new Set(list.flatMap((body) => index.near(body).filter((o) => o.owner !== i && bodiesOverlap(body, o, eps)).map((o) => o.owner)));
+  const blocked = lifted.map((list, i) => hit(list, i, 0.35));
+  let locked = 0;
+  blocked.forEach((set, i) => { for (const j of set) if (j > i && blocked[j].has(i)) locked++; });
+  return { overlap: still.filter((list, i) => hit(list, i, 0.2).size).length, locked };
 }
 
 /** One arm of a clip: `s` a panel side, x0..x1 along it, `th` the dihedral. */
@@ -66,6 +97,7 @@ export function bodyIndex(cell = 25) {
     add(body) {
       for (const key of reach(body)) cells.set(key, [...(cells.get(key) ?? []), body]);
     },
+    near: (body) => [...new Set(reach(body).flatMap((key) => cells.get(key) ?? []))],
     /** Does this body run into any of them? */
     hits: (body) => reach(body).some((key) => (cells.get(key) ?? []).some((o) => bodiesOverlap(body, o))),
   };

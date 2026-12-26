@@ -18,6 +18,11 @@ onward every release gets a full entry here, and breaking changes to the
   notched handles, one per height, to try in the fit strip. The heights are a
   first guess, untested on material.
 
+- Cut says when a design can't be put together as it is: panels held in one
+  place or none, panels that run into or lock out one another because the
+  sheet is too thick for a deep dimple or spike, connectors too small for
+  their letter, and thin steep tabs that need supports.
+
 ### Changed
 
 - **Cut: clips go in the Middle, or connectors at Intersections.**
@@ -44,6 +49,13 @@ onward every release gets a full entry here, and breaking changes to the
 
 - Printed clips much wider than a thin sheet (3 mm on 1 mm) lost their tabs
   altogether; the chamfer now shrinks to suit the sheet.
+- Panels on either side of a valley narrower than a right angle are cut back
+  a little further, so the second one can still be pushed onto its tabs past
+  the first. Before, tall spikes couldn't be put together at all.
+- An opening stays clear of an edge that a valley cuts back, and a short side
+  that the cut swallows no longer throws a panel's outline inside out.
+- An edge folded nearly flat (under 30°) is glued: its clip came out as a
+  broken solid.
 
 ## [0.17.0] — 2026-12-11
 

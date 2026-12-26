@@ -12,15 +12,16 @@
  *   shoulder the panel sits on.
  * - **The base** ties the feet together. It is thin, so it's strong in its
  *   own plane, where the panels pull, and bends a little out of it, which
- *   lets a panel find its tabs. A flat link runs between neighbouring feet.
- *   Its underside carries the connector's letter.
+ *   lets a panel find its tabs. A link runs between neighbouring feet: flat
+ *   between low ones, and a wall partway up between tall ones, which would
+ *   snap off on their own. Its underside carries the connector's letter.
  *
  * Local coordinates: x and y in the base, z along the axis toward the
  * vertex, z = 0 on the print bed.
  */
 
 import { fromFaceFrame } from "../faceframe.js";
-import { add, sub, mul, dot, unit, len, area, convexHull, offsetPolygon, pointInPoly } from "./geom2.js";
+import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, convexHull, offsetPolygon, pointInPoly } from "./geom2.js";
 import { hullBody } from "./bodies.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -33,6 +34,10 @@ const unit3 = (a) => mul3(a, 1 / Math.hypot(...a));
 
 /** Base thickness, the links' height, and the links' width, mm. */
 const BASE = 1.2, LINK = 2, LINK_W = 4;
+/** How far up its foot a link reaches. */
+const BRACE = 0.7;
+/** Feet steeper than this get a ledge behind their crest. */
+const LEDGE_LEAN = 0.7;
 /** A tab leaning further than this from upright loses its underside. */
 const LEAN_MAX = (50 * Math.PI) / 180;
 /** Panels steeper than this to the axis leave no room for a foot. */
@@ -76,8 +81,9 @@ function axisOf(normals) {
  *   its corner's index, and how far the two sides there (before the corner,
  *   after it) are cut back
  * @param {{ t: number, c: number, w: number, tw: number, web: number, lip: number }} d
+ * @param {object[]} [around]  every corner at the vertex, with those left out
  */
-export function connectorAt(vertex, corners, d) {
+export function connectorAt(vertex, corners, d, around = corners) {
   if (corners.length < 2) return null;
   const { axis, least } = axisOf(corners.map((q) => q.panel.frame.normal));
   if (!axis || least < STEEP) return null;
@@ -108,34 +114,79 @@ export function connectorAt(vertex, corners, d) {
     const pad = pad0.map(at), top = pad.map((q) => flat(fromFaceFrame(f, ...q)));
     return {
       panel, k, center, mid, slot: slot0.map(at), pad, top, lean,
-      reach: s + Math.max(...pad0.map((q) => dot(q, mid))),
+      far: s, reach: s + Math.max(...pad0.map((q) => dot(q, mid))),
       // The tab's own axes, in local directions.
       c3: flat(fromFaceFrame(f, ...center)),
       g3: turn(add3(mul3(f.u, g[0]), mul3(f.w, g[1]))), h3: turn(add3(mul3(f.u, h[0]), mul3(f.w, h[1]))), n3: turn(f.normal),
-      // Height of the panel's inside face over a point of the base.
-      over: ([x, y]) => { const q = turn(f.normal); return -(q[0] * x + q[1] * y) / q[2]; },
-      sides: [back, into].map((q) => turn(add3(mul3(f.u, q[0]), mul3(f.w, q[1])))),
     };
   });
   arms.sort((p, q) => Math.atan2(p.c3[1], p.c3[0]) - Math.atan2(q.c3[1], q.c3[0]));
 
-  const plate = convexHull(arms.flatMap((a) => a.top.map(([x, y]) => [x, y])));
+  // The panels' inside faces over the base, as wedges round the vertex.
+  const wedges = around.map(({ panel: { outline: P, frame: f }, k }) => {
+    const [into, back] = [P[(k + 1) % P.length], P[(k - 1 + P.length) % P.length]].map((q) => {
+      const [x, y] = sub(q, P[k]);
+      return turn(add3(mul3(f.u, x), mul3(f.w, y)));
+    });
+    return { into, back, n: turn(f.normal) };
+  });
+  const roof = roofOf(wedges);
+  for (const a of arms) a.ledge = ledgeBehind(a, roof);
+
+  const plate = convexHull(arms.flatMap((a) => [...a.top, ...a.ledge].map(([x, y]) => [x, y])));
   // The base goes as high as the panels over it allow: lowest at a corner of
   // the plate, or where an edge of the shape leaves it.
   let low = Math.min(0, ...arms.flatMap((a) => a.top.map((p) => p[2])));
-  for (const a of arms) {
-    for (const [x, y, z] of a.sides) {
-      const r = rayOut(plate, [x, y]);
-      if (r !== null) low = Math.min(low, r * z);
-    }
+  for (const { into: [x, y, z] } of wedges) {
+    const r = rayOut(plate, [x, y]);
+    if (r !== null) low = Math.min(low, r * z);
   }
   const z0 = low - LINK;
   for (const a of arms) {
     a.top = a.top.map(([x, y, z]) => [x, y, z - z0]);
+    a.ledge = a.ledge.map(([x, y, z]) => [x, y, z - z0]);
     a.c3 = [a.c3[0], a.c3[1], a.c3[2] - z0];
   }
   const world = ([x, y, z]) => add3(origin, add3(add3(mul3(ax, x), mul3(ay, y)), mul3(axis, z + z0)));
-  return { vertex, arms, plate, world, axis, ax, ay, whole: true };
+  return { vertex, arms, plate, world, roof: (q) => roof(q) - z0 };
+}
+
+/** Height of the panels' inside faces over a point of the base, from the vertex; as low as can be where there is none. */
+function roofOf(wedges) {
+  const turnTo = ([ax, ay], [bx, by]) => {
+    const a = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    return a < 0 ? a + 2 * Math.PI : a;
+  };
+  return ([x, y]) => {
+    if (Math.hypot(x, y) < 1e-9) return 0;
+    // Counter-clockwise from the side after the corner to the one before.
+    const w = wedges.find(({ into, back }) => turnTo(into, [x, y]) <= turnTo(into, back) + 1e-9);
+    return w && w.n[2] > 0.02 ? -(w.n[0] * x + w.n[1] * y) / w.n[2] : -Infinity;
+  };
+}
+
+/**
+ * A steep foot would end in a blade at its high side. The two corners of a
+ * flat ledge behind it, toward the vertex, as large as the panels allow;
+ * none on a gentle slope.
+ */
+function ledgeBehind(a, roof) {
+  if (a.lean < LEDGE_LEAN) return [];
+  const [p, q] = [a.top[0], a.top[3]], back = unit([-a.g3[0], -a.g3[1]]);
+  // Narrower than the foot where the next panels close in on it.
+  const mid = mul3(add3(p, q), 0.5);
+  let best = [], most = 0;
+  for (const deep of [1.5, 1.2, 0.9, 0.6]) {
+    for (const wide of [1, 0.75, 0.5, 0.25]) {
+      if (deep * (0.5 + wide) <= most) continue;
+      const ends = [p, q].map((r) => {
+        const at = add3(mid, mul3(sub3(r, mid), wide));
+        return [...add(at.slice(0, 2), mul(back, deep)), r[2]];
+      });
+      if ([...ends, mul3(add3(...ends), 0.5)].every((r) => roof(r) > r[2] + 0.2)) [best, most] = [ends, deep * (0.5 + wide)];
+    }
+  }
+  return best;
 }
 
 /** How far along `dir` (not a unit) from the origin the polygon's edge is; null when the origin is outside. */
@@ -155,7 +206,12 @@ export function connectorBodies(con) {
   const low = (ring) => ring.map(([x, y]) => con.world([x, y, 0]));
   return [
     ...con.arms.map((a) => hullBody(low(a.top), a.top.map(con.world))),
-    hullBody(low(con.plate), con.plate.map(([x, y]) => con.world([x, y, LINK]))),
+    ...con.arms.filter((a) => a.ledge.length).map((a) => {
+      const ring = [a.ledge[0], a.top[0], a.top[3], a.ledge[1]];
+      return hullBody(low(ring), ring.map(con.world));
+    }),
+    hullBody(low(con.plate), con.plate.map(([x, y]) => con.world([x, y, BASE]))),
+    ...linksOf(con).map(({ strip, top }) => hullBody(low(strip), top.map(con.world))),
   ];
 }
 
@@ -205,32 +261,73 @@ export function standing(kind, { con, first }) {
 export function connectorSolids({ con, letter, even }, { t, w, tw, teeth }) {
   const at = (ring, z) => ring.map(([x, y]) => [x, y, z]);
   // Up from the bed with its rim drawn in, if it's wide enough to spare it.
-  const upright = (ring, top) => {
+  const upright = (ring, top, caps) => {
     const inner = offsetPolygon(ring, -RIM);
     const spare = area(inner) > 0.3 * area(ring) && inner.every((q) => pointInPoly(q, ring));
-    return loft([at(spare ? inner : ring, 0), at(ring, RIM), top]);
+    return loft([at(spare ? inner : ring, 0), at(ring, RIM), top], caps);
   };
   const add_ = [upright(con.plate, at(con.plate, BASE))];
-  const n = con.arms.length;
-  for (const [i, a] of con.arms.entries()) {
-    add_.push(upright(a.top.map(([x, y]) => [x, y]), a.top));
+  for (const a of con.arms) {
+    const [t0, t1, t2, t3] = a.top, [l0, l3] = a.ledge;
+    const top = l0 ? [l0, t0, t1, t2, t3, l3] : a.top;
+    add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, 4, 5], [1, 2, 3, 4]]));
     add_.push(...tabSolids(a, { t, w, tw, teeth }));
-    const b = con.arms[(i + 1) % n];
-    if (n === 2 && i) continue;
-    const p = a.c3.slice(0, 2), q = b.c3.slice(0, 2);
-    if (len(sub(q, p)) < 1e-6) continue;
-    const side = mul(unit([p[1] - q[1], q[0] - p[0]]), LINK_W / 2);
-    const strip = clipTo([sub(p, side), sub(q, side), add(q, side), add(p, side)], con.plate);
-    if (strip.length > 2 && area(strip) > 0.1) add_.push(loft([at(strip, RIM), at(strip, LINK)]));
   }
+  for (const { strip, top } of linksOf(con)) add_.push(loft([at(strip, RIM), top]));
   return { solids: add_, cuts: letterCuts(con, letter, even) };
 }
+
+/** The links between neighbouring feet: each one's outline on the base, and its top. */
+function linksOf(con) {
+  const n = con.arms.length, out = [];
+  for (let i = 0; i < (n === 2 ? 1 : n); i++) {
+    const a = con.arms[i], b = con.arms[(i + 1) % n], p = a.c3.slice(0, 2), q = b.c3.slice(0, 2), pq = sub(q, p);
+    if (len(pq) < 1e-6) continue;
+    const side = mul(unit([-pq[1], pq[0]]), LINK_W / 2);
+    const strip = clipTo([sub(p, side), sub(q, side), add(q, side), add(p, side)], con.plate);
+    if (strip.length < 3 || area(strip) < 0.1) continue;
+    // Its top runs straight from one foot's height to the other's.
+    const [zp, zq] = [a, b].map(braceOf), tall = roofOver(con, a, b, zp, zq);
+    const height = (r) => (tall ? Math.max(LINK, zp + (zq - zp) * Math.min(1, Math.max(0, dot(sub(r, p), pq) / dot(pq, pq)))) : LINK);
+    out.push({ strip, top: strip.map((r) => [...r, height(r)]) });
+  }
+  return out;
+}
+
+/** How high a link meets a foot, when the panels leave it room. */
+const braceOf = (a) => Math.max(LINK, BRACE * Math.min(...a.top.map((r) => r[2])));
+
+/** Would every foot stand up to use: no post rising free more than four times its thickness? */
+export function sturdy(con) {
+  const n = con.arms.length;
+  return con.arms.every((a, i) => {
+    const thick = Math.hypot(a.top[1][0] - a.top[0][0], a.top[1][1] - a.top[0][1]) + (a.ledge.length ? 0.6 : 0);
+    const h = Math.min(...a.top.map((r) => r[2]));
+    const held = [con.arms[(i + 1) % n], con.arms[(i - 1 + n) % n]].some((b) => b !== a && roofOver(con, a, b, braceOf(a), braceOf(b)));
+    return h - (held ? braceOf(a) : LINK) <= 4 * thick;
+  });
+}
+
+/** Do the panels stay clear above a wall from height zp at one arm to zq at another? */
+function roofOver(con, a, b, zp, zq) {
+  const p = a.c3, q = b.c3, side = mul(unit([p[1] - q[1], q[0] - p[0]]), LINK_W / 2);
+  return Array.from({ length: 13 }, (_, i) => i / 12).every((f) => [-1, 0, 1].every((k) => {
+    const at = add(add(mul(p.slice(0, 2), 1 - f), mul(q.slice(0, 2), f)), mul(side, k));
+    return zp + (zq - zp) * f < con.roof(at) - 0.3;
+  }));
+}
+
+/** How fast a steep tab's underside is cut back, so it prints on its own; less where too little tab would be left. */
+const undercut = (lean, tw, t) => (lean > LEAN_MAX ? Math.min(Math.tan(lean - LEAN_MAX), Math.max(0, tw - Math.max(1.2, 0.4 * tw)) / t) : 0);
+
+/** How far the connector's tabs hang over, at worst, in degrees from upright. */
+export const overhangOf = (con, { t, tw }) =>
+  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a.lean, tw, t)))) * 180) / Math.PI;
 
 /** A tab, sunk into its foot, with its teeth on the two ends that stand upright. */
 function tabSolids(a, { t, w, tw, teeth }) {
   const P = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
-  // A steep tab's underside is cut back to a slope that prints on its own.
-  const slope = a.lean > LEAN_MAX ? Math.min(Math.tan(a.lean - LEAN_MAX), (tw - Math.max(1.2, 0.4 * tw)) / t) : 0;
+  const slope = undercut(a.lean, tw, t);
   const lead = Math.min(0.5, 0.3 * t), nip = 0.3;
   const ring = (z, in_) => {
     const x1 = tw / 2 - slope * Math.max(0, z) - in_, x0 = -tw / 2 + in_, y = w / 2 - in_;
@@ -251,16 +348,23 @@ function tabSolids(a, { t, w, tw, teeth }) {
 
 /** The letter, readable from below, as large as the base has room for; a dot by the first arm when it matters which way round it goes. */
 function letterCuts(con, letter, even) {
-  const room = offsetPolygon(con.plate, -1.2);
+  const room = offsetPolygon(con.plate, -1);
   if (area(room) <= 0) return [];
-  const c = mul(con.plate.reduce(add, [0, 0]), 1 / con.plate.length);
+  const middle = mul(con.plate.reduce(add, [0, 0]), 1 / con.plate.length), feet = con.arms.map((a) => a.c3.slice(0, 2));
+  // In the middle and upright if it can be; else wherever it fits.
+  const spots = [middle, ...feet.map((p) => mul(add(p, middle), 0.5)), ...feet];
   const strokes = [];
-  for (const h of [8, 7, 6, 5, 4, 3]) {
+  search: for (const h of [8, 7, 6, 5, 4, 3, 2.5]) {
     const x = textWidth(letter, h) / 2, y = h / 2;
-    if (![[-x, -y], [x, -y], [x, y], [-x, y]].every((q) => pointInPoly(add(c, q), room))) continue;
-    // Seen from under the bed, left and right change places.
-    strokes.push(...strokeText(letter, h, c, [-1, 0], [0, 1]));
-    break;
+    for (const [i, c] of (h > 4 ? [middle] : spots).entries()) {
+      for (let turn = 0; turn < (h > 4 && !i ? 1 : 6); turn++) {
+        // Seen from under the bed, left and right change places.
+        const a = (turn * Math.PI) / 6, u = [-Math.cos(a), Math.sin(a)], up = [Math.sin(a), Math.cos(a)];
+        if (![[-x, -y], [x, -y], [x, y], [-x, y]].every(([p, q]) => pointInPoly(add(c, add(mul(u, p), mul(up, q))), room))) continue;
+        strokes.push(...strokeText(letter, h, c, u, up));
+        break search;
+      }
+    }
   }
   if (!even && strokes.length) {
     const p = con.arms[0].c3.slice(0, 2);
@@ -273,10 +377,19 @@ function letterCuts(con, letter, even) {
   }));
 }
 
-/** The closed solid through rings of as many points, bottom to top, counter-clockwise from above. */
-function loft(rings) {
+/**
+ * The closed solid through rings of as many points, bottom to top,
+ * counter-clockwise from above. `caps`: the flat pieces the end rings are
+ * made of, when they aren't one.
+ */
+function loft(rings, caps = null) {
   const tris = [], n = rings[0].length, a = rings[0], b = rings[rings.length - 1];
-  for (let i = 1; i + 1 < n; i++) tris.push([a[0], a[i + 1], a[i]], [b[0], b[i], b[i + 1]]);
+  for (const cap of caps ?? [rings[0].map((_, i) => i)]) {
+    for (let i = 1; i + 1 < cap.length; i++) {
+      const [p, q, r] = [cap[0], cap[i], cap[i + 1]];
+      tris.push([a[p], a[r], a[q]], [b[p], b[q], b[r]]);
+    }
+  }
   for (let r = 0; r + 1 < rings.length; r++) {
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, lo = rings[r], hi = rings[r + 1];
@@ -287,15 +400,5 @@ function loft(rings) {
 }
 
 /** A convex polygon cut down to what lies inside another, both counter-clockwise. */
-function clipTo(poly, by) {
-  let out = poly;
-  for (let i = 0; i < by.length && out.length; i++) {
-    const p = by[i], e = sub(by[(i + 1) % by.length], p), side = (q) => e[0] * (q[1] - p[1]) - e[1] * (q[0] - p[0]);
-    out = out.flatMap((q, k) => {
-      const r = out[(k + 1) % out.length], sq = side(q), sr = side(r);
-      const cross = sq * sr < 0 ? [add(q, mul(sub(r, q), sq / (sq - sr)))] : [];
-      return sq >= 0 ? [q, ...cross] : cross;
-    });
-  }
-  return out;
-}
+const clipTo = (poly, by) =>
+  by.reduce((out, p, i) => cutBy(out, p, leftNormal(sub(by[(i + 1) % by.length], p))), poly);
