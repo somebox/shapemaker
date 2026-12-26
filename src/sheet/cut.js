@@ -22,10 +22,11 @@
 
 import {
   add, sub, mul, dot, unit, leftNormal, offsetEdges, offsetPolygon, area,
-  edgeRect, convexHull, convexOverlap, compareMm, bbox, centroid, len, filletCorners, circle, pointInPoly,
+  edgeRect, convexHull, convexOverlap, compareMm, bbox, polysOverlap, centroid, len, filletCorners, circle, pointInPoly,
 } from "./geom2.js";
 import { insideView, panelOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
-import { armBody, plateBody, bodyIndex } from "./bodies.js";
+import { armBody, bodyIndex } from "./bodies.js";
+import { connectorAt, connectorBodies, connectorKinds, connectorSolids, LIPS } from "./connectors.js";
 import { chamferOf } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -61,8 +62,8 @@ const CLIP_SIZES = Object.freeze({
  *   clipsBy?: 'cut'|'print',
  *   clipSize?: 'auto'|'small'|'medium'|'large',
  *   clipsPerEdge?: 'auto'|number,  in the middle only
- *   clipPlace?: 'middle'|'intersections',  intersections: clips by both ends of
- *     each edge, always printed; those that meet at a vertex become one piece
+ *   clipPlace?: 'middle'|'intersections',  intersections: one printed connector
+ *     at each vertex, with a tab for every panel there (connectors.js)
  *   clipWidthMm?: number,  printed clips only; laser clips are the sheet's thickness
  *   clearanceMm?: number,
  *   kerfMm?: number,
@@ -82,13 +83,13 @@ export function buildCut(extracted, opts) {
   let best = null;
   for (const size of tries) {
     const res = cutWith(extracted, opts, size);
-    // Fewest edges left to glue, then fewest that miss their intersections,
+    // Fewest edges left to glue, then fewest without a connector,
     // then fewest closed faces; on a tie, the clip that needs the narrower
     // Border, so the fix offered for them is the smallest one.
-    const rank = [res.stats.glued, res.stats.offIntersection, res.stats.filledPanels, res.stats.minBorderFraction];
+    const rank = [res.stats.glued, res.stats.looseEdges, res.stats.shortConnectors, res.stats.filledPanels, res.stats.minBorderFraction];
     const k = best ? rank.findIndex((x, i) => Math.abs(x - best.rank[i]) > 1e-9) : 0;
     if (!best || (k >= 0 && rank[k] < best.rank[k])) best = { ...res, rank };
-    if (!rank[0] && !rank[1] && !rank[2]) break;
+    if (rank.slice(0, 4).every((x) => !x)) break;
   }
   // Closed faces come first: they are what the app offers a fix for.
   const { filledPanels: n, minBorderFraction: need, clipSize } = best.stats;
@@ -110,7 +111,9 @@ function cutWith(extracted, opts, size) {
   const tieD = opts.tieHoleMm ?? 4;
   const labels = opts.labels ?? true;
   const place = opts.clipPlace ?? "middle";
-  const printed = opts.clipsBy === "print" || place === "intersections";
+  // Only for clips by choice: the clips fingers fall back to are few.
+  const joined = place === "intersections" && opts.join === "clips";
+  const printed = opts.clipsBy === "print" || joined;
   // A printed clip can be wider than the sheet; its slots follow it.
   const tw = printed ? Math.max(t, opts.clipWidthMm ?? t) : t;
   const web = Math.max(t, 2);
@@ -134,13 +137,12 @@ function cutWith(extracted, opts, size) {
   }
 
   // Per-joint plan: the join actually used, offsets and positions.
-  let fingerFallbacks = 0, hingingTies = 0, glued = 0, fewer = 0;
+  let fingerFallbacks = 0, hingingTies = 0, fewer = 0;
   const plans = joints.map((j) => {
     const th = j.dihedralDeg * D2R;
     const trim = j.reflex ? -t / Math.tan(th / 2) : 0;
     const L = j.lengthMm;
     if (L < minJoinMm) {
-      glued++;
       return { joint: j, kind: "glue", th, trim, at: [] };
     }
     let kind = opts.join;
@@ -165,9 +167,15 @@ function cutWith(extracted, opts, size) {
     return plan;
   });
 
+  // Whether something on a panel would cross its openings, and so close it.
+  const crossesOpening = (panel, poly) => {
+    if (!opts.openings) return false;
+    const { generator, borderFraction, filletMm } = opts.openings;
+    return panelOpenings(panel, generator, borderFraction, filletMm).some((o) => polysOverlap(o, offsetPolygon(poly, bridge)));
+  };
   // Clips next: where they go depends on their neighbours.
-  const { crowded, offIntersection, links } = placeClips(plans.filter((p) => p.kind === "clips"), panels, {
-    place, per: opts.clipsPerEdge ?? "auto", t, c, w, web, reach, D, tw, cornerAngles, onFewer: () => fewer++,
+  const { crowded, loose, short, connectors } = placeClips(plans, panels, {
+    joined, lip: LIPS[size], per: joined ? 1 : opts.clipsPerEdge ?? "auto", t, c, w, web, reach, D, tw, cornerAngles, onFewer: () => fewer++, crossesOpening,
   });
   const planBySide = new Map();
   plans.forEach((p) => {
@@ -181,8 +189,17 @@ function cutWith(extracted, opts, size) {
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
   const dims = { t, c, w, web, reach, D, tw, tieD, size, grip: opts.gripMm ?? 0 };
-  const linksOn = new Map();
-  for (const link of links) linksOn.set(link.panel, [...(linksOn.get(link.panel) ?? []), link.poly]);
+  const kinds = connectorKinds(connectors, classLetter).map((kind) => ({ ...kind, ...connectorSolids(kind, { ...dims, teeth: toothProfile(t, dims.grip) }) }));
+  const tabsOn = new Map();
+  for (const kind of kinds) {
+    for (const { con, first } of kind.uses) {
+      con.arms.forEach((arm, i) => {
+        // The arm that stands where the kind's first one does gets the dot.
+        const text = `${kind.letter}${!kind.even && i === first ? "." : ""}`;
+        tabsOn.set(arm.panel.id, [...(tabsOn.get(arm.panel.id) ?? []), { ...arm, text }]);
+      });
+    }
+  }
   const parts = [];
   let filledPanels = 0, labelsSkipped = 0, thinPanels = 0, needBorder = 0;
   let smallestSide = Infinity;
@@ -213,7 +230,9 @@ function cutWith(extracted, opts, size) {
     if (area(outline) <= 0) thinPanels++;
     outline = spliceTabs(outline, sides, d, tabs);
 
-    footprints.push(...(linksOn.get(panel.id) ?? []).map((poly) => offsetPolygon(view.flipPoly(poly), bridge)));
+    const tabsHere = tabsOn.get(panel.id) ?? [];
+    holes.push(...tabsHere.map((x) => view.flipPoly(x.slot)));
+    footprints.push(...tabsHere.map((x) => offsetPolygon(view.flipPoly(x.pad), bridge)));
 
     let openings = [];
     if (opts.openings) {
@@ -230,9 +249,13 @@ function cutWith(extracted, opts, size) {
       for (const s of sides) {
         if (!s.plan) continue;
         const text = String(s.plan.joint.id);
-        const placed = placeLabel(s, text, openings);
+        const placed = placeLabel(s, text, [...openings, ...tabsHere.map((x) => view.flipPoly(x.pad))]);
         if (placed) marks.push(...placed);
         else labelsSkipped++;
+      }
+      for (const x of tabsHere) {
+        const mark = connectorMark(x, view, outline, openings);
+        if (mark) marks.push(...mark);
       }
       if (!openings.length) {
         const id = panelIdLabel(`P${panel.id + 1}`, outline, sides);
@@ -261,21 +284,28 @@ function cutWith(extracted, opts, size) {
     clipCounts[letter] = (clipCounts[letter] ?? 0) + p.at.length;
     // Printed clips skip the kerf and the engraved letter; they leave the
     // boards for print plates grouped by letter (printclips.js).
-    for (const [i, at] of p.at.entries()) {
-      // The intersection this clip belongs to, if any.
-      const vertex = p.ends && (i === 0 ? p.ends[0] : i === p.at.length - 1 ? p.ends[1] : undefined);
+    for (const at of p.at) {
       const part = printed
         ? { ...clipPart(p, letter, { ...dims, kerf: 0, labels: false, printed }), print: true }
         : clipPart(p, letter, { ...dims, kerf, labels });
-      parts.push({ ...part, joint: p.joint.id, at, thick: tw, ...(vertex !== undefined && { vertex }) });
+      parts.push({ ...part, joint: p.joint.id, at, thick: tw });
+    }
+  }
+
+  // Connectors, for the print plates: what each covers of the bed.
+  for (const [i, kind] of kinds.entries()) {
+    const pts = convexHull(kind.solids.flat(2).map(([x, y]) => [x, y]));
+    for (const { con } of kind.uses) {
+      parts.push({ name: `connector ${kind.letter}`, kind: "connector", connector: i, vertex: con.vertex, print: true, paths: [{ layer: "cut", closed: true, pts }] });
     }
   }
 
   if (fingerFallbacks) warnings.push(`${fingerFallbacks} edges are too far from 90° for fingers and use clips`);
   if (hingingTies) warnings.push(`${hingingTies} edges are sharper than 130° or deeper than 230°: ties will hinge there, add glue`);
-  if (glued) warnings.push(`${glued} edges are shorter than ${fmt(minJoinMm)} mm, too short for a joint: glue them`);
+  const tooShort = plans.filter((p) => p.kind === "glue").length - crowded;
+  if (tooShort) warnings.push(`${tooShort} edges are shorter than ${fmt(minJoinMm)} mm, too short for a joint: glue them`);
   const roomier = `${size === "small" ? "" : "a smaller clip, "}${printed && tw > t ? "a narrower clip, " : ""}a thinner sheet or a larger shape`;
-  if (offIntersection) warnings.push(`${offIntersection} edges are too short to reach their intersections and get a loose clip in the middle: try ${roomier}`);
+  if (short) warnings.push(`${short} intersections have no room for a whole connector${loose ? `, so ${loose} edges get a loose clip in the middle` : ""}: try ${roomier}`);
   if (crowded) warnings.push(`${crowded} edges have no room for a clip clear of its neighbours: glue them, or try ${roomier}`);
   if (fewer) warnings.push(`${fewer} edges have room for fewer clips than asked`);
   if (labelsSkipped) warnings.push(`${labelsSkipped} edge labels didn't fit on their panels`);
@@ -286,7 +316,7 @@ function cutWith(extracted, opts, size) {
     warnings,
     // What each joint got, for the 3D assembly view.
     joins: plans.map((p) => ({ joint: p.joint, kind: p.kind, at: p.at, trim: p.trim, th: p.th })),
-    links,
+    connectorKinds: kinds,
     dims,
     stats: {
       panels: panels.length,
@@ -295,8 +325,10 @@ function cutWith(extracted, opts, size) {
       clipSize: size,
       ties: plans.filter((p) => p.kind === "ties").reduce((s, p) => s + p.at.length, 0),
       fingers: plans.filter((p) => p.kind === "fingers").length,
-      glued: glued + crowded,
-      offIntersection,
+      glued: plans.filter((p) => p.kind === "glue").length,
+      connectors: connectors.length,
+      shortConnectors: short,
+      looseEdges: loose,
       filledPanels,
       smallestSideMm: smallestSide,
       minBorderFraction: needBorder,
@@ -311,27 +343,29 @@ const classLetter = (i) => (i < 26 ? String.fromCharCode(65 + i) : `${String.fro
 /** Clear space between one clip's arm and the next, mm. */
 const ARM_GAP = 0.2;
 
+/** An edge longer than this gets a clip in the middle between its connectors. */
+const LONG_EDGE = 100;
+
 /**
- * Where each edge's clips go. Sets `at` on every plan, and turns a plan to
- * glue when nothing fits.
+ * Where each edge's clips go, and the connectors. Sets `at` on every plan
+ * that gets clips, and turns the others to `joined` (connectors hold the
+ * edge) or `glue` (nothing fits).
  *
- * Middle: spread along the edge, each clear of the neighbouring sides'
- * clips. Intersections: one by each end, as near the vertex as the slots
- * can stay apart (the clips there may overlap, since they become one
- * piece), plus one in the middle of a long edge. An edge too short for both
- * ends gets one loose clip in the middle.
+ * With `joined`, connectors come first, one at every vertex they fit. An
+ * edge is held when a connector at either end has a tab in both its panels;
+ * one that isn't gets a loose clip in the middle. Otherwise clips are spread
+ * along each edge.
  *
- * A clip is placed only where its arms and slots lie inside both panels and
- * it stays clear of every other clip. Long edges choose first.
+ * A clip or tab is placed only where it lies inside its panels and stays
+ * clear of every other. Long edges choose first.
  *
- * @returns {{ crowded: number, offIntersection: number, links: { v: number, panel: number, joints: number[], poly: number[][], h: number }[] }}
- *   links: a plate under a panel's corner, joining the two clips beside it,
- *   as a convex outline in the panel's own frame, h thick
+ * @returns {{ crowded: number, loose: number, short: number, connectors: object[] }}
+ *   crowded: edges with no room for a clip; loose: edges no connector holds
+ *   that got one; short: vertices without a whole connector
  */
-function placeClips(plans, panels, { place, per, t, c, w, web, reach, D, tw, cornerAngles, onFewer }) {
-  const ends = place === "intersections";
+function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, tw, cornerAngles, onFewer, crossesOpening }) {
   const along = tw + c;
-  // Panel sides of a joint: along(at) counts from the side's own start.
+  // Panel sides of a joint: pos(at) counts from the side's own start.
   const sidesOf = (j) => [
     { panel: panels[j.a], k: j.ea, pos: (at) => at },
     { panel: panels[j.b], k: j.eb, pos: (at) => j.lengthMm - at },
@@ -344,76 +378,82 @@ function placeClips(plans, panels, { place, per, t, c, w, web, reach, D, tw, cor
   // half of each panel's corner, where the next side's clip can't be.
   const clear = (angles, depth) => Math.max(...angles.map((phi) => (depth * (1 + Math.cos(phi)) + t) / Math.max(Math.sin(phi), 0.2))) + along / 2;
 
-  /** Arms already placed on each panel, and every body, with their vertex. */
+  /** What lies on each panel already, and every body. */
   const taken = panels.map(() => []), bodies = bodyIndex();
+  const inside = (panel, poly) => poly.every((q) => pointInPoly(q, panel.outline));
+  const free = (panel, poly) => !taken[panel.id].some((o) => convexOverlap(poly, o, -ARM_GAP));
+
+  let short = 0;
+  const connectors = [];
+  if (joined) {
+    const trimOf = new Map(plans.flatMap((p) => [[`${p.joint.a}:${p.joint.ea}`, p.trim], [`${p.joint.b}:${p.joint.eb}`, p.trim]]));
+    const cornersAt = new Map();
+    for (const panel of panels) {
+      panel.ring.forEach((v, k) => {
+        const n = panel.ring.length, trims = [(k - 1 + n) % n, k].map((i) => trimOf.get(`${panel.id}:${i}`) ?? 0);
+        cornersAt.set(v, [...(cornersAt.get(v) ?? []), { panel, k, trims }]);
+      });
+    }
+    for (const [v, all] of [...cornersAt].sort(([a], [b]) => a - b)) {
+      // Leave out the tabs that don't fit, and see what's left.
+      let con = null, corners = all;
+      for (;;) {
+        con = connectorAt(v, corners, { t, c, w, tw, web, lip });
+        if (!con) break;
+        const good = new Set(con.arms.filter((x) => inside(x.panel, x.pad) && free(x.panel, x.pad)).map((x) => x.panel));
+        if (good.size === corners.length) break;
+        corners = corners.filter((q) => good.has(q.panel));
+      }
+      const own = con && connectorBodies(con);
+      if (!con || own.some((body) => bodies.hits(body))) {
+        short++;
+        continue;
+      }
+      if (corners.length < all.length) short++;
+      connectors.push(con);
+      for (const x of con.arms) taken[x.panel.id].push(x.pad);
+      for (const body of own) bodies.add(body);
+    }
+  }
+  const held = new Set(connectors.flatMap((con) => con.arms.map((x) => `${con.vertex}:${x.panel.id}`)));
+  const holds = (v, j) => held.has(`${v}:${j.a}`) && held.has(`${v}:${j.b}`);
+
   const bodiesOf = (p, at) => sidesOf(p.joint).map((s) =>
     armBody(s, s.pos(at) - along / 2, s.pos(at) + along / 2, { b: p.trim + web + w + reach, D, th: p.th }));
-  const strange = (o, v) => v === null || o.v !== v;
-  const hitsArm = (panel, poly, v) => taken[panel].some((o) => strange(o, v) && convexOverlap(poly, o.arm, -ARM_GAP));
-  const fits = (p, at, v) => sidesOf(p.joint).every((s) => {
-    const hc = p.trim + web, arm = rect(s, at, 0.1, hc + w + reach);
-    return [...arm, ...rect(s, at, hc, hc + w + c)].every((q) => pointInPoly(q, s.panel.outline)) &&
-      !hitsArm(s.panel.id, arm, v);
-  }) && !bodiesOf(p, at).some((body) => bodies.hits(body, v));
-  const take = (p, at, v) => {
-    for (const s of sidesOf(p.joint)) taken[s.panel.id].push({ v, arm: rect(s, at, 0.1, p.trim + web + w + reach) });
-    for (const body of bodiesOf(p, at)) bodies.add(body, v);
+  const armOf = (p, s, at) => rect(s, at, 0.1, p.trim + web + w + reach);
+  const fits = (p, at) => sidesOf(p.joint).every((s) => {
+    const hc = p.trim + web, arm = armOf(p, s, at);
+    return inside(s.panel, arm) && inside(s.panel, rect(s, at, hc, hc + w + c)) && free(s.panel, arm);
+  }) && !bodiesOf(p, at).some((body) => bodies.hits(body));
+  const take = (p, at) => {
+    for (const s of sidesOf(p.joint)) taken[s.panel.id].push(armOf(p, s, at));
+    for (const body of bodiesOf(p, at)) bodies.add(body);
   };
 
-  let crowded = 0, offIntersection = 0;
+  let crowded = 0, loose = 0;
   const byLength = plans.slice().sort((p, q) => compareMm(q.joint.lengthMm, p.joint.lengthMm) || p.joint.id - q.joint.id);
-  const middles = [];
   for (const p of byLength) {
     const j = p.joint, L = j.lengthMm;
+    const isHeld = joined && (holds(j.v0, j) || holds(j.v1, j));
+    // A held edge can do without a clip, so one never costs it an opening.
+    const spare = () => fits(p, L / 2) && sidesOf(j).every((s) => !crossesOpening(s.panel, armOf(p, s, L / 2)));
+    if (isHeld && (p.kind === "glue" || L <= LONG_EDGE || !spare())) {
+      p.kind = "joined";
+      continue;
+    }
+    if (p.kind !== "clips") continue;
     const a = cornerAngles.get(`${j.a}:${j.ea}`), b = cornerAngles.get(`${j.b}:${j.eb}`);
     // Panel B's side runs from v1 to v0.
-    p.angles = [[a[0], b[1]], [a[1], b[0]]];
-    if (!ends) {
-      middles.push(p);
-      continue;
-    }
-    const [g0, g1] = p.angles.map((phi) => clear(phi, p.trim + web + w + c));
-    if (L - g0 - g1 >= along + t && fits(p, g0, j.v0) && fits(p, L - g1, j.v1)) {
-      p.at = [g0, L - g1];
-      p.ends = [j.v0, j.v1];
-      take(p, g0, j.v0);
-      take(p, L - g1, j.v1);
-      if (L - g0 - g1 > 70) middles.push(p);
-    } else {
-      offIntersection++;
-      middles.push(p);
-    }
-  }
-  // The plates that make each intersection one piece.
-  const links = [];
-  for (const link of ends ? cornerLinks(plans, sidesOf, rect, { web, w, D }) : []) {
-    const { v, panel, poly, h } = link, body = plateBody(panels[panel], poly, h);
-    if (hitsArm(panel, poly, v) || bodies.hits(body, v)) continue;
-    links.push(link);
-    taken[panel].push({ v, arm: poly });
-    bodies.add(body, v);
-  }
-
-  for (const p of middles) {
-    const L = p.joint.lengthMm;
-    if (p.ends) {
-      if (fits(p, L / 2, null)) {
-        p.at.splice(1, 0, L / 2);
-        take(p, L / 2, null);
-      }
-      continue;
-    }
-    const want = ends ? 1 : per === "auto" ? (L >= 70 ? 2 : 1) : per;
-    const [g0, g1] = p.angles.map((phi) => clear(phi, p.trim + web + w + reach));
+    const [g0, g1] = [[a[0], b[1]], [a[1], b[0]]].map((phi) => clear(phi, p.trim + web + w + reach));
     let at = [];
-    for (let n = want; n > 0 && !at.length; n--) {
+    for (let n = per === "auto" ? (L >= 70 ? 2 : 1) : per; n > 0 && !at.length; n--) {
       const even = Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * L);
       // Moved in from the ends where the neighbours' clips need it.
       const lo = Math.max(even[0], g0), hi = Math.min(even[n - 1], L - g1);
       const moved = n === 1 ? [lo <= hi ? Math.min(Math.max(L / 2, g0), L - g1) : L / 2] : even.map((_, i) => lo + (i * (hi - lo)) / (n - 1));
       if (n > 1 && (hi - lo) / (n - 1) < along + t) continue;
       for (const spots of [even, moved]) {
-        if (spots.every((x) => fits(p, x, null))) { at = spots; break; }
+        if (spots.every((x) => fits(p, x))) { at = spots; break; }
       }
     }
     if (!at.length) {
@@ -421,38 +461,12 @@ function placeClips(plans, panels, { place, per, t, c, w, web, reach, D, tw, cor
       p.kind = "glue";
       continue;
     }
-    if (!ends && per !== "auto" && at.length < per) onFewer();
+    if (joined && !isHeld) loose++;
+    if (per !== "auto" && at.length < per) onFewer();
     p.at = at;
-    for (const x of at) take(p, x, null);
+    for (const x of at) take(p, x);
   }
-  return { crowded, offIntersection, links };
-}
-
-/**
- * One plate per panel corner whose two sides both have a clip there: thinner
- * than the clips, and thin enough to stay under a neighbour that leans in.
- */
-function cornerLinks(plans, sidesOf, rect, { web, w, D }) {
-  const at = new Map();
-  for (const p of plans) {
-    if (!p.ends) continue;
-    p.ends.forEach((v, e) => {
-      for (const s of sidesOf(p.joint)) {
-        const key = `${s.panel.id}:${v}`;
-        at.set(key, [...(at.get(key) ?? []), { joint: p.joint, rect: rect(s, p.at[e], p.trim + web, p.trim + web + w) }]);
-      }
-    });
-  }
-  const links = [];
-  for (const [key, pair] of at) {
-    if (pair.length !== 2) continue;
-    const [panel, v] = key.split(":").map(Number);
-    links.push({
-      v, panel, joints: pair.map((x) => x.joint.id), poly: convexHull(pair.flatMap((x) => x.rect)),
-      h: Math.max(0.8, Math.min(0.6 * D, ...pair.filter((x) => x.joint.dihedralDeg < 90).map((x) => 0.9 * web * Math.tan(x.joint.dihedralDeg * D2R)))),
-    });
-  }
-  return links;
+  return { crowded, loose, short, connectors };
 }
 
 /** Inward depth of point q from side s's skeleton line. */
@@ -542,6 +556,23 @@ function placeLabel(s, text, openings) {
 }
 
 /**
+ * The letter of the connector that goes on a tab's slot, beside its shoulder
+ * where it still shows once the connector is in; null when nothing fits.
+ */
+function connectorMark({ pad, mid, center, text }, view, outline, openings) {
+  const p = view.flipPoly(pad), dir = [-mid[0], mid[1]], c = [-center[0], center[1]];
+  const reach = Math.max(...p.map((q) => dot(sub(q, c), dir)));
+  for (const h of [3.5, 2.5]) {
+    const u = [dir[1], -dir[0]], wd = textWidth(text, h);
+    const at = add(c, mul(dir, reach + 0.8 + h / 2));
+    const box = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => add(at, add(mul(u, (x * wd) / 2), mul(dir, (y * h) / 2))));
+    if (!box.every((q) => pointInPoly(q, outline)) || openings.some((o) => polysOverlap(o, box))) continue;
+    return strokeText(text, h, at, u, dir);
+  }
+  return null;
+}
+
+/**
  * Panel number at the centroid, only where it clears the band the edge
  * labels and joints use; null when the panel is too small for it.
  */
@@ -588,18 +619,24 @@ function clipPart(plan, letter, { t, w, web, reach, D, tw, kerf, labels, grip, p
 const tabChamfer = (tw, t) => Math.min(chamferOf(tw), 0.4 * t);
 
 /**
- * Teeth on a tab's two flanks, so it slides into its slot and resists coming
+ * Teeth down a tab t long, so it slides into its slot and resists coming
  * out: from the tip each one ramps outward, then drops back almost square,
- * facing the clip. `inner` and `outer` are the feet of the flanks, d points
- * from one to the other and n along the tab, t long.
+ * facing the clip. As root, point, root, point, … from the foot up, each
+ * [height, how far out].
  */
-function tabTeeth(inner, outer, d, n, t, grip) {
+export function toothProfile(t, grip) {
   if (!(grip > 0)) return [];
   // The first back stands clear of the slot's rim; at most four teeth, by
   // the tip, no closer than a printer or a laser can draw them.
   const rim = Math.min(0.3, 0.25 * t), count = Math.min(4, Math.max(1, Math.floor((t - rim) / 0.8)));
   const pitch = Math.min(1.2, (t - rim) / count), start = t - count * pitch;
-  const profile = Array.from({ length: count }, (_, i) => start + i * pitch).flatMap((y) => [[y, 0.03], [y + 0.1, grip]]);
+  return Array.from({ length: count }, (_, i) => start + i * pitch).flatMap((y) => [[y, 0.03], [y + 0.1, grip]]);
+}
+
+/** Teeth on a tab's two flanks: `inner` and `outer` are their feet, d points from one to the other and n along the tab. */
+function tabTeeth(inner, outer, d, n, t, grip) {
+  const profile = toothProfile(t, grip);
+  if (!profile.length) return [];
   return [[inner, mul(d, -1)], [outer, d]].map(([foot, out]) => ({
     a: foot, b: add(foot, mul(n, t)), pts: profile.map(([y, x]) => add(add(foot, mul(n, y)), mul(out, x))),
   }));

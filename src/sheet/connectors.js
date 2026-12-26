@@ -1,0 +1,301 @@
+/**
+ * Printed connectors: one piece where edges meet, holding every panel there
+ * by one tab.
+ *
+ * A connector stands on a flat base that faces the middle of the shape, the
+ * side nobody sees, and prints in that pose without supports. Seen along
+ * its axis the panels round a vertex never overlap, so everything under
+ * them is open and each part can rise straight up from the bed:
+ *
+ * - **Tabs** go through the panels, one each, square to it.
+ * - **Feet** carry the tabs: walls straight up from the base to a sloping
+ *   shoulder the panel sits on.
+ * - **The base** ties the feet together. It is thin, so it's strong in its
+ *   own plane, where the panels pull, and bends a little out of it, which
+ *   lets a panel find its tabs. A flat link runs between neighbouring feet.
+ *   Its underside carries the connector's letter.
+ *
+ * Local coordinates: x and y in the base, z along the axis toward the
+ * vertex, z = 0 on the print bed.
+ */
+
+import { fromFaceFrame } from "../faceframe.js";
+import { add, sub, mul, dot, unit, len, area, convexHull, offsetPolygon, pointInPoly } from "./geom2.js";
+import { hullBody } from "./bodies.js";
+import { strokeText, textWidth } from "./font.js";
+
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul3 = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => mul3(a, 1 / Math.hypot(...a));
+
+/** Base thickness, the links' height, and the links' width, mm. */
+const BASE = 1.2, LINK = 2, LINK_W = 4;
+/** A tab leaning further than this from upright loses its underside. */
+const LEAN_MAX = (50 * Math.PI) / 180;
+/** Panels steeper than this to the axis leave no room for a foot. */
+const STEEP = Math.cos((85 * Math.PI) / 180);
+/** A shoulder keeps this far from its panel's edges, mm. */
+const EDGE_GAP = 0.3;
+/** Letter: how deep and how wide its strokes are cut into the base. */
+const CUT = 0.4, STROKE = 0.7;
+/** The base's bottom rim is drawn in by this, for the first layer's squash. */
+const RIM = 0.4;
+
+/** Shoulder round a tab, by clip size. */
+export const LIPS = Object.freeze({ small: 1, medium: 1.5, large: 2 });
+
+/** The direction closest to all of `normals`: the middle of the smallest cap that holds them. */
+function axisOf(normals) {
+  let best = null, least = -Infinity;
+  const attempt = (n) => {
+    const m = Math.min(...normals.map((p) => dot3(p, n)));
+    if (m > least + 1e-9) [best, least] = [n, m];
+  };
+  for (let i = 0; i < normals.length; i++) {
+    for (let j = i + 1; j < normals.length; j++) {
+      const s = add3(normals[i], normals[j]);
+      if (Math.hypot(...s) > 1e-6) attempt(unit3(s));
+      for (let k = j + 1; k < normals.length; k++) {
+        const c = cross3(sub3(normals[i], normals[j]), sub3(normals[k], normals[j]));
+        if (Math.hypot(...c) < 1e-9) continue;
+        attempt(unit3(c));
+        attempt(mul3(unit3(c), -1));
+      }
+    }
+  }
+  return { axis: best, least };
+}
+
+/**
+ * The connector for some of the panel corners at a vertex; null when it
+ * can't be made (fewer than two, or a panel too steep).
+ * @param {{ panel: object, k: number, trims: number[] }[]} corners  panel,
+ *   its corner's index, and how far the two sides there (before the corner,
+ *   after it) are cut back
+ * @param {{ t: number, c: number, w: number, tw: number, web: number, lip: number }} d
+ */
+export function connectorAt(vertex, corners, d) {
+  if (corners.length < 2) return null;
+  const { axis, least } = axisOf(corners.map((q) => q.panel.frame.normal));
+  if (!axis || least < STEEP) return null;
+  const origin = fromFaceFrame(corners[0].panel.frame, ...corners[0].panel.outline[corners[0].k]);
+  const ax = unit3(cross3(Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], axis)), ay = cross3(axis, ax);
+  // Heights are from the vertex until the base's depth is known.
+  const flat = (p) => { const q = sub3(p, origin); return [dot3(q, ax), dot3(q, ay), dot3(q, axis)]; };
+  const turn = (q) => [dot3(q, ax), dot3(q, ay), dot3(q, axis)];
+
+  const arms = corners.map(({ panel, k, trims }) => {
+    const P = panel.outline, n = P.length, v = P[k], f = panel.frame;
+    const into = unit(sub(P[(k + 1) % n], v)), back = unit(sub(P[(k - 1 + n) % n], v));
+    // Inward normals of the corner's two sides, and the way between them.
+    const m1 = [-into[1], into[0]], m0 = [back[1], -back[0]];
+    const mid = unit(len(add(m0, m1)) > 1e-6 ? add(m0, m1) : into), rise = dot(mid, m0);
+    // The tab stands square to the slope, so its foot's low side is level;
+    // on a slope too slight to matter it faces the vertex.
+    const lean = Math.acos(Math.min(1, dot3(f.normal, axis)));
+    const down = [-dot3(axis, f.u), -dot3(axis, f.w)];
+    const g = lean > 0.17 ? unit(down) : mid, h = [-g[1], g[0]];
+    const rect = (a, b) => [[-a, -b], [a, -b], [a, b], [-a, b]].map(([x, y]) => add(mul(g, x), mul(h, y)));
+    const slot0 = rect((d.tw + d.c) / 2, (d.w + d.c) / 2), pad0 = rect(d.tw / 2 + d.lip, d.w / 2 + d.lip);
+    // As near the vertex as it goes with wood beside the slot, and the
+    // shoulder clear of the next panel.
+    const past = (rect_, m) => Math.max(...rect_.map((q) => -dot(q, m)));
+    const s = Math.max(...[[m0, trims[0]], [m1, trims[1]]].flatMap(([m, trim]) => [trim + d.web + past(slot0, m), EDGE_GAP + past(pad0, m)])) / rise;
+    const center = add(v, mul(mid, s)), at = (q) => add(center, q);
+    const pad = pad0.map(at), top = pad.map((q) => flat(fromFaceFrame(f, ...q)));
+    return {
+      panel, k, center, mid, slot: slot0.map(at), pad, top, lean,
+      reach: s + Math.max(...pad0.map((q) => dot(q, mid))),
+      // The tab's own axes, in local directions.
+      c3: flat(fromFaceFrame(f, ...center)),
+      g3: turn(add3(mul3(f.u, g[0]), mul3(f.w, g[1]))), h3: turn(add3(mul3(f.u, h[0]), mul3(f.w, h[1]))), n3: turn(f.normal),
+      // Height of the panel's inside face over a point of the base.
+      over: ([x, y]) => { const q = turn(f.normal); return -(q[0] * x + q[1] * y) / q[2]; },
+      sides: [back, into].map((q) => turn(add3(mul3(f.u, q[0]), mul3(f.w, q[1])))),
+    };
+  });
+  arms.sort((p, q) => Math.atan2(p.c3[1], p.c3[0]) - Math.atan2(q.c3[1], q.c3[0]));
+
+  const plate = convexHull(arms.flatMap((a) => a.top.map(([x, y]) => [x, y])));
+  // The base goes as high as the panels over it allow: lowest at a corner of
+  // the plate, or where an edge of the shape leaves it.
+  let low = Math.min(0, ...arms.flatMap((a) => a.top.map((p) => p[2])));
+  for (const a of arms) {
+    for (const [x, y, z] of a.sides) {
+      const r = rayOut(plate, [x, y]);
+      if (r !== null) low = Math.min(low, r * z);
+    }
+  }
+  const z0 = low - LINK;
+  for (const a of arms) {
+    a.top = a.top.map(([x, y, z]) => [x, y, z - z0]);
+    a.c3 = [a.c3[0], a.c3[1], a.c3[2] - z0];
+  }
+  const world = ([x, y, z]) => add3(origin, add3(add3(mul3(ax, x), mul3(ay, y)), mul3(axis, z + z0)));
+  return { vertex, arms, plate, world, axis, ax, ay, whole: true };
+}
+
+/** How far along `dir` (not a unit) from the origin the polygon's edge is; null when the origin is outside. */
+function rayOut(poly, dir) {
+  let far = null;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], e = sub(poly[(i + 1) % poly.length], a), den = dir[0] * e[1] - dir[1] * e[0];
+    if (Math.abs(den) < 1e-12) continue;
+    const r = (a[0] * e[1] - a[1] * e[0]) / den, s = (a[0] * dir[1] - a[1] * dir[0]) / den;
+    if (r > 0 && s >= -1e-9 && s <= 1 + 1e-9) far = Math.max(far ?? 0, r);
+  }
+  return far;
+}
+
+/** The connector's parts as convex bodies in the model, to test for overlaps. */
+export function connectorBodies(con) {
+  const low = (ring) => ring.map(([x, y]) => con.world([x, y, 0]));
+  return [
+    ...con.arms.map((a) => hullBody(low(a.top), a.top.map(con.world))),
+    hullBody(low(con.plate), con.plate.map(([x, y]) => con.world([x, y, LINK]))),
+  ];
+}
+
+/**
+ * Sort connectors into kinds: the same piece, turned. A mirror image is
+ * another kind.
+ * @returns {{ letter: string, con: object, uses: { con: object, first: number }[], even: boolean }[]}
+ *   first: which of the use's arms stands where the kind's first arm does;
+ *   even: every arm is like every other, so it fits whichever way it's turned
+ */
+export function connectorKinds(cons, letterOf) {
+  const kinds = [];
+  for (const con of cons) {
+    const first = kinds.map((kind) => turnOnto(kind.con, con)).findIndex((r) => r >= 0);
+    if (first >= 0) kinds[first].uses.push({ con, first: turnOnto(kinds[first].con, con) });
+    else kinds.push({ con, uses: [{ con, first: 0 }], even: con.arms.every((_, r) => matches(con, con, r)) });
+  }
+  return kinds.map((kind, i) => ({ ...kind, letter: letterOf(i) }));
+}
+
+const turnOnto = (a, b) => (a.arms.length === b.arms.length ? b.arms.findIndex((_, r) => matches(a, b, r)) : -1);
+
+/** Is `b`, from its arm r on, the same piece as `a`, to 0.02 mm? */
+function matches(a, b, r) {
+  const turned = (con, from) => {
+    const [x, y] = unit(con.arms[from].c3.slice(0, 2));
+    return (p) => [p[0] * x + p[1] * y, p[1] * x - p[0] * y, p[2]];
+  };
+  const ta = turned(a, 0), tb = turned(b, r), n = a.arms.length;
+  return a.arms.every((arm, i) => arm.top.every((p, k) => Math.hypot(...sub3(ta(p), tb(b.arms[(i + r) % n].top[k]))) < 0.02));
+}
+
+/** Where use `first` of a kind stands: kind's local coordinates to the model. */
+export function standing(kind, { con, first }) {
+  const [x0, y0] = unit(kind.con.arms[0].c3.slice(0, 2)), [x1, y1] = unit(con.arms[first].c3.slice(0, 2));
+  const c = x0 * x1 + y0 * y1, s = x0 * y1 - y0 * x1;
+  return ([x, y, z]) => con.world([x * c - y * s, x * s + y * c, z]);
+}
+
+/**
+ * A connector as closed convex solids to join, and the strokes of its letter
+ * to cut out of the base, as triangles in local coordinates.
+ * @param {{ con: object, letter: string, even: boolean }} kind
+ * @param {{ t: number, w: number, tw: number, teeth: number[][] }} d  teeth:
+ *   a tab's tooth profile from the shoulder up, as [height, how far out]
+ */
+export function connectorSolids({ con, letter, even }, { t, w, tw, teeth }) {
+  const at = (ring, z) => ring.map(([x, y]) => [x, y, z]);
+  // Up from the bed with its rim drawn in, if it's wide enough to spare it.
+  const upright = (ring, top) => {
+    const inner = offsetPolygon(ring, -RIM);
+    const spare = area(inner) > 0.3 * area(ring) && inner.every((q) => pointInPoly(q, ring));
+    return loft([at(spare ? inner : ring, 0), at(ring, RIM), top]);
+  };
+  const add_ = [upright(con.plate, at(con.plate, BASE))];
+  const n = con.arms.length;
+  for (const [i, a] of con.arms.entries()) {
+    add_.push(upright(a.top.map(([x, y]) => [x, y]), a.top));
+    add_.push(...tabSolids(a, { t, w, tw, teeth }));
+    const b = con.arms[(i + 1) % n];
+    if (n === 2 && i) continue;
+    const p = a.c3.slice(0, 2), q = b.c3.slice(0, 2);
+    if (len(sub(q, p)) < 1e-6) continue;
+    const side = mul(unit([p[1] - q[1], q[0] - p[0]]), LINK_W / 2);
+    const strip = clipTo([sub(p, side), sub(q, side), add(q, side), add(p, side)], con.plate);
+    if (strip.length > 2 && area(strip) > 0.1) add_.push(loft([at(strip, RIM), at(strip, LINK)]));
+  }
+  return { solids: add_, cuts: letterCuts(con, letter, even) };
+}
+
+/** A tab, sunk into its foot, with its teeth on the two ends that stand upright. */
+function tabSolids(a, { t, w, tw, teeth }) {
+  const P = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
+  // A steep tab's underside is cut back to a slope that prints on its own.
+  const slope = a.lean > LEAN_MAX ? Math.min(Math.tan(a.lean - LEAN_MAX), (tw - Math.max(1.2, 0.4 * tw)) / t) : 0;
+  const lead = Math.min(0.5, 0.3 * t), nip = 0.3;
+  const ring = (z, in_) => {
+    const x1 = tw / 2 - slope * Math.max(0, z) - in_, x0 = -tw / 2 + in_, y = w / 2 - in_;
+    return [P(x0, -y, z), P(x1, -y, z), P(x1, y, z), P(x0, y, z)];
+  };
+  const out = [loft([ring(-0.8, 0), ring(0, 0), ring(t - lead, 0), ring(t, nip)])];
+  const x0 = -tw / 2 + nip, x1 = tw / 2 - slope * t - nip;
+  for (let i = 0; i < teeth.length; i += 2) {
+    const [y0] = teeth[i], [y1, high] = teeth[i + 1], y2 = teeth[i + 2]?.[0] ?? t;
+    for (const s of [-1, 1]) {
+      const prof = [[-0.4, y0], [0, y0], [high, y1], [0, y2], [-0.4, y2]].map(([o, z]) => [s * (w / 2 + o), z]);
+      const [r0, r1] = [x0, x1].map((x) => prof.map(([y, z]) => P(x, y, z)));
+      out.push(loft(s > 0 ? [r0, r1] : [r1, r0]));
+    }
+  }
+  return out;
+}
+
+/** The letter, readable from below, as large as the base has room for; a dot by the first arm when it matters which way round it goes. */
+function letterCuts(con, letter, even) {
+  const room = offsetPolygon(con.plate, -1.2);
+  if (area(room) <= 0) return [];
+  const c = mul(con.plate.reduce(add, [0, 0]), 1 / con.plate.length);
+  const strokes = [];
+  for (const h of [8, 7, 6, 5, 4, 3]) {
+    const x = textWidth(letter, h) / 2, y = h / 2;
+    if (![[-x, -y], [x, -y], [x, y], [-x, y]].every((q) => pointInPoly(add(c, q), room))) continue;
+    // Seen from under the bed, left and right change places.
+    strokes.push(...strokeText(letter, h, c, [-1, 0], [0, 1]));
+    break;
+  }
+  if (!even && strokes.length) {
+    const p = con.arms[0].c3.slice(0, 2);
+    if (pointInPoly(p, room)) strokes.push([add(p, [-0.4, 0]), add(p, [0.4, 0])]);
+  }
+  return strokes.flatMap((line) => line.slice(1).map((q, i) => {
+    const p = line[i], u = mul(unit(sub(q, p)), STROKE / 2), m = [-u[1], u[0]];
+    const ring = [sub(sub(p, u), m), sub(add(q, u), m), add(add(q, u), m), add(sub(p, u), m)];
+    return loft([ring.map(([x, y]) => [x, y, -1]), ring.map(([x, y]) => [x, y, CUT])]);
+  }));
+}
+
+/** The closed solid through rings of as many points, bottom to top, counter-clockwise from above. */
+function loft(rings) {
+  const tris = [], n = rings[0].length, a = rings[0], b = rings[rings.length - 1];
+  for (let i = 1; i + 1 < n; i++) tris.push([a[0], a[i + 1], a[i]], [b[0], b[i], b[i + 1]]);
+  for (let r = 0; r + 1 < rings.length; r++) {
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, lo = rings[r], hi = rings[r + 1];
+      tris.push([lo[i], lo[j], hi[j]], [lo[i], hi[j], hi[i]]);
+    }
+  }
+  return tris;
+}
+
+/** A convex polygon cut down to what lies inside another, both counter-clockwise. */
+function clipTo(poly, by) {
+  let out = poly;
+  for (let i = 0; i < by.length && out.length; i++) {
+    const p = by[i], e = sub(by[(i + 1) % by.length], p), side = (q) => e[0] * (q[1] - p[1]) - e[1] * (q[0] - p[0]);
+    out = out.flatMap((q, k) => {
+      const r = out[(k + 1) % out.length], sq = side(q), sr = side(r);
+      const cross = sq * sr < 0 ? [add(q, mul(sub(r, q), sq / (sq - sr)))] : [];
+      return sq >= 0 ? [q, ...cross] : cross;
+    });
+  }
+  return out;
+}

@@ -435,46 +435,28 @@ function fixFlat(P, nV, tris, faces, tol) {
 }
 
 /**
- * Weld solids that touch: pairs that overlap join one group, and each group
- * of two or more is unioned into one closed mesh. Solids are triangle soups
- * ([[x, y, z] × 3] per triangle) that are closed once equal corners merge.
+ * One closed mesh from overlapping solids, less some cuts. Solids are
+ * triangle soups ([[x, y, z] × 3] per triangle) that are closed once equal
+ * corners merge.
  *
  * @param {number[][][][]} solids
- * @returns {{ members: number[], positions: Float64Array, indices: Uint32Array }[]}
+ * @param {number[][][][]} [cuts]
+ * @returns {{ positions: Float64Array, indices: Uint32Array }}
  */
-export function weldTouching(solids) {
+export function buildSolid(solids, cuts = []) {
   if (!wasm) throw new Error("mesh boolean library not loaded — await loadCsg() first");
   const { Manifold } = wasm;
-  const owned = [];
+  const owned = [], own = (m) => { owned.push(m); return m; };
   try {
-    const ms = solids.map((tris) => {
-      const m = toManifold(indexSoup(tris));
-      owned.push(m);
-      return m;
-    });
-    const parent = ms.map((_, i) => i);
-    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-    for (let i = 0; i < ms.length; i++) {
-      for (let j = i + 1; j < ms.length; j++) {
-        // Already joined through others: the boolean can't change that.
-        if (find(i) === find(j)) continue;
-        const x = ms[i].intersect(ms[j]);
-        owned.push(x);
-        if (x.volume() > 1e-3) parent[find(i)] = find(j);
-      }
-    }
-    const groups = new Map();
-    ms.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
-    const out = [];
-    for (const members of groups.values()) {
-      if (members.length < 2) continue;
-      const u = Manifold.union(members.map((i) => ms[i]));
-      owned.push(u);
-      if (u.status() !== "NoError") throw new Error(`weld failed: ${u.status()}`);
-      const { positions, indices } = meshOf(u, owned);
-      out.push({ members, positions, indices });
-    }
-    return out;
+    const of = (tris) => own(toManifold(indexSoup(tris)));
+    let m = own(Manifold.union(solids.map(of)));
+    if (cuts.length) m = own(m.subtract(own(Manifold.union(cuts.map(of)))));
+    if (m.status() !== "NoError") throw new Error(`the solids don't join: ${m.status()}`);
+    const pieces = m.decompose();
+    owned.push(...pieces);
+    if (pieces.length !== 1) throw new Error(`the solids come out as ${pieces.length} pieces`);
+    const { positions, indices } = meshOf(m, owned);
+    return { positions, indices };
   } finally {
     for (const m of owned) m.delete();
   }

@@ -16,7 +16,8 @@
 import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 import { fromFaceFrame } from "../faceframe.js";
 import { panelOpenings } from "./panels.js";
-import { chamferedPrism, chamferOf, clipPrism } from "./prism.js";
+import { clipPrism } from "./prism.js";
+import { standing } from "./connectors.js";
 
 const v = {
   add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
@@ -47,14 +48,13 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
 
   if (sheet.mode === "cut") {
     const t = sheet.dims.t;
-    // Clips that became one piece at an intersection are drawn as that piece.
-    const welds = sheet.welds ?? [];
-    const welded = new Set(welds.flatMap((w) => w.clips));
-    for (const { positions: P, indices: I, vertex } of welds) {
-      const at = (k) => [P[3 * k], P[3 * k + 1], P[3 * k + 2]];
-      const tris = Array.from({ length: I.length / 3 }, (_, i) => [at(I[3 * i]), at(I[3 * i + 1]), at(I[3 * i + 2])]);
-      const S = skeleton.positions;
-      solids.push({ tag: "pclip", tris, lines: [], vertex, anchor: [S[3 * vertex], S[3 * vertex + 1], S[3 * vertex + 2]] });
+    for (const kind of sheet.connectorKinds ?? []) {
+      // The finished piece, or the solids it will be made of.
+      const local = kind.mesh ? meshTris(kind.mesh) : kind.solids.flat();
+      for (const use of kind.uses) {
+        const to3 = standing(kind, use);
+        solids.push({ tag: "pclip", tris: local.map((tri) => tri.map(to3)), lines: [], vertex: use.con.vertex, anchor: use.con.world(use.con.arms[0].c3) });
+      }
     }
     for (const part of sheet.parts) {
       if (part.kind === "panel") {
@@ -68,7 +68,7 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
           for (let i = 0; i + 1 < p.pts.length; i++) solid.lines.push([v.add(to3(p.pts[i]), lift), v.add(to3(p.pts[i + 1]), lift), "mark"]);
         }
         solids.push({ ...solid, panel: part.panel, anchor: f.origin });
-      } else if (part.kind === "clip" && !welded.has(part)) {
+      } else if (part.kind === "clip") {
         const j = joints[part.joint - 1];
         const { to3, e, E, tw } = clipFrame(skeleton, panels, j, part, t);
         const cut = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
@@ -194,11 +194,10 @@ export function printedClipSolid(skeleton, extracted, part, t) {
   return clipPrism(part, tw).map((tri) => (mirrored ? [tri[0], tri[2], tri[1]] : tri).map(at3));
 }
 
-/** The plate under a panel's corner that joins two clips, in model coordinates. */
-export function linkSolid(sheet, { panel, poly, h }) {
-  const f = sheet.extracted.panels[panel].frame;
-  // Built downward from the panel, so the triangles turn over.
-  return chamferedPrism(poly, h, chamferOf(h)).map(([a, b, c]) => [a, c, b].map(([x, y, z]) => v.add(fromFaceFrame(f, x, y), v.mul(f.normal, -z))));
+/** An indexed mesh as triangles. */
+function meshTris({ positions: P, indices: I }) {
+  const at = (k) => [P[3 * k], P[3 * k + 1], P[3 * k + 2]];
+  return Array.from({ length: I.length / 3 }, (_, i) => [at(I[3 * i]), at(I[3 * i + 1]), at(I[3 * i + 2])]);
 }
 
 /** Prism over a 2D outline with holes, placed by to3 and pushed along n by t. */

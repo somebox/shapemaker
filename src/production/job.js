@@ -24,9 +24,11 @@ const range = (key, label, min, max, step, unit, dflt, more = {}) => ({ key, kin
 const choice = (key, label, dflt, options, more = {}) => ({ key, kind: "choice", label, default: dflt, options, ...more });
 
 const hasClips = (m) => m.join !== "ties";
-const spreads = (m) => hasClips(m) && m.clipPlace === "middle";
-/** Intersection pieces can only be printed; clips in the middle can be cut. */
-export const printsClips = (m) => hasClips(m) && (m.clipsBy === "print" || m.clipPlace === "intersections");
+/** Connectors take the place of clips, not of the few that fingers fall back to. */
+export const usesConnectors = (m) => m.join === "clips" && m.clipPlace === "intersections";
+const spreads = (m) => hasClips(m) && !usesConnectors(m);
+/** Connectors can only be printed; clips can be cut from the sheet too. */
+export const printsClips = (m) => hasClips(m) && (m.clipsBy === "print" || usesConnectors(m));
 const sews = (m) => m.join === "sew";
 
 /** Where a process's stock goes; both sheet processes share these. */
@@ -62,8 +64,8 @@ export const JOB_DEFS = Object.freeze({
     ], { group: "clips", when: spreads }),
     choice("clipPlace", "Place", "middle", [
       ["middle", "Middle", "Loose clips, spread along each edge"],
-      ["intersections", "Intersections", "One 3D-printed piece where edges meet, holding every panel there"],
-    ], { group: "clips", when: hasClips }),
+      ["intersections", "Intersections", "One 3D-printed connector where edges meet, with a tab for every panel there. Prints without supports"],
+    ], { group: "clips", when: (m) => m.join === "clips" }),
     choice("clipsBy", "Made by", "cut", [
       ["cut", "Laser", "Cut from the sheet with the panels"],
       ["print", "Print", "3D-printed with chamfered edges, one STL per clip shape"],

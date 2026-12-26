@@ -58,7 +58,7 @@ export function sheetPictures(skeleton, sheet, opts = {}) {
   const kept = plates.filter((s) => ahead(s.anchor) < 0.08);
   const keptIds = new Set(kept.map((s) => s.panel));
   const jointsById = new Map(sheet.extracted.joints.map((j) => [j.id, j]));
-  // An intersection piece holds every joint at its vertex.
+  // A connector holds every joint at its vertex.
   const jointsOf = (s) => (s.vertex != null ? sheet.extracted.joints.filter((j) => j.v0 === s.vertex || j.v1 === s.vertex) : [jointsById.get(s.joint)].filter(Boolean));
   const keptFast = fasteners.filter((s) => jointsOf(s).some((j) => keptIds.has(j.a) || keptIds.has(j.b)) && ahead(s.anchor) < 0.3);
   pics.push({

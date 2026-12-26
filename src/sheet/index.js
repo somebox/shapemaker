@@ -33,7 +33,7 @@ export function buildSheet(skeleton, opts) {
   const tabbed = onPlates ? { slotMm: res.dims.tw, slotLongMm: res.dims.w + res.dims.c, key: false } : {};
   // Teeth can't be judged from numbers, so a clip with Grip brings gauges of
   // every tooth height, made the way the clips are.
-  const gauges = opts.coupon && res.dims.grip > 0 && res.parts.some((p) => p.kind === "clip")
+  const gauges = opts.coupon && res.dims.grip > 0 && res.parts.some((p) => p.kind === "clip" || p.kind === "connector")
     ? gripGauges(res.dims, { printed: onPlates, kerfMm: opts.kerfMm }) : null;
   if (gauges) Object.assign(tabbed, { slotLongMm: res.dims.w + res.dims.c, gauges: onPlates ? [] : gauges });
   const parts = [...res.parts, ...(opts.mode === "cut" && opts.coupon ? [fitCoupon({ ...opts, ...tabbed })] : [])];
@@ -54,7 +54,7 @@ export function buildSheet(skeleton, opts) {
     plates,
     gripTest,
     joins: res.joins,
-    links: res.links ?? [],
+    connectorKinds: res.connectorKinds ?? [],
     dims: res.dims,
     warnings,
     filledFaces: res.filledFaces ?? [],

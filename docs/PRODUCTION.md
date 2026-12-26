@@ -178,7 +178,7 @@ what's left.
 | 3 | Cut joins: Clips, Ties, Fingers. One choice per design; edges it can't serve fall back and the status line counts them. | Locked |
 | 4 | Clip options stay, collapsed: Size (Auto, S, M, L), Per edge, Place. | Locked |
 | 5 | Printed clips ship in the first release, with Width and Print bed. Hybrid laser and print is the distinctive output, and the plates are checked as closed solids. | Locked |
-| 6 | Place offers **Middle** (loose clips) and **Intersections** (one printed piece at each vertex, holding every panel there). There is no Weld setting: clips by a vertex overlap, so they only work as one piece. Middle is the default until an intersection piece has been tried: the pieces may need supports, and none has been printed. Changed 2026-12-26 from Corners with Weld off. | Locked, built |
+| 6 | Place offers **Middle** (loose clips) and **Intersections** (one printed connector at each vertex, a tab for every panel there). A connector prints on the flat side that faces the middle of the shape, so it needs no supports, and its letter goes there. There is no Weld setting. Middle is the default until a connector has been printed and tried. Changed 2026-12-26 from Corners with Weld off. | Locked, built |
 | 6a | **Grip** puts teeth on clip tabs, named by the sheet they suit (Off, MDF, Ply, Card) but only a tooth height underneath, so there is still no material library (9). Off until tried: the heights are guesses, and the grip test is how to choose. | Built |
 | 7 | Fold joins: Tape, Flaps, Sew. Sew has Allowance and Holes. | Locked |
 | 8 | One openings rule everywhere: a joint's footprint closes the whole face, never part of it, and the status line offers the Border that opens it. | Locked |

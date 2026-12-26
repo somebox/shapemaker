@@ -1,5 +1,5 @@
 /**
- * The space a clip or an intersection's plate takes up inside the model, as
+ * The space a clip or a connector takes up inside the model, as
  * convex prisms, to tell whether two of them run into each other. Parts on
  * different panels can still meet in the hollow behind a sharp or dimpled
  * vertex, which no check on one flat panel sees.
@@ -25,6 +25,17 @@ function prism(r0, r1) {
   };
 }
 
+/** A convex body between two rings of as many points, whose sides are flat. */
+export function hullBody(r0, r1) {
+  const base = prism(r0, r1), n = r0.length;
+  const top = r1.map((p, i) => sub3(r1[(i + 1) % n], p)), low = r0.map((p, i) => sub3(r0[(i + 1) % n], p));
+  return {
+    ...base,
+    normals: [cross3(low[0], low[1]), cross3(top[0], top[1]), ...low.map((d, i) => cross3(d, sub3(r1[i], r0[i])))],
+    edges: [...low, ...top, ...r0.map((p, i) => sub3(r1[i], p))],
+  };
+}
+
 /** One arm of a clip: `s` a panel side, x0..x1 along it, `th` the dihedral. */
 export function armBody({ panel, k }, x0, x1, { b, D, th }) {
   const P = panel.outline, p0 = P[k], u = unit(sub(P[(k + 1) % P.length], p0)), m = leftNormal(u);
@@ -39,16 +50,9 @@ export function armBody({ panel, k }, x0, x1, { b, D, th }) {
   return prism(ring.map(at(x0)), ring.map(at(x1)));
 }
 
-/** A plate h thick against a panel's inside face, over a convex outline. */
-export function plateBody(panel, poly, h) {
-  const top = poly.map(([x, y]) => fromFaceFrame(panel.frame, x, y));
-  return prism(top, top.map((p) => p.map((v, i) => v - h * panel.frame.normal[i])));
-}
-
 /**
  * Bodies placed so far, found by where they are, so a shape of hundreds of
- * edges needn't try every pair. Each body carries the vertex it belongs to;
- * bodies of one vertex may overlap, since they become one piece.
+ * edges needn't try every pair.
  */
 export function bodyIndex(cell = 25) {
   const cells = new Map();
@@ -59,16 +63,16 @@ export function bodyIndex(cell = 25) {
     return keys;
   };
   return {
-    add(body, v) {
-      for (const key of reach(body)) cells.set(key, [...(cells.get(key) ?? []), { body, v }]);
+    add(body) {
+      for (const key of reach(body)) cells.set(key, [...(cells.get(key) ?? []), body]);
     },
-    /** Does this body run into one of another vertex? v null: into any. */
-    hits: (body, v) => reach(body).some((key) => (cells.get(key) ?? []).some((o) => (v === null || o.v !== v) && bodiesOverlap(body, o.body))),
+    /** Does this body run into any of them? */
+    hits: (body) => reach(body).some((key) => (cells.get(key) ?? []).some((o) => bodiesOverlap(body, o))),
   };
 }
 
 /** Do two bodies overlap by more than `eps` mm? Separating axis test. */
-function bodiesOverlap(a, b, eps = 0.05) {
+function bodiesOverlap(a, b, eps = 0.01) {
   if (Math.hypot(...sub3(a.c, b.c)) >= a.r + b.r) return false;
   const apart = (n) => {
     const l = Math.hypot(...n);

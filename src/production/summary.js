@@ -12,18 +12,17 @@ function cutLines(prod) {
   const clips = Object.values(st.clips ?? {}).reduce((a, n) => a + n, 0);
   const size = m.clipSize === "auto" ? `${st.clipSize}, auto` : st.clipSize;
   const clipText = clips && (st.plates ? `${clips} printed clips (${size}, ${plural(st.plates, "plate")})` : `${plural(clips, "clip")} (${size})`);
-  const joins = [clipText, st.ties && plural(st.ties, "tie"), st.fingers && plural(st.fingers, "finger joint"), st.glued && `${st.glued} glued`]
+  const kinds = prod.sheet.connectorKinds.length;
+  const joinText = kinds && `${plural(st.connectors, "printed connector")} (${kinds > 1 ? `${kinds} kinds, ` : ""}${size})`;
+  const joins = [joinText, clipText, st.ties && plural(st.ties, "tie"), st.fingers && plural(st.fingers, "finger joint"), st.glued && `${st.glued} glued`]
     .filter(Boolean)
     .join(" + ");
   const types = Object.keys(st.clips ?? {}).length;
-  const w = prod.weld;
-  const weld = w?.pending ? " · joining intersections…"
-    : w?.error ? " · intersections not joined"
-    : w ? ` · ${w.clips} of the clips join into ${plural(w.pieces, "intersection piece")}`
-    : "";
+  const c = prod.connectors;
+  const making = c?.pending ? " · making connectors…" : c?.error ? " · connectors not made" : "";
   return [
     `cut   ${plural(st.panels, "panel")} · ${joins} · ${boardsText(prod)} · sheet ${fmt(m.sheetMm)} mm`,
-    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm${types ? ` · ${plural(types, "clip shape")}` : ""}${weld}`,
+    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm${types ? ` · ${plural(types, "clip shape")}` : ""}${making}`,
   ];
 }
 
@@ -47,10 +46,9 @@ function printLines(prod) {
 function cutHeadline(prod) {
   const st = prod.sheet.stats;
   const clips = Object.values(st.clips ?? {}).reduce((a, n) => a + n, 0);
-  const loose = clips - (prod.weld?.clips ?? 0);
   const joins = [
-    prod.weld?.pieces && plural(prod.weld.pieces, "intersection piece"),
-    loose && plural(loose, st.plates ? "printed clip" : "clip"),
+    st.connectors && plural(st.connectors, "connector"),
+    clips && plural(clips, st.plates ? "printed clip" : "clip"),
     st.ties && plural(st.ties, "tie"),
     st.fingers && plural(st.fingers, "finger joint"),
   ].filter(Boolean);

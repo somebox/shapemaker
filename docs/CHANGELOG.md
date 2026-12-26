@@ -20,18 +20,18 @@ onward every release gets a full entry here, and breaking changes to the
 
 ### Changed
 
-- **Cut: clips go in the Middle or at Intersections.** Intersections replaces
-  Corners and Weld: where edges meet, one 3D-printed piece holds every panel
-  there. It used to be a piece only where clips happened to touch, which left
-  most three-way corners loose and split others in two; plates under the
-  panels' corners now join each ring of clips. Per edge and Made by apply to
-  Middle only, so a leftover Per edge of 1 no longer moves the clips back to
-  the middle. Files are named `…_intersections.stl`, and 3D shows the joined
-  pieces.
-- Clips sit as close to each vertex as its own angles allow, so shorter edges
-  and thicker sheet reach their intersections. Auto picks a smaller clip
-  before it gives one up.
-- Designs saved with Corners still open: printed clips become intersections,
+- **Cut: clips go in the Middle, or connectors at Intersections.**
+  Intersections replaces Corners and Weld: where edges meet, one 3D-printed
+  connector holds every panel there by one tab each. It stands on a flat base
+  that faces the middle of the shape, out of sight, and prints in that pose
+  without supports. The base is thin, to bend a little during assembly, and
+  carries a letter; with Labels on, each slot is marked with the letter of
+  the connector that goes there, and a dot tells which way round it goes when
+  that matters. Per edge and Made by apply to Middle only.
+- A panel has one slot by each corner instead of two by each edge, close to
+  the vertex, so short edges, thick sheet and wide openings all fit better.
+  An edge over 100 mm also gets a clip in the middle where one fits.
+- Designs saved with Corners still open: printed clips become connectors,
   laser-cut ones stay laser-cut at two per edge.
 
 ### Fixed
