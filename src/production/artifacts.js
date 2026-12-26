@@ -9,7 +9,7 @@ import { exportSvg } from "../export/svg.js";
 import { halfExportMatrices } from "../split.js";
 import { apply } from "../sheet/geom2.js";
 import { boardSvg, LAYERS } from "../sheet/svg.js";
-import { plateMesh, PRINT_BEDS } from "../sheet/printclips.js";
+import { plateMesh, PRINT_BEDS, INTERSECTIONS } from "../sheet/printclips.js";
 import { foldTestStrip, FOLD_STRIP_MM } from "../sheet/fold.js";
 import { packParts } from "../sheet/layout.js";
 import { designStem } from "./names.js";
@@ -40,11 +40,11 @@ export function sheetViews(prod) {
   const plates = prod.sheet.plates.map((plate) => {
     const k = (seen.get(plate.letter) ?? 0) + 1;
     seen.set(plate.letter, k);
-    const corners = plate.letter === "corners";
+    const joined = plate.letter === INTERSECTIONS;
     const nth = count.get(plate.letter) > 1 ? k : "";
     return {
-      kind: "plate", plate, id: `${corners ? "corners" : `clips${plate.letter}`}${k > 1 ? `-${k}` : ""}`,
-      label: `Print ${corners ? "corners" : plate.letter}${nth && `-${nth}`}`, items: plate.items, size: bed,
+      kind: "plate", plate, id: `${joined ? INTERSECTIONS : `clips${plate.letter}`}${k > 1 ? `-${k}` : ""}`,
+      label: `Print ${joined ? INTERSECTIONS : plate.letter}${nth && `-${nth}`}`, items: plate.items, size: bed,
     };
   });
   return [...boards, ...plates];
@@ -99,9 +99,9 @@ function sheetArtifacts(prod, stem0) {
     const layers = Object.keys(LAYERS).filter((k) => used.has(k)).reverse().map((k) => LAYER_NAMES[k]);
     files.push(file(view.id, name, items, `${plural(items.length, "part")} on ${fmt(size.w)} × ${fmt(size.h)} mm · ${layers.join(", ")}`));
   });
-  // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_corners.stl.
+  // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_intersections.stl.
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
-  // Not while welding, which will change them.
+  // Not while intersections are being joined, which will change them.
   const bed = cutting ? PRINT_BEDS[m.printBed] : null;
   for (const view of prod.weld?.pending ? [] : views.filter((v) => v.kind === "plate")) {
     const { plate } = view;
@@ -109,8 +109,8 @@ function sheetArtifacts(prod, stem0) {
     const n = plate.items.reduce((a, it) => a + (it.part.clips?.length ?? 1), 0);
     files.push({
       id: view.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
-      detail: plate.letter === "corners"
-        ? `${plural(plate.items.length, "welded corner piece")} (${n} clips) · may need supports · ${bed.label}`
+      detail: plate.letter === INTERSECTIONS
+        ? `${plural(plate.items.length, "intersection piece")} (${n} clips) · may need supports · ${bed.label}`
         : `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick ?? prod.sheet.dims.t)} mm thick · ${bed.label}`,
       thumb: () => thumbSvg(plate.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
       bytes: () => writeBinaryStl(plateMesh(plate, prod.sheet.dims.t), { header: name }),

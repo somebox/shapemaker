@@ -58,10 +58,9 @@ export function sheetPictures(skeleton, sheet, opts = {}) {
   const kept = plates.filter((s) => ahead(s.anchor) < 0.08);
   const keptIds = new Set(kept.map((s) => s.panel));
   const jointsById = new Map(sheet.extracted.joints.map((j) => [j.id, j]));
-  const keptFast = fasteners.filter((s) => {
-    const j = jointsById.get(s.joint);
-    return j && (keptIds.has(j.a) || keptIds.has(j.b)) && ahead(s.anchor) < 0.3;
-  });
+  // An intersection piece holds every joint at its vertex.
+  const jointsOf = (s) => (s.vertex != null ? sheet.extracted.joints.filter((j) => j.v0 === s.vertex || j.v1 === s.vertex) : [jointsById.get(s.joint)].filter(Boolean));
+  const keptFast = fasteners.filter((s) => jointsOf(s).some((j) => keptIds.has(j.a) || keptIds.has(j.b)) && ahead(s.anchor) < 0.3);
   pics.push({
     label: "Cutaway: the joints inside",
     render: () => renderPng(scene([...kept, ...keptFast]), fitCamera(all.center, all.radius, VIEW), { width: 760, height: 570 }),
@@ -71,7 +70,7 @@ export function sheetPictures(skeleton, sheet, opts = {}) {
   for (const jn of pickJoints(sheet)) {
     const j = jn.joint;
     const pa = plates.find((s) => s.panel === j.a), pb = plates.find((s) => s.panel === j.b);
-    const mine = fasteners.filter((s) => s.joint === j.id);
+    const mine = fasteners.filter((s) => s.joint === j.id || (s.vertex != null && s.vertex === j.v0));
     const target = mine[0]?.anchor ?? midpoint(skeleton, j, jn.at?.[0]);
     const nA = sheet.extracted.panels[j.a].frame.normal, nB = sheet.extracted.panels[j.b].frame.normal;
     const inward = unit(mul(add(nA, nB), -1));

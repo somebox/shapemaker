@@ -9,8 +9,11 @@
 
 import { packParts } from "./layout.js";
 import { apply, convexHull, compareMm } from "./geom2.js";
-import { printedClipSolid } from "./assembly.js";
+import { printedClipSolid, linkSolid } from "./assembly.js";
 import { chamferedPrism, chamferOf } from "./prism.js";
+
+/** The `letter` of a plate of intersection pieces. */
+export const INTERSECTIONS = "intersections";
 
 /** Print areas in mm, with room left for the skirt and purge line. */
 export const PRINT_BEDS = Object.freeze({
@@ -50,7 +53,7 @@ export function plateMesh(plate, t) {
   const tris = [];
   for (const { part, tf } of plate.items) {
     if (part.mesh) {
-      // A welded corner piece: already lying in its print pose.
+      // An intersection piece: already lying in its print pose.
       const { positions: P, indices: I } = part.mesh;
       const at = (k) => [...apply(tf, [P[3 * k], P[3 * k + 1]]), P[3 * k + 2]];
       for (let i = 0; i < I.length; i += 3) tris.push([at(I[i]), at(I[i + 1]), at(I[i + 2])]);
@@ -86,52 +89,66 @@ export function bedWarning(plates) {
 }
 
 /**
- * Weld printed clips that meet at a corner into one piece, and lay out
- * every printed part: welded corners on their own plates, the clips that
- * stayed apart on plates by letter. A corner piece is a small hub; each of
- * its tabs points along its own panel's normal, so a panel still drops
- * straight onto its tabs.
+ * Make one printed piece of the clips at each intersection, and lay out
+ * every printed part: intersection pieces on their own plates, the clips in
+ * the middle of an edge on plates by letter. A piece is a ring of clips
+ * round a vertex, joined by plates under the panels' corners; each of its
+ * tabs points along its own panel's normal, so a panel still drops straight
+ * onto its tabs.
  *
  * @param {ReturnType<import('./index.js').buildSheet>} sheet  with printed clips
  * @param {{ positions: Float64Array }} skeleton
  * @param {(solids: number[][][][]) => { members: number[], positions: Float64Array, indices: Uint32Array }[]} weldTouching
  *   from solid/csg.js, loaded
  * @param {{ w: number, h: number }} bed
- * @returns {{ plates: { letter: string, items: object[], oversize: boolean }[], welded: number, weldedClips: number }}
+ * @returns {{
+ *   plates: { letter: string, items: object[], oversize: boolean }[],
+ *   welds: { vertex: number, clips: object[], positions: Float64Array, indices: Uint32Array }[],
+ *   weldedClips: number, split: number,
+ * }}  welds: the pieces where they sit in the model; split: intersections
+ *   that came out as more than one piece
  */
 export function weldPlates(sheet, skeleton, weldTouching, bed) {
-  const { joints } = sheet.extracted;
   const t = sheet.dims.t;
   const printed = sheet.parts.filter((p) => p.print);
-  // Clips near an end of their edge belong to that corner.
-  const byCorner = new Map();
-  for (const c of printed) {
-    const j = joints[c.joint - 1], mid = j.lengthMm / 2;
-    if (Math.abs(c.at - mid) < 1e-6) continue;
-    const v = c.at < mid ? j.v0 : j.v1;
-    byCorner.set(v, [...(byCorner.get(v) ?? []), c]);
-  }
-  const used = new Set(), pieces = [];
-  for (const [v, clips] of byCorner) {
-    if (clips.length < 2) continue;
-    for (const weld of weldTouching(clips.map((c) => printedClipSolid(skeleton, sheet.extracted, c, t)))) {
-      for (const i of weld.members) used.add(clips[i]);
-      const mesh = printPose(weld.positions, weld.indices);
+  const clipsAt = new Map(), linksAt = new Map();
+  const put = (map, v, x) => map.set(v, [...(map.get(v) ?? []), x]);
+  for (const c of printed) if (c.vertex !== undefined) put(clipsAt, c.vertex, c);
+  for (const link of sheet.links ?? []) put(linksAt, link.v, link);
+  const used = new Set(), welds = [], pieces = [];
+  let split = 0;
+  for (const [v, clips] of clipsAt) {
+    const solids = [
+      ...clips.map((c) => printedClipSolid(skeleton, sheet.extracted, c, t)),
+      ...(linksAt.get(v) ?? []).map((link) => linkSolid(sheet, link)),
+    ];
+    if (solids.length < 2) continue;
+    let held = 0, made = 0;
+    for (const { members, positions, indices } of weldTouching(solids)) {
+      const own = members.filter((i) => i < clips.length).map((i) => clips[i]);
+      if (own.length < 2) continue;
+      made++;
+      held += own.length;
+      for (const c of own) used.add(c);
+      const mesh = printPose(positions, indices);
       const hull = convexHull(Array.from({ length: mesh.positions.length / 3 }, (_, k) => [mesh.positions[3 * k], mesh.positions[3 * k + 1]]));
+      welds.push({ vertex: v, clips: own, positions, indices });
       pieces.push({
-        name: `corner ${v + 1}`,
+        name: `intersection ${v + 1}`,
         kind: "weld",
-        clips: weld.members.map((i) => clips[i]),
+        vertex: v,
+        clips: own,
         mesh,
         paths: [{ layer: "cut", closed: true, pts: hull }],
       });
     }
+    if (made > 1 || held < clips.length) split++;
   }
   const plates = clipPlates(printed.filter((c) => !used.has(c)), bed);
   for (const board of pieces.length ? packParts(pieces, bed, { marginMm: 5, gapMm: 4 }).boards : []) {
-    plates.push({ letter: "corners", items: board.items, oversize: !!board.oversize });
+    plates.push({ letter: INTERSECTIONS, items: board.items, oversize: !!board.oversize });
   }
-  return { plates, welded: pieces.length, weldedClips: used.size };
+  return { plates, welds, weldedClips: used.size, split };
 }
 
 /**

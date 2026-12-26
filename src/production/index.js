@@ -18,9 +18,9 @@ import { buildSheet } from "../sheet/index.js";
 import { buildAssembly } from "../sheet/assembly.js";
 import { weldPlates, bedWarning, PRINT_BEDS } from "../sheet/printclips.js";
 import { MAX_BORDER } from "../sheet/cut.js";
-import { normalizeJob, boardOf } from "./job.js";
+import { normalizeJob, boardOf, printsClips } from "./job.js";
 
-export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf } from "./job.js";
+export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf, printsClips } from "./job.js";
 export { designStem, listArtifacts, pinnedArtifacts, sheetViews, exportNotes, LAYER_NAMES, PLATE_CLIP, SHEET_FILL } from "./artifacts.js";
 export { summarize, headline, fmt, plural } from "./summary.js";
 export { BOARD_PROFILES } from "../sheet/layout.js";
@@ -65,9 +65,9 @@ function shapeFixes(sheet) {
 }
 
 /**
- * Plan a job on a shape. Everything is computed here but welding, which
- * finishProduction does once the mesh library is in. Bad input comes back as
- * ok: false, never as a throw.
+ * Plan a job on a shape. Everything is computed here but joining the clips
+ * at each intersection, which finishProduction does once the mesh library is
+ * in. Bad input comes back as ok: false, never as a throw.
  * @param {{ skeleton: object, state: object }} shape  from compileShape, or compile for print
  * @param {object} [rawJob]
  */
@@ -89,7 +89,7 @@ export function produce(shape, rawJob) {
     const opts = sheetOptions(job, shape.state);
     const sheet = buildSheet(shape.skeleton, opts);
     const m = job.cut;
-    const pending = job.process === "cut" && m.clipsBy === "print" && m.clipPlace === "corners" && m.weld && sheet.plates.length > 0;
+    const pending = job.process === "cut" && m.clipPlace === "intersections" && sheet.links.length > 0;
     // Sheet openings scale with each face, so a border in mm can't apply.
     const mmBorder = opts.openings && shape.state.borderMm != null
       ? [{ key: "borderMm", message: `Border is set in millimetres, which sheet openings can't use: using ${Math.round(opts.openings.borderFraction * 100)}%` }]
@@ -108,8 +108,9 @@ export function produce(shape, rawJob) {
 }
 
 /**
- * The steps that can't run straight away: welding printed corner clips,
- * which waits for the mesh library. Returns a new production.
+ * The steps that can't run straight away: joining the clips at
+ * each intersection, which waits for the mesh library. Returns a new
+ * production.
  * @param {ReturnType<typeof produce>} prod
  */
 export async function finishProduction(prod) {
@@ -117,19 +118,21 @@ export async function finishProduction(prod) {
   try {
     await loadCsg();
     const res = weldPlates(prod.sheet, prod.skeleton, weldTouching, PRINT_BEDS[prod.job.cut.printBed]);
-    // Welding replaced the plates, so what's said about the bed changes too.
+    // The pieces replaced the plates, so what's said about the bed changes too.
     const stale = bedWarning(prod.sheet.plates), offBed = bedWarning(res.plates);
-    const problems = [...prod.problems.filter((w) => w.message !== stale), ...(offBed ? [{ key: "sheet", message: offBed }] : [])];
+    const problems = [...prod.problems.filter((w) => w.message !== stale), ...[
+      offBed, res.split && `${res.split} intersections came out as more than one piece`,
+    ].filter(Boolean).map((message) => ({ key: "sheet", message }))];
     return {
       ...prod,
       warnings: problems.map((w) => w.message),
       problems,
-      sheet: { ...prod.sheet, plates: res.plates, stats: { ...prod.sheet.stats, plates: res.plates.length } },
-      weld: { pieces: res.welded, clips: res.weldedClips },
+      sheet: { ...prod.sheet, plates: res.plates, welds: res.welds, stats: { ...prod.sheet.stats, plates: res.plates.length } },
+      weld: { pieces: res.welds.length, clips: res.weldedClips },
     };
   } catch (err) {
     console.error("weld:", err);
-    const message = `Corner clips weren't welded, so the print files are loose clips: ${err.message}`;
+    const message = `The clips at each intersection weren't joined, so the print files are loose clips that overlap: don't print them: ${err.message}`;
     return { ...prod, warnings: [...prod.warnings, message], problems: [...prod.problems, { key: "sheet", message }], weld: { error: err.message } };
   }
 }

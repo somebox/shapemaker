@@ -5,8 +5,10 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
+import { area, apply, convexHull, edgeRect, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
 import { plateMesh, weldPlates, PRINT_BEDS } from "../src/sheet/printclips.js";
+import { printedClipSolid } from "../src/sheet/assembly.js";
+import { chamferedPrism } from "../src/sheet/prism.js";
 import { writeBinaryStl } from "../src/export/stl.js";
 import { DEGENERATE_AREA2 } from "../src/mesh.js";
 import { loadCsg, weldTouching } from "../src/solid/csg.js";
@@ -148,8 +150,8 @@ describe("sheet cut mode", () => {
     }
   });
 
-  it("places corner clips symmetrically with every slot apart", () => {
-    const res = cut({ base: "dodecahedron", circumdiameterMm: 200 }, { join: "clips", clipPlace: "corners" });
+  it("places intersection clips symmetrically with every slot apart", () => {
+    const res = cut({ base: "dodecahedron", circumdiameterMm: 200 }, { join: "clips", clipPlace: "intersections" });
     for (const jn of res.joins.filter((j) => j.kind === "clips")) {
       assert.equal(jn.at.length, 2);
       assert.ok(Math.abs(jn.at[0] + jn.at[1] - jn.joint.lengthMm) < 1e-9, "symmetric about the midpoint");
@@ -172,14 +174,14 @@ describe("sheet cut mode", () => {
     assert.ok(res.parts.filter((p) => p.kind === "clip").every((c) => c.thick === 6));
   });
 
-  it("welds printed corner clips that touch into closed pieces", async () => {
+  it("joins the clips at each intersection into one closed piece", async () => {
     await loadCsg();
-    const res = cut({ base: "icosidodeca", circumdiameterMm: 220 }, { join: "clips", clipsBy: "print", clipPlace: "corners", clipSize: "large", clipWidthMm: 6 });
+    const res = cut({ base: "icosidodeca", circumdiameterMm: 220 }, { join: "clips", clipPlace: "intersections", clipSize: "large", clipWidthMm: 6 });
     const sk = skeletonOf({ base: "icosidodeca", circumdiameterMm: 220 });
-    const sheet = { ...res, extracted: res.extracted };
-    const { plates, welded, weldedClips } = weldPlates(sheet, sk, weldTouching, PRINT_BEDS["prusa-core-one"]);
+    const { plates, welds, weldedClips, split } = weldPlates(res, sk, weldTouching, PRINT_BEDS["prusa-core-one"]);
     assert.equal(weldedClips, 120);
-    assert.equal(welded, 60);
+    assert.equal(welds.length, 30, "one piece per vertex");
+    assert.equal(split, 0);
     for (const plate of plates) {
       const mesh = plateMesh(plate, 3);
       const { positions: P, indices } = mesh;
@@ -194,10 +196,8 @@ describe("sheet cut mode", () => {
         if (!edges.has(`${b}|${a}`)) open++;
       }
       assert.equal(open, 0, `plate ${plate.letter} has open edges`);
-      // One plate here has a corner float32 lays on the far edge of its
-      // triangle. Its triangles share their points, so the writer flips
-      // that edge: it wrote the flat triangle, and then refused the plate
-      // while its triangles shared none.
+      // float32 can lay a corner on the far edge of its triangle; the
+      // triangles share their points, so the writer can flip that edge.
       const stl = new DataView(writeBinaryStl(mesh));
       let flat = 0;
       for (let t = 0; t < stl.getUint32(80, true); t++) {
@@ -207,6 +207,79 @@ describe("sheet cut mode", () => {
         if (a2 < DEGENERATE_AREA2) flat++;
       }
       assert.equal(flat, 0, `plate ${plate.letter} has a triangle with no area`);
+    }
+  });
+
+  // Shapes whose clips used to stay loose or fall back to the middle.
+  for (const [name, state, opts] of [
+    ["rhombic triacontahedron", { base: "rhombictriaconta", circumdiameterMm: 135 }, { sheetMm: 2, clipWidthMm: 4, clipsPerEdge: 1 }],
+    ["rhombic triacontahedron, 3 mm", { base: "rhombictriaconta", circumdiameterMm: 135 }, { sheetMm: 3, clipWidthMm: 4 }],
+    ["cuboctahedron", { base: "cuboctahedron", circumdiameterMm: 150 }, {}],
+    ["stella octangula", { base: "octahedron", spike: 1.732, circumdiameterMm: 220 }, {}],
+    ["great dodecahedron", { base: "icosahedron", spike: 0.5628, circumdiameterMm: 220 }, { sheetMm: 2 }],
+  ]) {
+    it(`makes one piece per intersection: ${name}`, async () => {
+      await loadCsg();
+      const res = cut(state, { join: "clips", clipPlace: "intersections", ...opts });
+      const sk = skeletonOf(state);
+      const { welds, split } = weldPlates(res, sk, weldTouching, PRINT_BEDS["prusa-core-one"]);
+      assert.equal(res.stats.offIntersection, 0);
+      assert.equal(split, 0);
+      const degree = new Map();
+      for (const j of res.extracted.joints) for (const v of [j.v0, j.v1]) degree.set(v, (degree.get(v) ?? 0) + 1);
+      assert.equal(welds.length, degree.size);
+      for (const w of welds) assert.equal(w.clips.length, degree.get(w.vertex), "a clip from every edge");
+    });
+  }
+
+  it("cuts each slot where its clip stands, on lopsided edges too", () => {
+    // A rhombus is sharper at one end, so its clips aren't symmetric.
+    const res = cut({ base: "rhombictriaconta", circumdiameterMm: 220 }, { join: "clips", clipPlace: "intersections" });
+    const mid = (poly) => [0, 1].map((k) => poly.reduce((a, p) => a + p[k], 0) / poly.length);
+    const { panels, joints } = res.extracted, { web, w, c } = res.dims;
+    for (const clip of res.parts.filter((p) => p.kind === "clip")) {
+      const j = joints[clip.joint - 1], jn = res.joins.find((x) => x.joint === j);
+      for (const [pid, k, at] of [[j.a, j.ea, clip.at], [j.b, j.eb, j.lengthMm - clip.at]]) {
+        const P = panels[pid].outline;
+        const [x, y] = mid(edgeRect(P[k], P[(k + 1) % P.length], at, at, jn.trim + web, jn.trim + web + w + c));
+        const slots = res.parts.find((p) => p.panel === pid).paths.slice(1).filter((p) => p.pts.length === 4).map((p) => mid(p.pts));
+        assert.ok(slots.some((q) => Math.hypot(q[0] + x, q[1] - y) < 1e-6), `no slot for clip ${clip.joint} on panel ${pid}`);
+      }
+    }
+  });
+
+  it("keeps clips in the middle clear of each other, and glues where it can't", async () => {
+    await loadCsg();
+    for (const [state, opts] of [
+      [{ base: "icosahedron", circumdiameterMm: 150 }, {}],
+      [{ base: "cuboctahedron", circumdiameterMm: 150 }, { clipSize: "large" }],
+      // The dimples: clips on different panels meet behind the vertex.
+      [{ base: "icosahedron", spike: 0.5628, circumdiameterMm: 220 }, { sheetMm: 2 }],
+    ]) {
+      const res = cut(state, { join: "clips", clipsBy: "print", ...opts });
+      const sk = skeletonOf(state);
+      const solids = res.parts.filter((p) => p.print).map((p) => printedClipSolid(sk, res.extracted, p, res.dims.t));
+      assert.deepEqual(weldTouching(solids), [], `${state.base}: clips overlap`);
+    }
+    const tight = cut({ base: "rhombicenneaconta", circumdiameterMm: 150 }, { join: "clips", clipSize: "small" });
+    assert.ok(tight.stats.glued > 0);
+    assert.match(tight.warnings.join(" "), /no room for a clip clear of its neighbours: glue them/);
+  });
+
+  it("says when an edge takes fewer clips than asked", () => {
+    const res = cut({ base: "cube", circumdiameterMm: 60 }, { join: "clips", clipsPerEdge: 3 });
+    assert.match(res.warnings.join(" "), /12 edges have room for fewer clips than asked/);
+  });
+
+  it("keeps the square shoulder beside a small printed clip's tab", () => {
+    // 1.5 mm, the same as the limit for folding short edges away.
+    const res = cut({ base: "rhombicosidodeca", circumdiameterMm: 220 }, { join: "clips", clipsBy: "print", clipSize: "small" });
+    for (const clip of res.parts.filter((p) => p.print)) {
+      const pts = clip.paths[0].pts, z = 0.6;
+      const kept = chamferedPrism(pts, 3, z).flat().filter((p) => Math.abs(p[2] - z) < 1e-9);
+      // The arm's end by the panel: 1.5 mm out from the tab's foot.
+      assert.ok(kept.some((p) => Math.hypot(p[0] + 9, p[1]) < 1e-6), "arm end kept");
+      assert.ok(kept.some((p) => Math.hypot(p[0] + 7.5, p[1]) < 1e-6), "tab foot kept");
     }
   });
 
@@ -227,8 +300,9 @@ describe("sheet cut mode", () => {
       { join: "clips", openings: { generator: OPENING_GENERATORS.polygon, borderFraction: 0.36, filletMm: 4.5 } },
     );
     assert.ok(res.stats.minBorderFraction > 0.9);
-    assert.equal(res.stats.filledPanels, 32);
-    assert.match(res.warnings[0], /32 faces are cut closed so their openings stay clear of the joints$/);
+    // One face has only glued edges, so nothing asks it to close.
+    assert.equal(res.stats.filledPanels, 31);
+    assert.match(res.warnings[0], /31 faces are cut closed so their openings stay clear of the joints$/);
   });
 });
 

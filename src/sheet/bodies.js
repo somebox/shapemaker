@@ -1,0 +1,83 @@
+/**
+ * The space a clip or an intersection's plate takes up inside the model, as
+ * convex prisms, to tell whether two of them run into each other. Parts on
+ * different panels can still meet in the hollow behind a sharp or dimpled
+ * vertex, which no check on one flat panel sees.
+ */
+
+import { fromFaceFrame } from "../faceframe.js";
+import { add, sub, mul, unit, leftNormal } from "./geom2.js";
+
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+/** A convex prism from its two end rings, with what the overlap test needs. */
+function prism(r0, r1) {
+  const pts = [...r0, ...r1], n = r0.length;
+  const axis = sub3(r1[0], r0[0]);
+  const sides = r0.map((p, i) => sub3(r0[(i + 1) % n], p)).filter((d) => dot3(d, d) > 1e-12);
+  const c = [0, 1, 2].map((k) => pts.reduce((a, p) => a + p[k], 0) / pts.length);
+  return {
+    pts, c, r: Math.max(...pts.map((p) => Math.hypot(...sub3(p, c)))),
+    normals: [cross3(sides[0], sides[1]), ...sides.map((d) => cross3(d, axis))],
+    edges: [axis, ...sides],
+  };
+}
+
+/** One arm of a clip: `s` a panel side, x0..x1 along it, `th` the dihedral. */
+export function armBody({ panel, k }, x0, x1, { b, D, th }) {
+  const P = panel.outline, p0 = P[k], u = unit(sub(P[(k + 1) % P.length], p0)), m = leftNormal(u);
+  const at = (x) => ([depth, z]) => {
+    const q = fromFaceFrame(panel.frame, ...add(add(p0, mul(u, x)), mul(m, depth)));
+    return q.map((v, i) => v + z * panel.frame.normal[i]);
+  };
+  // The clip's section on this side of the edge, its arm end's rounding cut
+  // straight: panel face out to the end, back along D, up from the heel.
+  const heel = Math.min(D / Math.tan(th / 2), b);
+  const ring = [[0, 0], [b, 0], [b, -0.41 * D], [Math.max(b - 0.59 * D, heel), -D], [heel, -D]];
+  return prism(ring.map(at(x0)), ring.map(at(x1)));
+}
+
+/** A plate h thick against a panel's inside face, over a convex outline. */
+export function plateBody(panel, poly, h) {
+  const top = poly.map(([x, y]) => fromFaceFrame(panel.frame, x, y));
+  return prism(top, top.map((p) => p.map((v, i) => v - h * panel.frame.normal[i])));
+}
+
+/**
+ * Bodies placed so far, found by where they are, so a shape of hundreds of
+ * edges needn't try every pair. Each body carries the vertex it belongs to;
+ * bodies of one vertex may overlap, since they become one piece.
+ */
+export function bodyIndex(cell = 25) {
+  const cells = new Map();
+  const reach = ({ c, r }) => {
+    const [x, y, z] = c.map((q) => [Math.floor((q - r) / cell), Math.floor((q + r) / cell)]);
+    const keys = [];
+    for (let i = x[0]; i <= x[1]; i++) for (let j = y[0]; j <= y[1]; j++) for (let k = z[0]; k <= z[1]; k++) keys.push(`${i},${j},${k}`);
+    return keys;
+  };
+  return {
+    add(body, v) {
+      for (const key of reach(body)) cells.set(key, [...(cells.get(key) ?? []), { body, v }]);
+    },
+    /** Does this body run into one of another vertex? v null: into any. */
+    hits: (body, v) => reach(body).some((key) => (cells.get(key) ?? []).some((o) => (v === null || o.v !== v) && bodiesOverlap(body, o.body))),
+  };
+}
+
+/** Do two bodies overlap by more than `eps` mm? Separating axis test. */
+function bodiesOverlap(a, b, eps = 0.05) {
+  if (Math.hypot(...sub3(a.c, b.c)) >= a.r + b.r) return false;
+  const apart = (n) => {
+    const l = Math.hypot(...n);
+    if (l < 1e-9) return false;
+    let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+    for (const p of a.pts) { const v = dot3(p, n); aMin = Math.min(aMin, v); aMax = Math.max(aMax, v); }
+    for (const p of b.pts) { const v = dot3(p, n); bMin = Math.min(bMin, v); bMax = Math.max(bMax, v); }
+    return aMax <= bMin + eps * l || bMax <= aMin + eps * l;
+  };
+  if (a.normals.some(apart) || b.normals.some(apart)) return false;
+  return !a.edges.some((d) => b.edges.some((e) => apart(cross3(d, e))));
+}

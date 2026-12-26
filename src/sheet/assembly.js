@@ -35,7 +35,7 @@ const FELT_MM = 1.5;
  * @param {{ positions: Float64Array }} skeleton
  * @param {ReturnType<import('./index.js').buildSheet>} sheet
  * @param {{ sheetMm?: number, openings?: object|null }} [opts]
- * @returns {{ solids: { tag: string, tris: number[][][], lines: number[][][], panel?: number, joint?: number, anchor: number[] }[] }}
+ * @returns {{ solids: { tag: string, tris: number[][][], lines: number[][][], panel?: number, joint?: number, vertex?: number, anchor: number[] }[] }}
  */
 export function buildAssembly(skeleton, sheet, opts = {}) {
   const { panels, joints } = sheet.extracted;
@@ -47,6 +47,15 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
 
   if (sheet.mode === "cut") {
     const t = sheet.dims.t;
+    // Clips that became one piece at an intersection are drawn as that piece.
+    const welds = sheet.welds ?? [];
+    const welded = new Set(welds.flatMap((w) => w.clips));
+    for (const { positions: P, indices: I, vertex } of welds) {
+      const at = (k) => [P[3 * k], P[3 * k + 1], P[3 * k + 2]];
+      const tris = Array.from({ length: I.length / 3 }, (_, i) => [at(I[3 * i]), at(I[3 * i + 1]), at(I[3 * i + 2])]);
+      const S = skeleton.positions;
+      solids.push({ tag: "pclip", tris, lines: [], vertex, anchor: [S[3 * vertex], S[3 * vertex + 1], S[3 * vertex + 2]] });
+    }
     for (const part of sheet.parts) {
       if (part.kind === "panel") {
         const f = panels[part.panel].frame;
@@ -59,7 +68,7 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
           for (let i = 0; i + 1 < p.pts.length; i++) solid.lines.push([v.add(to3(p.pts[i]), lift), v.add(to3(p.pts[i + 1]), lift), "mark"]);
         }
         solids.push({ ...solid, panel: part.panel, anchor: f.origin });
-      } else if (part.kind === "clip") {
+      } else if (part.kind === "clip" && !welded.has(part)) {
         const j = joints[part.joint - 1];
         const { to3, e, E, tw } = clipFrame(skeleton, panels, j, part, t);
         const cut = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
@@ -184,6 +193,13 @@ export function printedClipSolid(skeleton, extracted, part, t) {
   const mirrored = v.dot(v.cross(X, Y), e) < 0;
   const outline = part.paths.find((p) => p.layer === "cut" && p.closed).pts;
   return chamferedPrism(outline, tw, chamferOf(tw)).map((tri) => (mirrored ? [tri[0], tri[2], tri[1]] : tri).map(at3));
+}
+
+/** The plate under a panel's corner that joins two clips, in model coordinates. */
+export function linkSolid(sheet, { panel, poly, h }) {
+  const f = sheet.extracted.panels[panel].frame;
+  // Built downward from the panel, so the triangles turn over.
+  return chamferedPrism(poly, h, chamferOf(h)).map(([a, b, c]) => [a, c, b].map(([x, y, z]) => v.add(fromFaceFrame(f, x, y), v.mul(f.normal, -z))));
 }
 
 /** Prism over a 2D outline with holes, placed by to3 and pushed along n by t. */

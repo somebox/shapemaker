@@ -14,7 +14,7 @@
 
 import {
   produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, serializeJob,
-  settingsOf, settingApplies, boardOf, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
+  settingsOf, settingApplies, boardOf, printsClips, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
@@ -138,13 +138,14 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     return [
       m.clipSize === "auto" && prod?.sheet?.stats?.clipSize ? `auto (${prod.sheet.stats.clipSize})` : m.clipSize,
       m.clipPlace,
-      m.clipsBy === "print" ? `printed ${fmt(Math.max(m.clipWidthMm, m.sheetMm))} mm` : "laser",
-    ].join(" · ");
+      // Intersections are always printed, and the line has no room to say so.
+      m.clipPlace === "middle" && (m.clipsBy === "print" ? `printed ${fmt(Math.max(m.clipWidthMm, m.sheetMm))} mm` : "laser"),
+    ].filter(Boolean).join(" · ");
   });
   const cutAdvanced = cluster("Advanced", rowsIn("cut", "advanced"), () => {
     const m = S.job.cut, def = JOB_DEFS.cut.find((d) => d.key === "clearanceMm");
     const fit = def.options.find(([v]) => v === m.clearanceMm)[1];
-    return `kerf ${fmt(m.kerfMm, 2)} · fit ${fit}${m.clipsBy === "print" && m.join !== "ties" ? ` · ${PRINT_BEDS[m.printBed].label.split(" /")[0]}` : ""}`;
+    return `kerf ${fmt(m.kerfMm, 2)} · fit ${fit}${printsClips(m) ? ` · ${PRINT_BEDS[m.printBed].label.split(" /")[0]}` : ""}`;
   });
   // Sheet and Labels are half-width, so they share a row.
   const [cutSheet, ...cutMain] = rowsIn("cut", "main");
@@ -234,9 +235,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     buildTimer = setTimeout(build, 60);
   }
 
-  function build() {
-    const last = getLast();
-    prod = produce(last ?? {}, S.job);
+  function showAssembly() {
     try {
       viewer.setAltModel(prod.ok ? assemblyModel(prod) : null);
     } catch (err) {
@@ -244,12 +243,19 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       prod = { ...prod, ok: false, error: `Couldn't put this shape together: ${err.message}` };
       viewer.setAltModel(null);
     }
+  }
+
+  function build() {
+    const last = getLast();
+    prod = produce(last ?? {}, S.job);
+    showAssembly();
     if (prod.weld?.pending) {
       // The mesh library loads on demand; a newer build wins.
       const pending = prod;
       finishProduction(pending).then((done) => {
         if (prod !== pending) return;
         prod = done;
+        showAssembly();
         render();
       });
     }
@@ -276,7 +282,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       part.kind === "panel" ? [`p${part.panel}`]
       : part.kind === "clip" ? [`j${part.joint}`]
       : part.kind === "net" ? part.panels.map((p) => `p${p}`)
-      : part.kind === "weld" ? part.clips.map((c) => `j${c.joint}`)
+      : part.kind === "weld" ? [`v${part.vertex}`]
       : [];
     if (!keys.length) return;
     S.flat = false;
@@ -306,7 +312,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
         positions,
         color: COLORS[s.tag] ?? COLORS.panel,
         opacity: s.tag === "tape" ? 0.8 : 1,
-        key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : null,
+        key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : s.vertex != null ? `v${s.vertex}` : null,
         faceId: s.panel != null ? panels.find((p) => p.id === s.panel)?.faces?.[0] ?? null : null,
       };
     });
@@ -328,7 +334,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     }
     const files = prod?.ok ? listArtifacts(prod).map((f) => ({ ...f, run: () => download(f.bytes(), f.name, f.mime) })) : [];
     const notes = prod?.ok ? exportNotes(prod) : [];
-    if (prod?.weld?.pending) notes.unshift("Welding corner pieces… the print files follow in a moment.");
+    if (prod?.weld?.pending) notes.unshift("Joining the clips at each intersection… the print files follow in a moment.");
     ui.setFiles({ intro: fileIntro(), files, notes });
   }
 
@@ -519,7 +525,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       S.job.fold.rootFace = faceIndex;
       changed();
     },
-    /** Called when a rebuild fails: the last layout's files go, and so does any build or weld still on its way. */
+    /** Called when a rebuild fails: the last layout's files go, and so does any build or joining still on its way. */
     onInvalid() {
       clearTimeout(buildTimer);
       prod = { ok: false, error: "Fix the shape to lay it out" };

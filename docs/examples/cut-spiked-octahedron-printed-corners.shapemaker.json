@@ -1,7 +1,7 @@
 {
   "format": "shapemaker-project",
   "formatVersion": 1,
-  "name": "Spiked octahedron, printed corner pieces",
+  "name": "Spiked octahedron, printed intersections",
   "createdWith": "0.16.1",
   "state": {
     "base": "octahedron",
@@ -37,10 +37,9 @@
       "join": "clips",
       "clipSize": "large",
       "clipsPerEdge": "auto",
-      "clipPlace": "corners",
+      "clipPlace": "intersections",
       "clipsBy": "print",
       "clipWidthMm": 6,
-      "weld": true,
       "kerfMm": 0,
       "clearanceMm": 0.1,
       "printBed": "prusa-core-one",

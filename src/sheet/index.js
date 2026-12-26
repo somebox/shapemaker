@@ -46,6 +46,7 @@ export function buildSheet(skeleton, opts) {
     boards,
     plates,
     joins: res.joins,
+    links: res.links ?? [],
     dims: res.dims,
     warnings,
     filledFaces: res.filledFaces ?? [],

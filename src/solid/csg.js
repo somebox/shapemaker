@@ -456,6 +456,8 @@ export function weldTouching(solids) {
     const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
     for (let i = 0; i < ms.length; i++) {
       for (let j = i + 1; j < ms.length; j++) {
+        // Already joined through others: the boolean can't change that.
+        if (find(i) === find(j)) continue;
         const x = ms[i].intersect(ms[j]);
         owned.push(x);
         if (x.volume() > 1e-3) parent[find(i)] = find(j);

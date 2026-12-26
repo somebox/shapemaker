@@ -7,6 +7,32 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [Unreleased]
+
+### Changed
+
+- **Cut: clips go in the Middle or at Intersections.** Intersections replaces
+  Corners and Weld: where edges meet, one 3D-printed piece holds every panel
+  there. It used to be a piece only where clips happened to touch, which left
+  most three-way corners loose and split others in two; plates under the
+  panels' corners now join each ring of clips. Per edge and Made by apply to
+  Middle only, so a leftover Per edge of 1 no longer moves the clips back to
+  the middle. Files are named `…_intersections.stl`, and 3D shows the joined
+  pieces.
+- Clips sit as close to each vertex as its own angles allow, so shorter edges
+  and thicker sheet reach their intersections. Auto picks a smaller clip
+  before it gives one up.
+- Designs saved with Corners still open: printed clips become intersections,
+  laser-cut ones stay laser-cut at two per edge.
+
+### Fixed
+
+- Clips no longer run into each other or into a neighbouring panel at sharp
+  or dimpled vertices. They move along the edge, or there are fewer; an edge
+  with no room for one is glued, and the status line says so.
+- Small printed clips lost the square shoulder beside some of their tabs, on
+  most shapes in 3 mm sheet, and wouldn't have sat flat against the panel.
+
 ## [0.17.0] — 2026-12-11
 
 ### Added

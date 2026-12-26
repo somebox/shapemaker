@@ -23,7 +23,9 @@ const range = (key, label, min, max, step, unit, dflt, more = {}) => ({ key, kin
 const choice = (key, label, dflt, options, more = {}) => ({ key, kind: "choice", label, default: dflt, options, ...more });
 
 const hasClips = (m) => m.join !== "ties";
-const printsClips = (m) => hasClips(m) && m.clipsBy === "print";
+const spreads = (m) => hasClips(m) && m.clipPlace === "middle";
+/** Intersection pieces can only be printed; clips in the middle can be cut. */
+export const printsClips = (m) => hasClips(m) && (m.clipsBy === "print" || m.clipPlace === "intersections");
 const sews = (m) => m.join === "sew";
 
 /** Where a process's stock goes; both sheet processes share these. */
@@ -56,21 +58,17 @@ export const JOB_DEFS = Object.freeze({
     choice("clipsPerEdge", "Per edge", "auto", [
       ["auto", "Auto", "One, or two on edges of 70 mm and more"],
       [1, "1"], [2, "2"], [3, "3"],
-    ], { group: "clips", when: hasClips }),
+    ], { group: "clips", when: spreads }),
     choice("clipPlace", "Place", "middle", [
-      ["middle", "Middle", "Spread along each edge"],
-      ["corners", "Corners", "Near each end of the edge, just clear of the next side's clips"],
+      ["middle", "Middle", "Loose clips, spread along each edge"],
+      ["intersections", "Intersections", "One 3D-printed piece where edges meet, holding every panel there"],
     ], { group: "clips", when: hasClips }),
     choice("clipsBy", "Made by", "cut", [
       ["cut", "Laser", "Cut from the sheet with the panels"],
       ["print", "Print", "3D-printed with chamfered edges, one STL per clip shape"],
-    ], { group: "clips", when: hasClips }),
+    ], { group: "clips", when: spreads }),
     // Never thinner than the sheet: its slots have to take the sheet.
     range("clipWidthMm", "Width", 1, 12, 0.5, "mm", 3, { group: "clips", when: printsClips, floor: (m) => m.sheetMm }),
-    choice("weld", "Weld", false, [
-      [false, "Off"],
-      [true, "On", "Printed corner clips that touch become one piece"],
-    ], { group: "clips", when: (m) => printsClips(m) && m.clipPlace === "corners" }),
     range("kerfMm", "Kerf", 0, 0.4, 0.01, "mm", 0, { group: "advanced" }),
     // Tenths of a millimetre, as the fit strip's slots are labelled.
     choice("clearanceMm", "Fit", 0.1, [
@@ -124,12 +122,19 @@ export function validSetting(def, v) {
 /**
  * A complete job from anything: missing or invalid settings take their
  * defaults, so an old or hand-edited file still opens.
+ *
+ * Up to 0.17 a clip could sit by the corners without joining its neighbours
+ * (Place: Corners, Weld off). Printed ones become intersections; laser-cut
+ * ones stay laser-cut, two to an edge.
  * @param {object} [raw]
  */
 export function normalizeJob(raw) {
   const job = { process: PROCESSES.includes(raw?.process) ? raw.process : "print" };
   for (const process of SETTLED) {
-    const from = raw?.[process] ?? {};
+    let from = raw?.[process] ?? {};
+    if (process === "cut" && from.clipPlace === "corners") {
+      from = { ...from, ...(from.clipsBy === "print" ? { clipPlace: "intersections" } : { clipPlace: "middle", clipsPerEdge: 2 }) };
+    }
     job[process] = Object.fromEntries(
       JOB_DEFS[process].map((def) => [def.key, validSetting(def, from[def.key]) ? structuredClone(from[def.key]) : structuredClone(def.default)]),
     );

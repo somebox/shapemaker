@@ -24,7 +24,7 @@ not made: nothing has been cut, folded or sewn yet.
 | ![](../research/images/ply-dodecahedron-assembled.png) | [Dodecahedron, clips](cut-dodecahedron-clips.shapemaker.json) | The default join: one clip per edge, closed faces |
 | ![](../research/images/icosidodeca-cutaway-ties.png) | [Open icosidodecahedron, zip ties](cut-icosidodecahedron-ties.shapemaker.json) | Ties, and openings that clear them |
 | ![](../research/images/cube-fingers-assembled.png) | [Cube, finger joints](cut-cube-fingers.shapemaker.json) | The flush joint for near-90° edges, glued |
-| ![](../research/images/weld-corner-pieces.png) | [Spiked octahedron, printed corners](cut-spiked-octahedron-printed-corners.shapemaker.json) | Laser panels with 3D-printed clips, welded where they meet |
+| ![](../research/images/weld-corner-pieces.png) | [Spiked octahedron, printed intersections](cut-spiked-octahedron-printed-corners.shapemaker.json) | Laser panels with one 3D-printed piece where edges meet |
 
 ## Fold
 

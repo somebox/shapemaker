@@ -17,9 +17,9 @@ function cutLines(prod) {
     .join(" + ");
   const types = Object.keys(st.clips ?? {}).length;
   const w = prod.weld;
-  const weld = w?.pending ? " · welding corners…"
-    : w?.error ? " · weld failed"
-    : w ? (w.pieces ? ` · ${w.clips} clips weld into ${plural(w.pieces, "corner piece")}` : " · no corner clips touch (try L or wider clips)")
+  const weld = w?.pending ? " · joining intersections…"
+    : w?.error ? " · intersections not joined"
+    : w ? ` · ${w.clips} of the clips join into ${plural(w.pieces, "intersection piece")}`
     : "";
   return [
     `cut   ${plural(st.panels, "panel")} · ${joins} · ${boardsText(prod)} · sheet ${fmt(m.sheetMm)} mm`,
@@ -47,8 +47,10 @@ function printLines(prod) {
 function cutHeadline(prod) {
   const st = prod.sheet.stats;
   const clips = Object.values(st.clips ?? {}).reduce((a, n) => a + n, 0);
+  const loose = clips - (prod.weld?.clips ?? 0);
   const joins = [
-    clips && plural(clips, st.plates ? "printed clip" : "clip"),
+    prod.weld?.pieces && plural(prod.weld.pieces, "intersection piece"),
+    loose && plural(loose, st.plates ? "printed clip" : "clip"),
     st.ties && plural(st.ties, "tie"),
     st.fingers && plural(st.fingers, "finger joint"),
   ].filter(Boolean);

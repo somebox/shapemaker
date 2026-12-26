@@ -20,7 +20,7 @@ function partLabel(part) {
   if (part.kind === "panel") return `Panel ${part.panel + 1} · ${see}`;
   if (part.kind === "clip") return `Clip ${part.name.replace(/^clip /, "")} · edge ${part.joint}${part.print ? " · printed" : ""} · ${see}`;
   if (part.kind === "net") return `Net ${part.name.replace(/^net /, "")} · ${plural(part.panels.length, "face")} · ${see}`;
-  if (part.kind === "weld") return `Corner piece · ${part.clips.length} clips welded · ${see}`;
+  if (part.kind === "weld") return `Intersection piece · ${part.clips.length} clips in one · ${see}`;
   if (part.kind === "coupon") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · cut this first to check the slot fit`;
   return part.name;
 }

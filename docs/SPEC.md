@@ -909,7 +909,8 @@ the face it rested on, that pose is checked the same way (`restOnFace`).
 Of the 68 regression states, 2 had edges that placing makes one point: 1
 and 6 of them, whose 2 and 12 triangles had no area in the STL.
 One state in the wall-mode tests had such a corner, 2 nm off its edge,
-and so did a plate of welded corner clips in the sheet tests.
+and so did a plate of welded corner clips in the sheet tests (intersection
+pieces since).
 
 Clamping is **proportional per feature**: each edge clamps its tangency width
 $w = r \cot(\omega/2)$ to its own two faces' local flat allowances (60% of the

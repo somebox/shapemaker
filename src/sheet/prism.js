@@ -20,8 +20,10 @@ export function chamferedPrism(outline, t, e) {
   let P = outline;
   if (area(P) < 0) P = P.slice().reverse();
   // An edge shorter than the inset would turn inside out once inset: fold
-  // it into its neighbour (a fraction of a millimetre off the outline).
-  P = dropShortEdges(P, 2.5 * e);
+  // it into its neighbour (a fraction of a millimetre off the outline). The
+  // limit stays under the 1.5 mm shoulder beside a small clip's tab: at 1.5
+  // itself, rounding folded some shoulders into ramps that hit the panel.
+  P = dropShortEdges(P, 2.4 * e);
   const inner = offsetPolygon(P, -e);
   const rings = [
     inner.map(([x, y]) => [x, y, 0]),
