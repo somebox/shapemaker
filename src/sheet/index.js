@@ -7,7 +7,7 @@
  */
 
 import { extractPanels } from "./panels.js";
-import { buildCut, fitCoupon, gripGauges } from "./cut.js";
+import { buildCut, fitCoupon, gripGauges, END_PLAY } from "./cut.js";
 import { buildFold } from "./fold.js";
 import { packParts, BOARD_PROFILES } from "./layout.js";
 import { boardSvg, LAYERS } from "./svg.js";
@@ -30,12 +30,12 @@ export function buildSheet(skeleton, opts) {
   const res = opts.mode === "cut" ? buildCut(extracted, opts) : buildFold(extracted, opts);
   // Printed clips are tried in the strip themselves, so it takes their tabs.
   const onPlates = res.parts.some((p) => p.print);
-  const tabbed = onPlates ? { slotMm: res.dims.tw, slotLongMm: res.dims.w + res.dims.c, key: false } : {};
+  const tabbed = onPlates ? { slotMm: res.dims.tw, slotLongMm: res.dims.w + END_PLAY, key: false } : {};
   // Teeth can't be judged from numbers, so a clip with Grip brings gauges of
   // every tooth height, made the way the clips are.
   const gauges = opts.coupon && res.dims.grip > 0 && res.parts.some((p) => p.kind === "clip" || p.kind === "connector")
     ? gripGauges(res.dims, { printed: onPlates, kerfMm: opts.kerfMm }) : null;
-  if (gauges) Object.assign(tabbed, { slotLongMm: res.dims.w + res.dims.c, gauges: onPlates ? [] : gauges });
+  if (gauges) Object.assign(tabbed, { slotLongMm: res.dims.w + END_PLAY, gauges: onPlates ? [] : gauges });
   const parts = [...res.parts, ...(opts.mode === "cut" && opts.coupon ? [fitCoupon({ ...opts, ...tabbed })] : [])];
   // Printed clips go to print plates instead of the boards.
   const printed = parts.filter((p) => p.print);

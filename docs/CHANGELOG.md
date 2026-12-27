@@ -13,10 +13,11 @@ onward every release gets a full entry here, and breaking changes to the
 
 - **Cut: Grip.** Small teeth on the clips' tabs, ramped so a tab slides into
   its slot and resists coming out. Off, MDF, Ply or Card sets how far they
-  stand out (0.1, 0.2 or 0.35 mm); leave it off for acrylic, which teeth can
+  stand out (0.2, 0.35 or 0.45 mm); leave it off for acrylic, which teeth can
   crack. Works for printed and laser-cut clips, and brings a grip test: three
-  notched handles, one per height, to try in the fit strip. The heights are a
-  first guess, untested on material.
+  notched handles, one per height, each with its own row of slots on the fit
+  strip, since a slot wears with every try. Ply's height is from a test in
+  2 mm plywood; the other two are guesses either side of it.
 
 - Cut says when a design can't be put together as it is: panels held in one
   place or none, panels that run into or lock out one another because the
@@ -38,6 +39,11 @@ onward every release gets a full entry here, and breaking changes to the
   An edge over 100 mm also gets a clip in the middle where one fits.
 - Designs saved with Corners still open: printed clips become connectors,
   laser-cut ones stay laser-cut at two per edge.
+- Printed tabs are 0.2 mm longer than the sheet is thick (less in sheet under
+  2 mm), so they come out level with it.
+- Fit sets only how tightly a slot takes a tab's thickness; its length stays
+  the same. A Fit read off the fit strip now cuts panels with exactly the slot
+  that was tried.
 
 ### Fixed
 

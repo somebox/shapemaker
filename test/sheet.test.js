@@ -371,7 +371,7 @@ describe("sheet cut mode", () => {
     const res = cut({ base: "cube", circumdiameterMm: 150 }, { join: "clips", clipsBy: "print", clipWidthMm: 4, sheetMm: 1 });
     const clip = res.parts.find((p) => p.print);
     const top = Math.max(...clipPrism(clip, 1).flat().map((p) => p[1]));
-    assert.ok(Math.abs(top - 1) < 1e-9, `the tab stands ${top} mm through a 1 mm sheet`);
+    assert.ok(Math.abs(top - 1.1) < 1e-9, `the tab stands ${top} mm through a 1 mm sheet`);
   });
 
   describe("grip", () => {
@@ -397,6 +397,14 @@ describe("sheet cut mode", () => {
       }
     });
 
+    it("makes printed tabs a little longer than the sheet is thick, laser ones not", () => {
+      const reach = (part) => Math.max(...part.paths[0].pts.map((p) => p[1]));
+      assert.ok(Math.abs(reach(onRhombic({ sheetMm: 2 }).parts.find((p) => p.print)) - 2.2) < 1e-9);
+      assert.ok(Math.abs(reach(onRhombic({ sheetMm: 2, clipsBy: "cut" }).parts.find((p) => p.kind === "clip")) - 2) < 1e-9);
+      const con = onRhombic({ sheetMm: 2, clipPlace: "intersections", gripMm: 0.35 });
+      assert.equal(con.dims.long, 2.2);
+    });
+
     it("ramps in from the tip and drops back facing the clip", () => {
       const clip = onRhombic({ sheetMm: 2, gripMm: 0.2 }).parts.find((p) => p.print);
       assert.equal(clip.teeth.length, 4, "two flanks on each of two tabs");
@@ -417,16 +425,27 @@ describe("sheet cut mode", () => {
       assert.equal(off.gripTest, null);
       assert.deepEqual(off.parts, onRhombic({}).parts);
       assert.equal(on.gripTest.items.length, 3);
-      // A gauge's slot is a tab long, or the teeth would miss its ends.
-      const slot = on.parts.find((p) => p.kind === "coupon").paths[1].pts;
-      assert.ok(Math.abs(slot[2][1] - slot[0][1] - on.dims.w - on.dims.c) < 1e-9);
+      const slots = (res) => res.parts.find((p) => p.kind === "coupon").paths.filter((p) => p.layer === "cut" && p.pts.length === 4).slice(1).map((p) => p.pts);
+      const size = (s) => [s[1][0] - s[0][0], s[2][1] - s[0][1]];
+      // A fresh row for each gauge, since a slot wears with every try.
+      assert.equal(slots(on).length, 15);
+      assert.equal(slots(off).length, 5);
+      // Whatever slot of the strip a tab was tried in, the panels get that one
+      // when Fit is set to its number: width by Fit, length always the same.
+      const strip = slots(on).slice(0, 15).map(size);
+      for (const clearanceMm of [-0.2, 0, 0.2]) {
+        const res = onRhombic({ gripMm: 0.35, clearanceMm });
+        const cutSlot = res.parts.find((p) => p.kind === "panel").paths.filter((p) => p.layer === "cut" && p.pts.length === 4)[1].pts;
+        const sides = cutSlot.map((q, i) => Math.hypot(...[0, 1].map((k) => cutSlot[(i + 1) % 4][k] - q[k]))).slice(0, 2).sort((a, b) => a - b);
+        assert.ok(strip.some((s) => Math.abs(s[0] - sides[0]) < 1e-6 && Math.abs(s[1] - sides[1]) < 1e-6), `${sides} is not on the strip`);
+      }
       // Laser clips: teeth in the outline, gauges on the board.
       const laser = onRhombic({ clipsBy: "cut", gripMm: 0.2 }), plain = onRhombic({ clipsBy: "cut" });
       const points = (res) => res.parts.find((p) => p.kind === "clip").paths[0].pts.length;
       assert.ok(points(laser) > points(plain));
       assert.equal(laser.gripTest, null);
       const loops = (res) => res.parts.find((p) => p.kind === "coupon").paths.filter((p) => p.layer === "cut").length;
-      assert.equal(loops(laser), loops(plain) + 3);
+      assert.equal(loops(laser), loops(plain) + 3 + 10);
     });
   });
 

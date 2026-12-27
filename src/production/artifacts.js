@@ -184,10 +184,10 @@ export function exportNotes(prod) {
   const notes = [];
   if (prod.process === "cut") {
     const gauge = prod.sheet.stats.connectors ? "a connector's tab" : prod.sheet.plates.length ? "a printed clip's tab" : "the key";
-    notes.push(`Cut the fit strip first and push ${gauge} into its slots; set Fit under Advanced to the slot that takes it snugly.`);
+    notes.push(`Cut the fit strip first and push ${gauge} into its slots; set Fit under Advanced to the slot that takes it snugly. Rub the char off the slots first: it wears away and leaves them loose.`);
     if (prod.sheet.dims.grip > 0 && (prod.sheet.stats.connectors || Object.keys(prod.sheet.stats.clips).length)) {
       const from = prod.sheet.gripTest ? "on the grip test print" : "cut beside the strip";
-      notes.push(`Then try the notched handles ${from} in that slot (${GRIPS.map(([g], i) => `${i + 1} notch${i ? "es" : ""} ${g}`).join(", ")}), and set Grip to the highest that still goes in by hand. A panel pushes onto all its tabs at once, so go lower if in doubt.`);
+      notes.push(`Then try the notched handles ${from} in fresh slots of that width (${GRIPS.map(([g], i) => `${i + 1} notch${i ? "es" : ""} ${g}`).join(", ")}), and set Grip to the highest that still goes in by hand. A panel pushes onto all its tabs at once, so go lower if in doubt.`);
       notes.push("Teeth mark the slots when a tab is pulled out: check the order of assembly before pushing them home.");
     }
   }

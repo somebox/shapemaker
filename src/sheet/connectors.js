@@ -80,7 +80,7 @@ function axisOf(normals) {
  * @param {{ panel: object, k: number, trims: number[] }[]} corners  panel,
  *   its corner's index, and how far the two sides there (before the corner,
  *   after it) are cut back
- * @param {{ t: number, c: number, w: number, tw: number, web: number, lip: number }} d
+ * @param {{ slotW: number, slotT: number, w: number, tw: number, web: number, lip: number }} d
  * @param {object[]} [around]  every corner at the vertex, with those left out
  */
 export function connectorAt(vertex, corners, d, around = corners) {
@@ -105,7 +105,7 @@ export function connectorAt(vertex, corners, d, around = corners) {
     const down = [-dot3(axis, f.u), -dot3(axis, f.w)];
     const g = lean > 0.17 ? unit(down) : mid, h = [-g[1], g[0]];
     const rect = (a, b) => [[-a, -b], [a, -b], [a, b], [-a, b]].map(([x, y]) => add(mul(g, x), mul(h, y)));
-    const slot0 = rect((d.tw + d.c) / 2, (d.w + d.c) / 2), pad0 = rect(d.tw / 2 + d.lip, d.w / 2 + d.lip);
+    const slot0 = rect(d.slotT / 2, d.slotW / 2), pad0 = rect(d.tw / 2 + d.lip, d.w / 2 + d.lip);
     // As near the vertex as it goes with wood beside the slot, and the
     // shoulder clear of the next panel.
     const past = (rect_, m) => Math.max(...rect_.map((q) => -dot(q, m)));
@@ -255,10 +255,11 @@ export function standing(kind, { con, first }) {
  * A connector as closed convex solids to join, and the strokes of its letter
  * to cut out of the base, as triangles in local coordinates.
  * @param {{ con: object, letter: string, even: boolean }} kind
- * @param {{ t: number, w: number, tw: number, teeth: number[][] }} d  teeth:
+ * @param {{ long: number, w: number, tw: number, teeth: number[][] }} d  long:
+ *   a tab's length; teeth:
  *   a tab's tooth profile from the shoulder up, as [height, how far out]
  */
-export function connectorSolids({ con, letter, even }, { t, w, tw, teeth }) {
+export function connectorSolids({ con, letter, even }, { long, w, tw, teeth }) {
   const at = (ring, z) => ring.map(([x, y]) => [x, y, z]);
   // Up from the bed with its rim drawn in, if it's wide enough to spare it.
   const upright = (ring, top, caps) => {
@@ -271,7 +272,7 @@ export function connectorSolids({ con, letter, even }, { t, w, tw, teeth }) {
     const [t0, t1, t2, t3] = a.top, [l0, l3] = a.ledge;
     const top = l0 ? [l0, t0, t1, t2, t3, l3] : a.top;
     add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, 4, 5], [1, 2, 3, 4]]));
-    add_.push(...tabSolids(a, { t, w, tw, teeth }));
+    add_.push(...tabSolids(a, { t: long, w, tw, teeth }));
   }
   for (const { strip, top } of linksOf(con)) add_.push(loft([at(strip, RIM), top]));
   return { solids: add_, cuts: letterCuts(con, letter, even) };
@@ -321,8 +322,8 @@ function roofOver(con, a, b, zp, zq) {
 const undercut = (lean, tw, t) => (lean > LEAN_MAX ? Math.min(Math.tan(lean - LEAN_MAX), Math.max(0, tw - Math.max(1.2, 0.4 * tw)) / t) : 0);
 
 /** How far the connector's tabs hang over, at worst, in degrees from upright. */
-export const overhangOf = (con, { t, tw }) =>
-  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a.lean, tw, t)))) * 180) / Math.PI;
+export const overhangOf = (con, { long, tw }) =>
+  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a.lean, tw, long)))) * 180) / Math.PI;
 
 /** A tab, sunk into its foot, with its teeth on the two ends that stand upright. */
 function tabSolids(a, { t, w, tw, teeth }) {

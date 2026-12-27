@@ -42,15 +42,30 @@ const fmt = (n) => String(Math.round(n * 10) / 10);
 export const MIN_TAB = 2;
 
 /**
+ * A slot is this much longer than its tab, whatever Fit says. Fit sets how
+ * tightly the slot takes the tab's thickness, which is what the fit strip's
+ * slots try; the teeth bite the slot's ends, so those stay the same for a
+ * Grip chosen in any of the strip's slots to hold in the panels too.
+ */
+export const END_PLAY = 0.1;
+
+/**
+ * How long a printed tab is, for a sheet t thick: a little proud of it.
+ * Printed to the sheet's nominal thickness, tabs came out just short of the
+ * outer face in 2 mm plywood.
+ */
+const tabLength = (t) => t + Math.min(0.2, 0.1 * t);
+
+/**
  * How far both panels are cut back at a valley, so their outer faces meet.
  * In a valley narrower than a right angle each leans over the other, and
  * neither could be lifted onto its tabs past the one already there: with
  * `lift` they are cut back far enough to rise by the length of a tab.
  */
-function valleyTrim(th, t, lift) {
+function valleyTrim(th, t, lift, long) {
   const gap = 2 * Math.PI - th;
   if (!lift || gap >= Math.PI / 2) return -t / Math.tan(th / 2);
-  return (t * (1 + 2 * Math.cos(gap))) / Math.sin(gap);
+  return (t + (t + long) * Math.cos(gap)) / Math.sin(gap);
 }
 
 /**
@@ -140,6 +155,8 @@ function cutWith(extracted, opts, size) {
   // Shorter edges have no room for a slot or hole clear of the corners;
   // they are glued (the valley inset still applies).
   const minJoinMm = 2 * w + 2 * t;
+  // Clips cut from the sheet are as long as it is thick, like its panels.
+  const long = printed ? tabLength(t) : t;
   const { panels, joints } = extracted;
   const warnings = [];
 
@@ -158,7 +175,7 @@ function cutWith(extracted, opts, size) {
   let fingerFallbacks = 0, hingingTies = 0, fewer = 0;
   const plans = joints.map((j) => {
     const th = j.dihedralDeg * D2R;
-    const trim = j.reflex ? valleyTrim(th, t, opts.join !== "ties") : 0;
+    const trim = j.reflex ? valleyTrim(th, t, opts.join !== "ties", long) : 0;
     const L = j.lengthMm;
     if (L < minJoinMm) {
       return { joint: j, kind: "glue", th, trim, at: [] };
@@ -206,8 +223,8 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, grip: opts.gripMm ?? 0 };
-  const kinds = connectorKinds(connectors, classLetter).map((kind) => ({ ...kind, hangs: t >= 2 && overhangOf(kind.con, dims) > 60, ...connectorSolids(kind, { ...dims, teeth: toothProfile(t, dims.grip) }) }));
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0 };
+  const kinds = connectorKinds(connectors, classLetter).map((kind) => ({ ...kind, hangs: t >= 2 && overhangOf(kind.con, dims) > 60, ...connectorSolids(kind, { ...dims, teeth: toothProfile(long, dims.grip) }) }));
   const tabsOn = new Map();
   for (const kind of kinds) {
     for (const { con, first } of kind.uses) {
@@ -338,7 +355,7 @@ function cutWith(extracted, opts, size) {
   if (labelsSkipped) warnings.push(`${labelsSkipped} edge labels didn't fit on their panels`);
   // Only a shape with valleys can have panels in each other's way.
   if (joints.some((j) => j.reflex)) {
-    const { overlap, locked } = panelClashes(outlines, t);
+    const { overlap, locked } = panelClashes(outlines, t, long);
     if (overlap) warnings.push(`${overlap} panels run into others at the bottom of a dimple or between spikes: the sheet is too thick for this shape at this size`);
     if (locked && opts.join !== "ties") warnings.push(`${locked} pairs of panels lock each other out, so the second can't be pushed onto its tabs: try a thinner sheet or a larger shape, or cut the tabs off one of them and glue it`);
   }
@@ -457,7 +474,7 @@ function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, t
       // Leave out the tabs that don't fit, and see what's left.
       let con = null, corners = all;
       for (;;) {
-        con = connectorAt(v, corners, { t, c, w, tw, web, lip }, all);
+        con = connectorAt(v, corners, { slotW: w + END_PLAY, slotT: tw + c, w, tw, web, lip }, all);
         if (!con) break;
         const good = new Set(con.arms.filter((x) => x.far <= FAR * (web + w) && inside(x.panel, x.pad) && onWood(x.panel, x.pad) && free(x.panel, x.pad)).map((x) => x.panel));
         if (good.size === corners.length) break;
@@ -485,7 +502,7 @@ function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, t
   const armOf = (p, s, at) => rect(s, at, 0.1, p.trim + web + w + reach);
   const fits = (p, at) => sidesOf(p.joint).every((s) => {
     const hc = p.trim + web, arm = armOf(p, s, at);
-    return inside(s.panel, arm) && onWood(s.panel, rect(s, at, hc, hc + w + c)) && free(s.panel, arm);
+    return inside(s.panel, arm) && onWood(s.panel, rect(s, at, hc, hc + w + END_PLAY)) && free(s.panel, arm);
   }) && p.th > FOLDED && !bodiesOf(p, at).some((body) => bodies.hits(body));
   const take = (p, at) => {
     for (const s of sidesOf(p.joint)) {
@@ -559,12 +576,12 @@ function sideFeatures(s, { t, c, w, web, reach, tw, tieD }) {
     const hc = p.trim + web, arm = hc + w + reach;
     // `at` runs from v0 to v1. Seen from inside, panel A's side runs back.
     for (const a of s.role === "a" ? p.at.map((x) => s.L - x) : p.at) {
-      out.holes.push(edgeRect(p0, p1, a - (tw + c) / 2, a + (tw + c) / 2, hc, hc + w + c));
+      out.holes.push(edgeRect(p0, p1, a - (tw + c) / 2, a + (tw + c) / 2, hc, hc + w + END_PLAY));
       // The clip's arm lies on the panel's inside face out to `arm`.
       out.footprints.push([a - (tw + c) / 2, a + (tw + c) / 2, arm]);
       out.busy.push([a - web - 3, a + web + 3]);
     }
-    out.depth = hc + w + c;
+    out.depth = hc + w + END_PLAY;
     out.reach = arm;
   } else if (p.kind === "ties") {
     const h = p.trim + web + tieD / 2;
@@ -662,7 +679,7 @@ function panelIdLabel(text, outline, sides) {
  * panels' inner surfaces leave the edge point O at the dihedral θ, the clip
  * sits on the inside and sends one tab through each panel's slot.
  */
-function clipPart(plan, letter, { t, w, web, reach, D, tw, kerf, labels, grip, printed }) {
+function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed }) {
   const a = plan.th;
   const dA = [-1, 0], nA = [0, 1], dB = [-Math.cos(a), -Math.sin(a)], nB = [Math.sin(a), -Math.cos(a)];
   const bisIn = [Math.cos(Math.PI + a / 2), Math.sin(Math.PI + a / 2)];
@@ -670,8 +687,8 @@ function clipPart(plan, letter, { t, w, web, reach, D, tw, kerf, labels, grip, p
   const A = (s) => mul(dA, s), B = (s) => mul(dB, s);
   const Q = mul(bisIn, D / Math.sin(a / 2));
   let poly = [
-    A(b), A(hc + w), add(A(hc + w), mul(nA, t)), add(A(hc), mul(nA, t)), A(hc), [0, 0],
-    B(hc), add(B(hc), mul(nB, t)), add(B(hc + w), mul(nB, t)), B(hc + w), B(b),
+    A(b), A(hc + w), add(A(hc + w), mul(nA, long)), add(A(hc), mul(nA, long)), A(hc), [0, 0],
+    B(hc), add(B(hc), mul(nB, long)), add(B(hc + w), mul(nB, long)), B(hc + w), B(b),
     add(B(b), mul(nB, -D)), Q, add(A(b), mul(nA, -D)),
   ];
   // Between two panels this close the arms' backs would cross past their
@@ -681,7 +698,7 @@ function clipPart(plan, letter, { t, w, web, reach, D, tw, kerf, labels, grip, p
   // the heel. Corners against the panels and the slot tabs stay square.
   poly = filletCorners(poly, poly.map((_, i) => (i === 11 || i === 13 ? D : i === 12 ? D / 3 : 0)));
   if (area(poly) < 0) poly = poly.reverse();
-  const teeth = [[A, dA, nA], [B, dB, nB]].flatMap(([on, d, n]) => tabTeeth(on(hc), on(hc + w), d, n, t, grip));
+  const teeth = [[A, dA, nA], [B, dB, nB]].flatMap(([on, d, n]) => tabTeeth(on(hc), on(hc + w), d, n, long, grip));
   if (!printed) poly = withTeeth(poly, teeth);
   const paths = [{ layer: "cut", closed: true, pts: offsetPolygon(poly, kerf / 2) }];
   if (labels) {
@@ -731,22 +748,26 @@ function withTeeth(poly, teeth) {
   });
 }
 
-/** Tooth heights on offer, mm, by what they suit; Grip in job.js lists them. */
-export const GRIPS = Object.freeze([["MDF", 0.1], ["Ply", 0.2], ["Card", 0.35]]);
+/**
+ * Tooth heights on offer, mm, by what they suit; Grip in job.js lists them.
+ * Ply is from a test in 2 mm plywood: 0.35 held through several goes, where
+ * 0.2 wore loose and 0.1 fell out. The others are guesses either side.
+ */
+export const GRIPS = Object.freeze([["MDF", 0.2], ["Ply", 0.35], ["Card", 0.45]]);
 
 /**
  * Handles with one clip tab each, a tooth height apiece, to push into the fit
  * strip: one notch in the back for the lowest teeth, two for the next, three
  * for the highest.
  */
-export function gripGauges({ t, w, tw }, { printed, kerfMm = 0 }) {
+export function gripGauges({ t, long, w, tw }, { printed, kerfMm = 0 }) {
   const W = Math.max(18, w + 6), H = 10, step = 4;
   return GRIPS.map(([name, grip], i) => {
     const x0 = -w / 2, n = i + 1;
     const notches = Array.from({ length: n }, (_, k) => (k - (n - 1) / 2) * step)
       .flatMap((x) => [[x - 1, -H], [x - 1, 1.5 - H], [x + 1, 1.5 - H], [x + 1, -H]]);
-    const poly = [[-W / 2, -H], ...notches, [W / 2, -H], [W / 2, 0], [w / 2, 0], [w / 2, t], [x0, t], [x0, 0], [-W / 2, 0]];
-    const teeth = tabTeeth([x0, 0], [w / 2, 0], [1, 0], [0, 1], t, grip);
+    const poly = [[-W / 2, -H], ...notches, [W / 2, -H], [W / 2, 0], [w / 2, 0], [w / 2, long], [x0, long], [x0, 0], [-W / 2, 0]];
+    const teeth = tabTeeth([x0, 0], [w / 2, 0], [1, 0], [0, 1], long, grip);
     const pts = printed ? poly : offsetPolygon(withTeeth(poly, teeth), kerfMm / 2);
     return {
       name: `grip ${name}`, kind: "gauge", thick: tw,
@@ -762,21 +783,31 @@ export function gripGauges({ t, w, tw }, { printed, kerfMm = 0 }) {
  * its tab's span; a printed tab is the gauge then, so no key), a tie hole,
  * and a key cut from the same sheet to push into them. One part, so the key
  * can't be packed away from its strip. With `gauges` (grip on) the slots are
- * exactly a tab long, for the teeth to bite, and gauges cut from the sheet
- * lie beside the key.
+ * exactly as long as the panels', for the teeth to bite, and there is a row
+ * for each gauge, marked with as many strokes as it has notches, since a slot
+ * wears with every try. Gauges cut from the sheet lie beside the key.
  */
 export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true, gauges = null }) {
   const w = gauges ? slotLongMm : Math.max(2 * t, 5, slotLongMm), pitch = Math.max(12, w + 7, slotMm + 7);
   const deltas = [-0.2, -0.1, 0, 0.1, 0.2];
-  const W = pitch * (deltas.length + 1) + 6, H = w + 18;
+  const rows = gauges ? GRIPS.length : 1, step = w + 4;
+  const W = pitch * (deltas.length + 1) + 6, H = 4 + rows * step + 10;
   const paths = [{ layer: "cut", closed: true, pts: offsetPolygon([[0, 0], [W, 0], [W, H], [0, H]], kerfMm / 2) }];
   deltas.forEach((dlt, i) => {
     const x = 6 + pitch * (i + 0.5), sw = slotMm + dlt;
-    const slot = [[x - sw / 2, 4], [x + sw / 2, 4], [x + sw / 2, 4 + w], [x - sw / 2, 4 + w]];
-    paths.push({ layer: "cut", closed: true, pts: offsetPolygon(slot, -kerfMm / 2) });
+    for (let r = 0; r < rows; r++) {
+      const y = 4 + r * step;
+      const slot = [[x - sw / 2, y], [x + sw / 2, y], [x + sw / 2, y + w], [x - sw / 2, y + w]];
+      paths.push({ layer: "cut", closed: true, pts: offsetPolygon(slot, -kerfMm / 2) });
+    }
     const lab = dlt === 0 ? "0" : `${dlt > 0 ? "+" : "-"}${Math.round(Math.abs(dlt) * 10)}`;
-    for (const pts of strokeText(lab, 3.5, [x, 4 + w + 6], [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });
+    for (const pts of strokeText(lab, 3.5, [x, (rows - 1) * step + 4 + w + 6], [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });
   });
+  // The rows count up from the top, under the numbers.
+  for (let r = 0; rows > 1 && r < rows; r++) {
+    const y = 4 + (rows - 1 - r) * step + w / 2;
+    for (let k = 0; k <= r; k++) paths.push({ layer: "mark", closed: false, pts: [[2.5 + 1.6 * k, y - 1.5], [2.5 + 1.6 * k, y + 1.5]] });
+  }
   paths.push({ layer: "cut", closed: true, pts: offsetPolygon(circle([W - pitch / 2, H / 2], tieHoleMm / 2, 24), -kerfMm / 2) });
   if (key) paths.push({ layer: "cut", closed: true, pts: offsetPolygon([[0, H + 3], [24, H + 3], [24, H + 3 + w], [0, H + 3 + w]], kerfMm / 2) });
   let x = 0;

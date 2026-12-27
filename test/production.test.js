@@ -600,7 +600,7 @@ describe("examples", () => {
         sha.update(a.name).update(typeof data === "string" ? data : Buffer.from(data));
       }
     }
-    assert.equal(sha.digest("hex").slice(0, 16), "cc0269a8681e4726");
+    assert.equal(sha.digest("hex").slice(0, 16), "e03aebd244f0dc67");
   });
 
   it("felt examples have no whip stitches", async () => {

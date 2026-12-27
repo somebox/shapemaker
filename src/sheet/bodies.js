@@ -55,9 +55,9 @@ export function panelBodies({ outline, frame }, t) {
  * through the other on the way, neither can be the second one in.
  * @param {{ panel: object, outline: number[][] }[]} cut  outlines as cut, in each panel's frame
  */
-export function panelClashes(cut, t) {
+export function panelClashes(cut, t, long = t) {
   const still = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, t) : []));
-  const lifted = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, 2 * t) : []));
+  const lifted = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, t + long) : []));
   const index = bodyIndex();
   still.forEach((list, i) => list.forEach((body) => index.add(Object.assign(body, { owner: i }))));
   const hit = (list, i, eps) => new Set(list.flatMap((body) => index.near(body).filter((o) => o.owner !== i && bodiesOverlap(body, o, eps)).map((o) => o.owner)));
