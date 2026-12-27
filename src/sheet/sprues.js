@@ -97,6 +97,24 @@ function spotsOn(edges) {
   });
 }
 
+/**
+ * A place moved along its way out onto what the part covers: a printed clip's
+ * chamfer can put its back a little off the outline it's drawn with. Null when
+ * there's nothing near.
+ */
+function settle({ at, out }, rings) {
+  const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+  let off = Infinity;
+  for (const ring of rings) for (const [i, p] of ring.entries()) {
+    const e = sub(ring[(i + 1) % ring.length], p), c = cross(out, e), d = sub(p, at);
+    if (Math.abs(c) < 1e-9) continue;
+    const along = cross(d, e) / c, on = cross(d, out) / c;
+    if (on > -SLACK && on < 1 + SLACK && Math.abs(along) < Math.abs(off)) off = along;
+  }
+  if (Math.abs(off) > 1) return null;
+  return Math.abs(off) < SLACK ? { at, out } : { at: add(at, mul(out, off)), out };
+}
+
 /** What a leg needs at a bend with this cosine: the mitre's length along it. */
 const mitre = (cos) => (RUN.w / 2) * Math.sqrt((1 - cos) / (1 + cos));
 
@@ -114,12 +132,13 @@ export function spruesFor(items, bed) {
     foot: foot.map((p) => apply(tf, p)), link: link.map((p) => apply(tf, p)),
     solids: solids.map((tris) => tris.map((tri) => tri.map(([x, y, z]) => [...apply(tf, [x, y]), z]))),
   })));
-  const inWay = [...items.flatMap(({ part, tf }) => part.feet.map((ring) => ring.map((p) => apply(tf, p)))), ...posts.map((x) => x.link), ...posts.map((x) => x.foot)]
+  const covers = items.map(({ part, tf }) => part.feet.map((ring) => ring.map((p) => apply(tf, p))));
+  const inWay = [...covers.flat(), ...posts.map((x) => x.link), ...posts.map((x) => x.foot)]
     .map((ring) => ({ ring, box: bbox(ring) }));
   const parts = items.map((_, i) => i);
   // What a runner can start from: the parts, their posts, the runners themselves.
-  const nodes = [...items.map(({ part, tf }) => ({
-    spots: spotsOn(part.grab.map((e) => e.map((p) => apply(tf, p)))), box: bbox(part.feet.flat().map((p) => apply(tf, p))), whole: false, held: [],
+  const nodes = [...items.map(({ part, tf }, i) => ({
+    spots: spotsOn(part.grab.map((e) => e.map((p) => apply(tf, p)))).map((x) => settle(x, covers[i])).filter(Boolean), box: bbox(covers[i].flat()), whole: false, held: [],
   })), ...posts.map(({ foot }, k) => {
     const self = inWay[inWay.length - posts.length + k];
     return { spots: spotsOn(foot.map((p, i) => [p, foot[(i + 1) % foot.length]])), box: self.box, whole: true, held: [], self };

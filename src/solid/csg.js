@@ -479,8 +479,13 @@ export function joinSolids(meshes, solids) {
   const owned = [], own = (m) => { owned.push(m); return m; };
   try {
     const all = [...meshes.map((m) => ({ ...m, faceIds: new Uint32Array(m.indices.length / 3) })), ...solids.map(indexSoup)];
-    const out = own(Manifold.union(all.map((m) => own(toManifold(m)))));
+    let out = own(Manifold.union(all.map((m) => own(toManifold(m)))));
     if (out.status() !== "NoError") throw new Error(`the parts don't join: ${out.status()}`);
+    // Without the specks and sealed pockets this can leave, as in buildSolid.
+    const pieces = out.decompose();
+    owned.push(...pieces);
+    const real = pieces.filter((x) => x.volume() > 1e-3);
+    if (real.length < pieces.length) out = own(Manifold.union(real));
     const { positions, indices } = meshOf(out, owned);
     return { positions, indices };
   } finally {

@@ -11,6 +11,16 @@ import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 export const chamferOf = (t) => Math.min(0.6, 0.2 * t);
 
 /**
+ * The outline a chamfered prism really has, CCW. An edge shorter than the
+ * inset would turn inside out once inset: it's folded into its neighbour,
+ * which can move a long edge beside it by a fraction of a millimetre. The
+ * limit stays under the 1.5 mm shoulder beside a small clip's tab: at 1.5
+ * itself, rounding folded some shoulders into ramps that hit the panel.
+ */
+export const chamferedOutline = (outline, e) =>
+  dropShortEdges(area(outline) < 0 ? outline.slice().reverse() : outline, 2.4 * e);
+
+/**
  * Triangles of a chamfered prism over a CCW outline, in local coordinates
  * [x, y, z] with z from 0 to t. Rings share vertices exactly, so the
  * result is closed.
@@ -23,13 +33,7 @@ export const chamferOf = (t) => Math.min(0.6, 0.2 * t);
  * @returns {number[][][]}
  */
 export function chamferedPrism(outline, t, e, teeth = []) {
-  let P = outline;
-  if (area(P) < 0) P = P.slice().reverse();
-  // An edge shorter than the inset would turn inside out once inset: fold
-  // it into its neighbour (a fraction of a millimetre off the outline). The
-  // limit stays under the 1.5 mm shoulder beside a small clip's tab: at 1.5
-  // itself, rounding folded some shoulders into ramps that hit the panel.
-  P = dropShortEdges(P, 2.4 * e);
+  const P = chamferedOutline(outline, e);
   const inner = offsetPolygon(P, -e);
   const rings = [
     inner.map(([x, y]) => [x, y, 0]),

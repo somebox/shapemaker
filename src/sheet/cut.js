@@ -28,7 +28,7 @@ import { fromFaceFrame } from "../faceframe.js";
 import { insideView, dividedOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
 import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
 import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, slotRadii, sturdy, tabHandle, LIPS, tabWidths } from "./connectors.js";
-import { chamferOf } from "./prism.js";
+import { chamferOf, chamferedOutline } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
 
 const D2R = Math.PI / 180;
@@ -996,9 +996,10 @@ function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, g
     const at = mul(bisIn, (0.5 * D) / Math.sin(a / 2));
     for (const pts of strokeText(letter, Math.min(3, 0.4 * D), at, [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });
   }
-  return { name: `clip ${letter}`, kind: "clip", paths, ...(printed && { teeth, chamfer: tabChamfer(tw, t) }),
+  const chamfer = tabChamfer(tw, t);
+  return { name: `clip ${letter}`, kind: "clip", paths, ...(printed && { teeth, chamfer }),
     // Sprues touch its back, where nothing bears on a panel.
-    ...(sprues && { feet: [poly], grab: edgesOf(poly).filter(([p, q]) => [nA, nB].every((n) => dot(mul(add(p, q), 0.5), n) < -0.5)) }) };
+    ...(sprues && { feet: [chamferedOutline(poly, chamfer)], grab: edgesOf(poly).filter(([p, q]) => [nA, nB].every((n) => dot(mul(add(p, q), 0.5), n) < -0.5)) }) };
 }
 
 /** A printed clip's chamfer, small enough to leave a thin sheet's tab whole. */

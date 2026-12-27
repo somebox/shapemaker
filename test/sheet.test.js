@@ -893,6 +893,19 @@ describe("sheet cut mode", () => {
       }
     });
 
+    it("come out in as many pieces as they say", async () => {
+      for (const [state, opts] of [
+        // Clips whose back is a little behind the outline, where the chamfer swallows a short edge.
+        [{ base: "icosahedron", spike: 0.608, jitter: 0.27, circumdiameterMm: 259 }, { ...clips, sheetMm: 1, clipWidthMm: 3, clipSize: "auto" }],
+        // Joining these leaves specks with no volume on the bed.
+        [{ base: "icosahedron", spike: 2.024, truncate: 26, circumdiameterMm: 300 }, { ...connectors, clipWidthMm: 3, gripMm: 0 }],
+      ]) {
+        const joined = (await plated(state, opts)).plates.filter((p) => p.sprue);
+        assert.ok(joined.length > 0);
+        for (const { letter, mesh, sprue } of joined) assert.equal(pieces(mesh), 1 + sprue.loose, `${state.base} ${letter}`);
+      }
+    });
+
     it("leave the parts themselves as they are", () => {
       for (const opts of [connectors, clips]) {
         const [on, off] = [true, false].map((sprues) => cut({ base: "octahedron", circumdiameterMm: 200 }, { ...opts, sprues }));
