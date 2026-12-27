@@ -7,6 +7,31 @@ import { settingsOf } from "./job.js";
 export const fmt = (n, d = 1) => (Math.round(n * 10 ** d) / 10 ** d).toString();
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** [least, most] as "18" or "18–26.5". */
+const span = ([a, b], d = 1) => (fmt(a, d) === fmt(b, d) ? fmt(a, d) : `${fmt(a, d)}–${fmt(b, d)}`);
+
+/** The angle to sand edges to, from square, as a sander's table is set: "18°". */
+export const sandAngle = ({ angles }) => `${span([angles[0], angles.at(-1)])}°`;
+
+/**
+ * What a setting comes to on this shape, to show beside it; "" when there's
+ * nothing to say.
+ * @param {ReturnType<import('./index.js').produce> | null} prod
+ * @param {string} key  a setting's key in JOB_DEFS
+ */
+export function settingNote(prod, key) {
+  if (!prod?.ok || prod.process !== "cut") return "";
+  if (key === "edges") {
+    const { on, angles, addMm, gapMm, marked } = prod.sheet.stats.sanding;
+    if (!gapMm) return "";
+    const gap = `Seams open ${span(gapMm)} mm on the outside.`;
+    if (!angles.length) return `${gap} They are too sharp to sand closed.`;
+    if (!on) return `${gap} Sanded ${sandAngle({ angles })} from square, they close.`;
+    return `Sand ${sandAngle({ angles })} from square${marked && prod.job.cut.labels ? ", as marked by each edge" : ""}. Panels are ${span(addMm)} mm larger on each side, which comes off the inside.`;
+  }
+  return "";
+}
+
 function cutLines(prod) {
   const m = prod.job.cut, st = prod.sheet.stats;
   const clips = Object.values(st.clips ?? {}).reduce((a, n) => a + n, 0);
@@ -20,9 +45,11 @@ function cutLines(prod) {
   const types = Object.keys(st.clips ?? {}).length;
   const c = prod.connectors;
   const making = c?.pending ? " · making connectors…" : c?.error ? " · connectors not made" : "";
+  const { sanding } = st;
   return [
     `cut   ${plural(st.panels, "panel")} · ${joins} · ${boardsText(prod)} · sheet ${fmt(m.sheetMm)} mm`,
     `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm${types ? ` · ${plural(types, "clip shape")}` : ""}${making}`,
+    ...(sanding.on && sanding.angles.length ? [`sand  ${sandAngle(sanding)} from square · ${span(sanding.addMm)} mm off the inside of each edge`] : []),
   ];
 }
 

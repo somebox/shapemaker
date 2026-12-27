@@ -275,12 +275,13 @@ const HALF_FIELD_CHARS = 14;
 
 /**
  * Whether a field takes the panel's full width. Two fit side by side, except
- * a choice with too many or too long options to read at half width.
- * @param {{ type?: string, kind?: string, options?: unknown[] }} def
+ * a choice with too many or too long options to read at half width, and one
+ * that asks for it (`wide`).
+ * @param {{ type?: string, kind?: string, wide?: boolean, options?: unknown[] }} def
  *   a ControlDef, or a JOB_DEFS row (whose options are [value, label] pairs)
  */
 export function isWideField(def) {
-  if (def.kind === "board" || def.kind === "bed") return true;
+  if (def.wide || def.kind === "board" || def.kind === "bed") return true;
   const options = def.options;
   if (!options) return false;
   const labels = options.map((o) => (Array.isArray(o) ? o[1] : o.label));

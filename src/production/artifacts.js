@@ -14,7 +14,7 @@ import { foldTestStrip, FOLD_STRIP_MM } from "../sheet/fold.js";
 import { GRIPS } from "../sheet/cut.js";
 import { packParts } from "../sheet/layout.js";
 import { designStem } from "./names.js";
-import { fmt, plural } from "./summary.js";
+import { fmt, plural, sandAngle } from "./summary.js";
 
 export { designStem };
 
@@ -104,8 +104,8 @@ function sheetArtifacts(prod, stem0) {
   });
   // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_connectors.stl.
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
-  // Connectors, and a grip test with their tab, wait until they've been made solid.
   const bed = cutting ? PRINT_BEDS[m.printBed] : null;
+  // Connectors, and a grip test with their tab, wait until they've been made solid.
   const grip = views.find((v) => v.kind === "grip");
   if (grip && grip.items.every((it) => !it.part.solids || it.part.mesh)) {
     const name = `${stem}_grip-test`;
@@ -190,6 +190,10 @@ export function exportNotes(prod) {
       notes.push(`Then try the notched handles ${from} in fresh slots of that width (${GRIPS.map(([g], i) => `${i + 1} notch${i ? "es" : ""} ${g}`).join(", ")}), and set Grip to the highest that still goes in by hand. A panel pushes onto all its tabs at once, so go lower if in doubt.`);
       notes.push("Teeth mark the slots when a tab is pulled out: check the order of assembly before pushing them home.");
     }
+  }
+  const sanding = prod.process === "cut" && prod.sheet.stats.sanding;
+  if (sanding && sanding.on && sanding.angles.length) {
+    notes.push(`Sand the panels' edges ${sandAngle(sanding)} from square${sanding.marked && prod.job.cut.labels ? ", each to the angle engraved beside it, and leave the ones without" : ""}: take the inside back until the slope just reaches the outside face, and no further. The engraved side is the inside. Try two scraps first, and check that they close.`);
   }
   if (prod.process === "cut" && prod.sheet.stats.connectors) {
     notes.push(`Connectors print standing on their flat side${prod.sheet.connectorKinds.some((k) => k.hangs) ? "" : ", without supports"}. ${prod.job.cut.labels ? `The letter there matches the ones by the slots${prod.sheet.connectorKinds.some((k) => !k.even) ? "; a dot marks the tab for the slot whose letter has one" : ""}.` : "The letter there tells the kinds apart; turn Labels on to mark the slots to match."} PETG bends further than PLA before it breaks.`);

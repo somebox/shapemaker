@@ -228,6 +228,57 @@ export function filletCorners(poly, radii, stepDeg = 12) {
   return out.filter((p, i) => len(sub(p, out[(i + 1) % out.length])) > 1e-6);
 }
 
+/** Corners that turn less than this are blunt enough as they are (and a drawn arc is made of them). */
+const BLUNT = (25 * Math.PI) / 180;
+
+/** The tangent of half the turn at each sharp corner of a polygon; 0 where it turns inward or hardly at all. */
+function halfTurns(poly) {
+  const n = poly.length, way = Math.sign(area(poly));
+  return poly.map((p, i) => {
+    const a = unit(sub(p, poly[(i - 1 + n) % n])), b = unit(sub(poly[(i + 1) % n], p));
+    const turn = way * Math.atan2(cross(a, b), dot(a, b));
+    return turn > BLUNT ? Math.tan(turn / 2) : 0;
+  });
+}
+
+/** The radius each outward corner of a polygon has room for, `r` at most, when neighbours share an edge evenly. */
+export function cornerRadii(poly, r) {
+  const n = poly.length, tan = halfTurns(poly);
+  const half = poly.map((p, i) => len(sub(poly[(i + 1) % n], p)) / 2);
+  return tan.map((x, i) => (x ? Math.min(r, (0.98 * Math.min(half[i], half[(i - 1 + n) % n])) / x) : 0));
+}
+
+/**
+ * Round a polygon's sharp outward corners, and leave its inward ones.
+ * `radii`: one for all, or one each; a corner given its own always becomes as
+ * many points, so rings of one shape stay in step.
+ */
+export function roundCorners(poly, radii, steps = 3) {
+  const n = poly.length, tan = halfTurns(poly), room = cornerRadii(poly, Infinity);
+  return poly.flatMap((p, i) => {
+    const want = Array.isArray(radii) ? radii[i] : radii, r = Math.min(want, room[i]);
+    if (!(want > 0) || (!tan[i] && !Array.isArray(radii))) return [p];
+    const u = unit(sub(poly[(i - 1 + n) % n], p)), v = unit(sub(poly[(i + 1) % n], p)), k = r * tan[i];
+    // Blunter in this ring than in its shape: next to nothing off it.
+    if (!(k > 1e-3)) return Array.from({ length: steps + 1 }, (_, s) => add(p, add(mul(u, 1e-3 * (1 - s / steps)), mul(v, (1e-3 * s) / steps))));
+    const c = add(p, mul(unit(add(u, v)), r * Math.hypot(1, tan[i])));
+    const a = sub(add(p, mul(u, k)), c), turn = 2 * Math.atan(tan[i]) * Math.sign(area(poly));
+    return Array.from({ length: steps + 1 }, (_, s) => add(c, rotate(a, (turn * s) / steps)));
+  });
+}
+
+/** The point of a polygon nearest to q; q itself when it's inside. */
+export function nearestIn(poly, q) {
+  if (pointInPoly(q, poly)) return q;
+  let best = null, least = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], e = sub(poly[(i + 1) % poly.length], a), l2 = dot(e, e);
+    const p = l2 ? add(a, mul(e, Math.max(0, Math.min(1, dot(sub(q, a), e) / l2)))) : a, d = len(sub(q, p));
+    if (d < least) [best, least] = [p, d];
+  }
+  return best;
+}
+
 /** Regular n-gon standing in for a circle. */
 export function circle(cen, r, n) {
   return Array.from({ length: n }, (_, i) => {
@@ -247,16 +298,16 @@ export function pointInPoly(q, poly) {
 
 /** Whether two simple polygons overlap: a vertex inside, or edges crossing. */
 export function polysOverlap(P, Q) {
-  if (P.some((q) => pointInPoly(q, Q)) || Q.some((q) => pointInPoly(q, P))) return true;
+  // Only what reaches into the other's box can count.
+  const p = bbox(P), q = bbox(Q);
+  if (p.minX > q.maxX || q.minX > p.maxX || p.minY > q.maxY || q.minY > p.maxY) return false;
+  const within = ([x, y], box) => x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY;
+  if (P.some((v) => within(v, q) && pointInPoly(v, Q)) || Q.some((v) => within(v, p) && pointInPoly(v, P))) return true;
   const o = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  for (let i = 0; i < P.length; i++) {
-    const a = P[i], b = P[(i + 1) % P.length];
-    for (let j = 0; j < Q.length; j++) {
-      const c = Q[j], d = Q[(j + 1) % Q.length];
-      if (o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0) return true;
-    }
-  }
-  return false;
+  const near = (poly, box) => poly.map((a, i) => [a, poly[(i + 1) % poly.length]]).filter(([a, b]) =>
+    Math.min(a[0], b[0]) <= box.maxX && Math.max(a[0], b[0]) >= box.minX && Math.min(a[1], b[1]) <= box.maxY && Math.max(a[1], b[1]) >= box.minY);
+  const edges = near(Q, p);
+  return near(P, q).some(([a, b]) => edges.some(([c, d]) => o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0));
 }
 
 /** Is the polygon convex (either winding)? */

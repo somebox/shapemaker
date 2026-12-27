@@ -37,13 +37,34 @@ export function hullBody(r0, r1) {
   };
 }
 
-/** A panel's sheet, t thick and outward of its face, in triangles. */
-export function panelBodies({ outline, frame }, t) {
-  const at = (z) => (i) => fromFaceFrame(frame, ...outline[i]).map((v, k) => v + z * frame.normal[k]);
-  const idx = earcut(outline.flat()), out = [];
+/** hullBody for two triangles whose sides may be twisted: each side counts as the four triangles across it. */
+function skewBody(r0, r1) {
+  const body = hullBody(r0, r1), n = r0.length;
+  for (let i = 0; i < n; i++) {
+    const k = (i + 1) % n, [a, b, c, d] = [r0[i], r0[k], r1[k], r1[i]];
+    for (const [p, q, r] of [[a, b, c], [a, c, d], [a, b, d], [b, c, d]]) body.normals.push(cross3(sub3(q, p), sub3(r, p)));
+    body.edges.push(sub3(c, a), sub3(d, b));
+  }
+  return body;
+}
+
+/**
+ * A panel's sheet, t thick and outward of its face, in triangles; with `up`,
+ * and the way it takes when it's lifted that far. `top`: the outline of its
+ * outer face, point for point, where its edges are sanded to an angle.
+ */
+export function panelBodies({ outline, frame, top = null }, t, up = 0) {
+  const at = (ring, z) => (i) => fromFaceFrame(frame, ...ring[i]).map((v, k) => v + z * frame.normal[k]);
+  const outer = top ?? outline, idx = earcut(outer.flat()), out = [];
   for (let i = 0; i < idx.length; i += 3) {
     const tri = [idx[i], idx[i + 1], idx[i + 2]];
-    out.push(prism(tri.map(at(0)), tri.map(at(t))));
+    if (!top) {
+      out.push(prism(tri.map(at(outline, 0)), tri.map(at(outline, t + up))));
+      continue;
+    }
+    // From the outer face: at the corners the inner one can come to a point.
+    out.push(skewBody(tri.map(at(top, t)), tri.map(at(outline, 0))));
+    if (up) out.push(prism(tri.map(at(top, t)), tri.map(at(top, t + up))));
   }
   return out;
 }
@@ -53,11 +74,12 @@ export function panelBodies({ outline, frame }, t) {
  * pairs block each other. A panel goes onto its tabs from outside, straight
  * along its own normal, over the length of a tab; where two would each pass
  * through the other on the way, neither can be the second one in.
- * @param {{ panel: object, outline: number[][] }[]} cut  outlines as cut, in each panel's frame
+ * @param {{ panel: object, outline: number[][], top?: number[][] | null }[]} cut
+ *   outlines as cut, in each panel's frame
  */
 export function panelClashes(cut, t, long = t) {
-  const still = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, t) : []));
-  const lifted = cut.map(({ panel, outline }) => (outline.length ? panelBodies({ outline, frame: panel.frame }, t + long) : []));
+  const bodies = (up) => cut.map(({ panel, outline, top }) => (outline.length ? panelBodies({ outline, top, frame: panel.frame }, t, up) : []));
+  const still = bodies(0), lifted = bodies(long);
   const index = bodyIndex();
   still.forEach((list, i) => list.forEach((body) => index.add(Object.assign(body, { owner: i }))));
   const hit = (list, i, eps) => new Set(list.flatMap((body) => index.near(body).filter((o) => o.owner !== i && bodiesOverlap(body, o, eps)).map((o) => o.owner)));

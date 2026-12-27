@@ -22,7 +22,7 @@ import { normalizeJob, boardOf, printsClips, usesConnectors } from "./job.js";
 
 export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf, printsClips, usesConnectors } from "./job.js";
 export { designStem, listArtifacts, pinnedArtifacts, sheetViews, exportNotes, LAYER_NAMES, PLATE_CLIP, SHEET_FILL } from "./artifacts.js";
-export { summarize, headline, fmt, plural } from "./summary.js";
+export { summarize, headline, settingNote, fmt, plural } from "./summary.js";
 export { BOARD_PROFILES } from "../sheet/layout.js";
 export { LAYERS } from "../sheet/svg.js";
 export { PRINT_BEDS };

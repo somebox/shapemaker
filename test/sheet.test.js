@@ -5,7 +5,7 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels, dividedOpenings, panelOpenings } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, insetEdges, centroid, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
+import { area, apply, insetEdges, centroid, convexHull, convexOverlap, pointInPoly, roundCorners } from "../src/sheet/geom2.js";
 import { plateMesh, buildConnectors } from "../src/sheet/printclips.js";
 import { fromFaceFrame } from "../src/faceframe.js";
 import { standing, sturdy } from "../src/sheet/connectors.js";
@@ -575,6 +575,146 @@ describe("sheet cut mode", () => {
       const res = cut({ ...RHOMBIC, subdiv: 2, subdivStyle: "radial" }, { ...clips, openings });
       assert.match(res.warnings.join(" "), /960 sub-faces are too small to open/);
       assert.equal(res.stats.filledPanels, 0);
+    });
+  });
+
+  describe("sanded edges", () => {
+    const D3 = { dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub: (a, b) => a.map((x, i) => x - b[i]) };
+    const sanded = (state, opts) => cut(state, { join: "clips", clipPlace: "intersections", edges: "sanded", ...opts });
+    const panelsIn = (res) => res.parts.filter((p) => p.kind === "panel");
+    /** Panels as they are once sanded: outline of the inside face, and of the outside one, in the panel's frame. */
+    const bodiesOf = (res) => panelsIn(res).map((p) => {
+      const own = (pts) => pts.map(([x, y]) => [-x, y]).reverse();
+      return { panel: res.extracted.panels[p.panel], outline: own(p.sanded ?? p.paths[0].pts), top: p.sanded && own(p.paths[0].pts) };
+    });
+
+    it("cuts panels larger by what closes the seam, and says how far to tilt", () => {
+      const state = { base: "rhombictriaconta", circumdiameterMm: 135 }, res = sanded(state, { sheetMm: 2 });
+      const { angles, addMm, marked } = res.stats.sanding;
+      assert.deepEqual(angles, [18], "half of what is left of 180° after 144°");
+      assert.equal(marked, false, "one angle needs no marks");
+      assert.ok(Math.abs(addMm[0] - 2 * Math.tan(Math.PI / 10)) < 1e-6);
+      const plain = cut(state, { join: "clips", clipPlace: "intersections", sheetMm: 2 });
+      for (const [i, p] of panelsIn(res).entries()) {
+        const was = panelsIn(plain)[i];
+        assert.deepEqual(p.paths.slice(1), was.paths.slice(1), "slots and marks stay where they were");
+        const [a, b] = [p, was].map((x) => area(x.paths[0].pts)), rim = 4 * res.extracted.joints[0].lengthMm * addMm[0];
+        assert.ok(a - b > 0.95 * rim && a - b < 1.1 * rim);
+        for (const q of p.sanded) assert.ok(insetEdges(was.paths[0].pts, was.paths[0].pts.map(() => -1e-6)).length && Math.abs(Math.min(...was.paths[0].pts.map((v, k, P) => {
+          const w = P[(k + 1) % P.length], l = Math.hypot(w[0] - v[0], w[1] - v[1]);
+          return ((w[0] - v[0]) * (q[1] - v[1]) - (w[1] - v[1]) * (q[0] - v[0])) / l;
+        }))) < 1e-6, "sanded back to the face itself");
+      }
+    });
+
+    it("closes every seam on the outside", () => {
+      for (const state of [{ base: "dodecahedron" }, { base: "cube" }, { base: "icosahedron" }, { base: "rhombictriaconta" }]) {
+        const res = sanded({ circumdiameterMm: 200, ...state }, { sheetMm: 3 });
+        const at = new Map(bodiesOf(res).map((b) => [b.panel.id, b.top.map((q) => fromFaceFrame(b.panel.frame, ...q).map((v, k) => v + 3 * b.panel.frame.normal[k]))]));
+        for (const j of res.extracted.joints) {
+          // The middle of the seam lies on the outer edge of both panels.
+          const near = (id, p) => Math.min(...at.get(id).map((a, k, ring) => {
+            const d = D3.sub(ring[(k + 1) % ring.length], a), f = Math.max(0, Math.min(1, D3.dot(D3.sub(p, a), d) / D3.dot(d, d)));
+            return Math.hypot(...D3.sub(p, a.map((x, i) => x + d[i] * f)));
+          }));
+          const { outline: P, frame } = res.extracted.panels[j.a], mid = [0, 1].map((k) => (P[j.ea][k] + P[(j.ea + 1) % P.length][k]) / 2);
+          const n = res.extracted.panels[j.b].frame.normal, sum = frame.normal.map((x, i) => x + n[i]);
+          const seam = fromFaceFrame(frame, ...mid).map((x, i) => x + (3 * sum[i]) / (1 + D3.dot(frame.normal, n)));
+          for (const id of [j.a, j.b]) assert.ok(near(id, seam) < 1e-6, `${state.base}: ${near(id, seam)} mm open`);
+        }
+      }
+    });
+
+    it("never runs one panel into another", () => {
+      // Four and more round a vertex, vertices all but split in two, valleys, and seams that run on past a vertex.
+      for (const state of [{ base: "cuboctahedron" }, { base: "cuboctahedron", jitter: 0.3 }, { base: "icosidodeca", spike: 0.8 }, { base: "octahedron", subdiv: 1, soften: 0.5 }, { base: "random", seed: 3, points: 18 }]) {
+        for (const sheetMm of [2, 5]) {
+          const res = sanded({ circumdiameterMm: 260, ...state }, { sheetMm, join: "ties" });
+          assert.ok(panelsIn(res).some((p) => p.sanded));
+          assert.equal(panelClashes(bodiesOf(res), sheetMm).overlap, 0, `${JSON.stringify(state)}, ${sheetMm} mm`);
+        }
+      }
+    });
+
+    it("leaves valleys, fingers and edges too sharp for a sander square", () => {
+      const spiky = sanded({ base: "icosidodeca", spike: 0.8, circumdiameterMm: 260 }, { sheetMm: 2 });
+      const { joints } = spiky.extracted;
+      assert.ok(joints.some((j) => j.reflex) && spiky.stats.sanding.marked, "so the others are marked");
+      const steep = sanded({ base: "tetrahedron", circumdiameterMm: 160 }, {});
+      assert.ok(panelsIn(steep).every((p) => !p.sanded));
+      assert.match(steep.warnings.join(" "), /past 45°/);
+      assert.deepEqual(sanded({ base: "cube", circumdiameterMm: 140 }, { join: "fingers" }).parts, cut({ base: "cube", circumdiameterMm: 140 }, { join: "fingers" }).parts);
+      assert.equal(sanded({ base: "cube", circumdiameterMm: 140 }, {}).stats.sanding.angles[0], 45);
+    });
+
+    it("marks each edge with its angle when they differ", () => {
+      const state = { base: "icosahedron", truncate: 25, circumdiameterMm: 270 };
+      const marks = (opts) => panelsIn(sanded(state, opts)).reduce((n, p) => n + p.paths.filter((x) => x.layer === "mark").length, 0);
+      const res = sanded(state, {});
+      assert.equal(res.stats.sanding.angles.length, 2);
+      assert.doesNotMatch(res.warnings.join(" "), /sanding angle/);
+      const square = panelsIn(cut(state, { join: "clips", clipPlace: "intersections" })).reduce((n, p) => n + p.paths.filter((x) => x.layer === "mark").length, 0);
+      assert.ok(marks({}) > square);
+      assert.equal(marks({ labels: false }), 0);
+    });
+  });
+
+  describe("eased corners", () => {
+    const D3 = { dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub: (a, b) => a.map((x, i) => x - b[i]) };
+    /** The sharpest a closed path turns at one point, in degrees. */
+    const sharpest = (pts) => Math.max(...pts.map((p, i) => {
+      const a = pts[(i - 1 + pts.length) % pts.length], b = pts[(i + 1) % pts.length];
+      const u = [p[0] - a[0], p[1] - a[1]], v = [b[0] - p[0], b[1] - p[1]];
+      return (Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])) * 180) / Math.PI;
+    }));
+    const openings = { generator: OPENING_GENERATORS.polygon, borderFraction: 0.5, filletMm: 0 };
+
+    it("leaves no sharp corner on a panel, a slot or an opening", () => {
+      for (const kerfMm of [0, 0.15]) {
+        const opts = { join: "clips", clipPlace: "intersections", sheetMm: 2, clipWidthMm: 4, kerfMm, openings };
+        const state = { base: "rhombictriaconta", circumdiameterMm: 200 };
+        const [eased, sharp] = [0.5, 0].map((cornerMm) => cut(state, { ...opts, cornerMm }).parts.filter((p) => p.kind === "panel"));
+        for (const [i, p] of eased.entries()) {
+          const paths = p.paths.filter((x) => x.layer === "cut"), was = sharp[i].paths.filter((x) => x.layer === "cut");
+          assert.equal(paths.length, was.length);
+          assert.ok(paths.length > 5, "with its opening");
+          for (const [k, { pts }] of paths.entries()) {
+            assert.ok(sharpest(pts) < 50 && sharpest(was[k].pts) > 60, `${sharpest(pts)}°`);
+            const off = 1 - Math.abs(area(pts) / area(was[k].pts));
+            assert.ok(off > 0 && off < 0.02, `only just: ${off}`);
+          }
+        }
+      }
+    });
+
+    it("eases a printed tab with its slot, so the whole tab still goes in", () => {
+      const state = { base: "random", circumdiameterMm: 260 };
+      for (const clipWidthMm of [2, 4]) {
+        const res = cut(state, { join: "clips", clipPlace: "intersections", sheetMm: 2, clipWidthMm, clearanceMm: 0.1, cornerMm: 0.5 });
+        for (const arm of res.connectorKinds.flatMap((k) => k.uses.flatMap((u) => u.con.arms))) {
+          const holes = res.parts.find((p) => p.panel === arm.panel.id).paths.slice(1).filter((p) => p.layer === "cut");
+          const { u, w, origin } = arm.panel.frame, on = (p) => [D3.dot(D3.sub(p, origin), u), D3.dot(D3.sub(p, origin), w)];
+          const slot = holes.find(({ pts }) => { const [x, y] = centroid(pts); return Math.hypot(x + arm.center[0], y - arm.center[1]) < 0.3; });
+          assert.ok(slot);
+          const con = res.connectorKinds.flatMap((k) => k.uses).find((x) => x.con.arms.includes(arm)).con;
+          const axes = [arm.g3, arm.h3].map((d) => D3.sub(con.world(d), con.world([0, 0, 0]))), mid = on(con.world(arm.c3));
+          const [g, h] = axes.map((d) => [D3.dot(d, u), D3.dot(d, w)]);
+          for (const [x, y] of roundCorners(arm.shape.ring(), arm.shape.radii)) {
+            const [p, q] = [0, 1].map((k) => mid[k] + g[k] * x + h[k] * y);
+            assert.ok(pointInPoly([-p, q], slot.pts), "the tab catches");
+          }
+        }
+      }
+    });
+
+    it("keeps slots square for clips cut from the sheet, whose tabs are", () => {
+      const at = (clipsBy, cornerMm) => cut({ base: "dodecahedron", circumdiameterMm: 200 }, { join: "clips", clipsBy, cornerMm, gripMm: 0.2 });
+      const slot = (res) => res.parts.find((p) => p.kind === "panel").paths[1].pts;
+      assert.deepEqual(slot(at("cut", 0.5)), slot(at("cut", 0)));
+      assert.ok(slot(at("print", 0.5)).length > 4);
+      const clip = (cornerMm) => at("cut", cornerMm).parts.find((p) => p.kind === "clip").paths[0].pts.length;
+      assert.equal(clip(0.5) - clip(0), 4 * 3, "but the four corners at the tips are eased");
+      assert.deepEqual(at("print", 0.5).parts.filter((p) => p.kind === "clip"), at("print", 0).parts.filter((p) => p.kind === "clip"));
     });
   });
 

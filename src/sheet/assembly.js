@@ -61,7 +61,7 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
         const f = panels[part.panel].frame;
         const to3 = ([x, y]) => fromFaceFrame(f, -x, y);
         const cut = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
-        const solid = extrude(cut[0], cut.slice(1), to3, f.normal, t, "panel");
+        const solid = extrude(cut[0], cut.slice(1), to3, f.normal, t, "panel", part.sanded);
         // Engraved numbers on the inside face.
         const lift = v.mul(f.normal, -0.05);
         for (const p of part.paths.filter((x) => x.layer === "mark")) {
@@ -200,22 +200,19 @@ function meshTris({ positions: P, indices: I }) {
   return Array.from({ length: I.length / 3 }, (_, i) => [at(I[3 * i]), at(I[3 * i + 1]), at(I[3 * i + 2])]);
 }
 
-/** Prism over a 2D outline with holes, placed by to3 and pushed along n by t. */
-function extrude(outline, holes, to3, n, t, tag) {
+/**
+ * Prism over a 2D outline with holes, placed by to3 and pushed along n by t.
+ * `foot`: the outline at the bottom, point for point, where its sides slope.
+ */
+function extrude(outline, holes, to3, n, t, tag, foot = outline) {
   const loops = [outline, ...holes];
-  const flat2 = [], starts = [];
-  for (const [i, loop] of loops.entries()) {
-    if (i) starts.push(flat2.length / 2);
-    for (const p of loop) flat2.push(p[0], p[1]);
-  }
-  const all = loops.flat();
-  const bot = all.map(to3), top = bot.map((p) => v.add(p, v.mul(n, t)));
-  const idx = earcut(flat2, starts.length ? starts : undefined);
+  const starts = holes.map((_, i) => loops.slice(0, i + 1).reduce((k, loop) => k + loop.length, 0));
+  const cap = (first) => earcut([first, ...holes].flat(2), starts.length ? starts : undefined);
+  const bot = [foot, ...holes].flat().map(to3), top = loops.flat().map((p) => v.add(to3(p), v.mul(n, t)));
   const tris = [], lines = [];
-  for (let i = 0; i < idx.length; i += 3) {
-    tris.push([bot[idx[i]], bot[idx[i + 1]], bot[idx[i + 2]]]);
-    tris.push([top[idx[i]], top[idx[i + 2]], top[idx[i + 1]]]);
-  }
+  const up = cap(outline), down = foot === outline ? up : cap(foot);
+  for (let i = 0; i < down.length; i += 3) tris.push([bot[down[i]], bot[down[i + 1]], bot[down[i + 2]]]);
+  for (let i = 0; i < up.length; i += 3) tris.push([top[up[i]], top[up[i + 2]], top[up[i + 1]]]);
   let o = 0;
   for (const loop of loops) {
     const m = loop.length;

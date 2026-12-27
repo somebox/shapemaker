@@ -14,7 +14,7 @@
 
 import {
   produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, serializeJob,
-  settingsOf, settingApplies, boardOf, printsClips, usesConnectors, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
+  settingsOf, settingApplies, settingNote, boardOf, printsClips, usesConnectors, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
@@ -200,6 +200,8 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     for (const { process: p, def, control } of rows) {
       control.root.hidden = p !== process || !settingApplies(def, S.job[p]);
       control.sync();
+      control.note.textContent = p === process ? settingNote(prod, def.key) : "";
+      control.note.hidden = !control.note.textContent;
     }
     clipCluster.root.hidden = process !== "cut" || S.job.cut.join === "ties";
     cutAdvanced.root.hidden = process !== "cut";
@@ -432,7 +434,10 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     };
     const control = rowFor(def, m, set);
     if (isWideField(def)) control.root.dataset.wide = "1";
-    return control;
+    // What the setting comes to on this shape.
+    const note = el("p", { className: "hint sheet-note", hidden: true });
+    control.root.append(note);
+    return { ...control, note };
   }
 
   function rowFor(def, m, set) {

@@ -36,7 +36,7 @@ export function buildSheet(skeleton, opts) {
   const gauges = opts.coupon && res.dims.grip > 0 && res.parts.some((p) => p.kind === "clip" || p.kind === "connector")
     ? (res.dims.tab ? connectorGauges(res.dims) : gripGauges(res.dims, { printed: onPlates, kerfMm: opts.kerfMm })) : null;
   if (gauges) Object.assign(tabbed, { slotLongMm: res.dims.w + END_PLAY, gauges: onPlates ? [] : gauges });
-  const parts = [...res.parts, ...(opts.mode === "cut" && opts.coupon ? [fitCoupon({ ...opts, ...tabbed })] : [])];
+  const parts = [...res.parts, ...(opts.mode === "cut" && opts.coupon ? [fitCoupon({ ...opts, slotCornerMm: res.dims.slotCorner, ...tabbed })] : [])];
   // Printed clips go to print plates instead of the boards.
   const printed = parts.filter((p) => p.print);
   const { boards, oversize } = packParts(parts.filter((p) => !p.print), opts.board, { marginMm: opts.marginMm, gapMm: opts.gapMm });

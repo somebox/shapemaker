@@ -19,6 +19,19 @@ onward every release gets a full entry here, and breaking changes to the
   strip, since a slot wears with every try. Ply's height is from a test in
   2 mm plywood; the other two are guesses either side of it.
 
+- **Cut: Edges, Square or Sanded.** Square panels meet on the inside and leave
+  the seams open on the outside. The panel now says by how much, and the angle
+  that closes them: 18° from square on a rhombic triacontahedron. Sanded cuts
+  each panel that much larger, 0.65 mm a side in 2 mm sheet there, for you to
+  take off the inside on a tilted sander. When a shape needs several angles,
+  each is engraved beside its edge. Edges that would need more than 45° stay
+  square. Not tried in wood yet.
+- **Cut: Ease corners.** Sharp corners of panels, slots and openings get a
+  slight radius, 0.5 mm to start with, so pieces drop out and don't tear. The
+  tabs of printed connectors are rounded to match, and connectors or a fit
+  strip made before this don't match the new slots exactly. Slots for
+  laser-cut clips stay square, since the clips' tabs are. Saved designs get
+  the new corners too; 0 brings the old ones back.
 - Cut says when a design can't be put together as it is: panels held in one
   place or none, panels that run into or lock out one another because the
   sheet is too thick for a deep dimple or spike, connectors too small for

@@ -23,10 +23,12 @@
 import {
   add, sub, mul, dot, unit, leftNormal, offsetEdges, insetEdges, offsetPolygon, area,
   edgeRect, convexHull, convexOverlap, compareMm, bbox, polysOverlap, centroid, len, filletCorners, circle, pointInPoly,
+  isConvex, cutBy, roundCorners, nearestIn,
 } from "./geom2.js";
+import { fromFaceFrame } from "../faceframe.js";
 import { insideView, dividedOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
 import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
-import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, sturdy, tabHandle, LIPS, tabWidths } from "./connectors.js";
+import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, slotRadii, sturdy, tabHandle, LIPS, tabWidths } from "./connectors.js";
 import { chamferOf } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -71,6 +73,17 @@ function valleyTrim(th, t, lift, long) {
 }
 
 /**
+ * Panels meet along their inside faces, so a seam cut square gapes on the
+ * outside. Sanding both edges to half the angle the panels turn through
+ * closes it.
+ */
+const bevelOf = (j) => (j.reflex ? 0 : Math.PI / 2 - (j.dihedralDeg * D2R) / 2);
+/** Flatter seams than this need no sanding, and past the other a disc sander's table doesn't tilt, in degrees. */
+const SAND_LEAST = 0.5, SAND_MOST = 45;
+/** Angles as they are marked and set, to half a degree. */
+const inHalves = (rad) => Math.round((2 * rad) / D2R) / 2;
+
+/**
  * Clip proportions by size, from the sheet thickness t: w is the tab that
  * goes through the slot, reach how far the arm runs past it, D the depth of
  * the clip's body behind the arms.
@@ -101,6 +114,9 @@ const CLIP_SIZES = Object.freeze({
  *   kerfMm?: number,
  *   gripMm?: number,  how far the teeth on a clip's tabs stand out; 0 for none
  *   tieHoleMm?: number,
+ *   edges?: 'square'|'sanded',  sanded: panels are cut larger by what sanding
+ *     their edges to the seam's angle takes off
+ *   cornerMm?: number,  how far sharp corners are eased; 0 leaves them
  *   labels?: boolean,
  *   openings?: { generator: object, borderFraction: number, filletMm: number } | null,
  * }} opts
@@ -142,6 +158,9 @@ function cutWith(extracted, opts, size) {
   const kerf = opts.kerfMm ?? 0;
   const tieD = opts.tieHoleMm ?? 4;
   const labels = opts.labels ?? true;
+  const corner = opts.cornerMm ?? 0;
+  // Fingers interlock square.
+  const sanded = opts.edges === "sanded" && opts.join !== "fingers";
   const place = opts.clipPlace ?? "middle";
   // Only for clips by choice: the clips fingers fall back to are few.
   const joined = place === "intersections" && opts.join === "clips";
@@ -178,9 +197,11 @@ function cutWith(extracted, opts, size) {
   const plans = joints.map((j) => {
     const th = j.dihedralDeg * D2R;
     const trim = j.reflex ? valleyTrim(th, t, opts.join !== "ties", long) : 0;
-    const L = j.lengthMm;
+    const L = j.lengthMm, bevel = bevelOf(j), deg = bevel / D2R;
+    // What sanding takes off the inside face, which the panel gets extra.
+    const grow = sanded && deg >= SAND_LEAST && deg <= SAND_MOST + 0.01 ? t * Math.tan(bevel) : 0;
     if (L < minJoinMm) {
-      return { joint: j, kind: "glue", th, trim, at: [] };
+      return { joint: j, kind: "glue", th, trim, bevel, grow, at: [] };
     }
     let kind = opts.join;
     if (kind === "fingers" && (j.reflex || Math.abs(1 / Math.tan(th)) > FINGER_PLAY_MAX)) {
@@ -188,7 +209,7 @@ function cutWith(extracted, opts, size) {
       fingerFallbacks++;
     }
     if (kind === "ties" && (j.dihedralDeg < 130 || j.dihedralDeg > 230)) hingingTies++;
-    const plan = { joint: j, kind, th, trim, at: [] };
+    const plan = { joint: j, kind, th, trim, bevel, grow, at: [] };
     if (kind === "ties") {
       const n = Math.max(1, Math.round(L / 45));
       plan.at = Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * L);
@@ -212,7 +233,7 @@ function cutWith(extracted, opts, size) {
   };
   // Clips next: where they go depends on their neighbours.
   const { crowded, loose, short, weak, connectors } = placeClips(plans, panels, {
-    joined, lip: LIPS[size], per: joined ? 1 : opts.clipsPerEdge ?? "auto", t, c, w, web, reach, D, tw, cornerAngles, onFewer: () => fewer++, crossesOpening,
+    joined, corner, lip: LIPS[size], per: joined ? 1 : opts.clipsPerEdge ?? "auto", t, c, w, web, reach, D, tw, cornerAngles, onFewer: () => fewer++, crossesOpening,
   });
   const planBySide = new Map();
   plans.forEach((p) => {
@@ -225,7 +246,11 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0, tab: commonestTab(connectors) };
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0, tab: commonestTab(connectors), corner,
+    // A printed tab's chamfers clear an eased corner of its slot; one cut
+    // from the sheet is square, and needs the slot square.
+    slotCorner: printed ? Math.min(corner, tabChamfer(tw, t)) : 0,
+  };
   const kinds = connectorKinds(connectors, classLetter).map((kind) => ({ ...kind, hangs: t >= 2 && overhangOf(kind.con, dims) > 60, ...connectorSolids(kind, { ...dims, teeth: toothProfile(long, dims.grip) }) }));
   const tabsOn = new Map();
   for (const kind of kinds) {
@@ -237,6 +262,8 @@ function cutWith(extracted, opts, size) {
       });
     }
   }
+  const sanding = sandingOf(plans, t, sanded), around = sanded ? panelsAround(panels, joints, 4 * t) : null;
+  const unmarked = new Map();
   const parts = [];
   const outlines = [];
   let filledPanels = 0, labelsSkipped = 0, marksSkipped = 0, thinPanels = 0, needBorder = 0, tooSmall = 0;
@@ -264,9 +291,12 @@ function cutWith(extracted, opts, size) {
       s.labelAt = f.labelAt;
     }
 
+    // The panel as it is once sanded, at its inside face, and as it's cut.
     let outline = tabs.length ? offsetEdges(M, d) : insetEdges(M, d);
+    const cutTo = sides.some((s) => s.plan?.grow) ? grownOutline(panel, sides, d, around, t) : null;
     const gone = outline.length < 3 || area(outline) <= 0;
-    outlines.push({ panel, outline: gone ? [] : view.flipPoly(outline) });
+    const inner = cutTo ? cutTo.map((q) => nearestIn(outline, q)) : outline;
+    outlines.push({ panel, outline: gone ? [] : view.flipPoly(inner), top: cutTo && view.flipPoly(cutTo) });
     if (gone) {
       thinPanels++;
       continue;
@@ -274,7 +304,7 @@ function cutWith(extracted, opts, size) {
     outline = spliceTabs(outline, sides, d, tabs);
 
     const tabsHere = tabsOn.get(panel.id) ?? [];
-    holes.push(...tabsHere.map((x) => view.flipPoly(x.slot)));
+    holes.push(...tabsHere.map((x) => ({ pts: view.flipPoly(x.slot), radii: slotRadii(x.shape, c / 2).reverse() })));
     footprints.push(...tabsHere.map((x) => offsetPolygon(view.flipPoly(x.pad), bridge)));
 
     let openings = [];
@@ -289,11 +319,15 @@ function cutWith(extracted, opts, size) {
     }
 
     if (labels) {
-      const numbers = [];
+      const numbers = [], letters = [], pads = tabsHere.map((x) => view.flipPoly(x.pad));
       for (const s of sides) {
         if (!s.plan) continue;
-        const text = String(s.plan.joint.id);
-        const placed = placeLabel(s, text, [...openings, ...tabsHere.map((x) => view.flipPoly(x.pad))]);
+        const text = String(s.plan.joint.id), clear = [...openings, ...pads];
+        // Which angle to sand, where they differ: after the number, or
+        // wherever there's room once everything else is on.
+        s.angle = sanding.marked && s.plan.grow ? `${inHalves(s.plan.bevel)}°` : null;
+        const both = s.angle && placeLabel(s, `${text} ${s.angle}`, clear), placed = both || placeLabel(s, text, clear);
+        if (both) s.angle = null;
         if (placed) {
           marks.push(...placed);
           numbers.push(convexHull(placed.flat()));
@@ -301,8 +335,19 @@ function cutWith(extracted, opts, size) {
       }
       for (const x of tabsHere) {
         const mark = connectorMark(x, view, outline, [...openings, ...numbers, ...tabsHere.filter((y) => y !== x).map((y) => view.flipPoly(y.pad))]);
-        if (mark) marks.push(...mark);
-        else marksSkipped++;
+        if (mark) {
+          marks.push(...mark);
+          letters.push(convexHull(mark.flat()));
+        } else marksSkipped++;
+      }
+      // One of an edge's two panels is enough: the other has the same number.
+      for (const s of sides) {
+        if (!s.angle) continue;
+        const clear = [...openings, ...pads], taken = [...numbers, ...letters].map((q) => offsetPolygon(q, 0.6));
+        // In line with the numbers, or in a row of its own behind them.
+        const placed = placeLabel(s, s.angle, clear, taken) ?? placeLabel(s, s.angle, clear, taken, 5);
+        if (placed) marks.push(...placed);
+        else unmarked.set(s.plan, (unmarked.get(s.plan) ?? 0) + 1);
       }
       if (!openings.length) {
         const id = panelIdLabel(`P${panel.id + 1}`, outline, sides);
@@ -310,16 +355,22 @@ function cutWith(extracted, opts, size) {
       }
     }
 
+    // Eased after the kerf is allowed for: a corner tighter than that would
+    // turn inside out.
+    const edge = roundCorners(offsetPolygon(cutTo ?? outline, kerf / 2), corner && corner + kerf / 2);
     parts.push({
       name: `P${panel.id + 1}`,
       kind: "panel",
       panel: panel.id,
       filled: Boolean(opts.openings) && !openings.length,
       paths: [
-        { layer: "cut", closed: true, pts: offsetPolygon(outline, kerf / 2) },
-        ...[...holes, ...openings].map((h) => ({ layer: "cut", closed: true, pts: offsetPolygon(h, -kerf / 2) })),
+        { layer: "cut", closed: true, pts: edge },
+        ...holes.map(({ pts, radii }) => ({ layer: "cut", closed: true, pts: easedHole(pts, radii, kerf) })),
+        ...openings.map((h) => ({ layer: "cut", closed: true, pts: roundCorners(offsetPolygon(h, -kerf / 2), Math.max(0, corner - kerf / 2)) })),
         ...marks.map((pts) => ({ layer: "mark", closed: false, pts })),
       ],
+      // Where the cut edge ends up on the inside face, for the 3D view.
+      ...(cutTo && { sanded: edge.map((q) => nearestIn(outline, q)) }),
     });
   }
 
@@ -357,6 +408,9 @@ function cutWith(extracted, opts, size) {
   if (joined && t < 1) warnings.push("Tabs through a sheet this thin are too short to hold by themselves: add glue, or use Fold");
   if (crowded) warnings.push(`${crowded} edges have no room for a clip clear of its neighbours: glue them, or try ${roomier}`);
   if (fewer) warnings.push(`${fewer} edges have room for fewer clips than asked`);
+  if (sanded && sanding.steep) warnings.push(`${sanding.steep} edges would need sanding past ${SAND_MOST}°, further than a disc sander tilts: they are cut square`);
+  const noAngle = [...unmarked.values()].filter((n) => n > 1).length;
+  if (noAngle) warnings.push(`${noAngle} edges have no room to mark their sanding angle: a wider Border or a larger shape makes some`);
   if (labelsSkipped) warnings.push(`${labelsSkipped} edge labels didn't fit on their panels`);
   // Only a shape with valleys can have panels in each other's way.
   if (joints.some((j) => j.reflex)) {
@@ -394,10 +448,84 @@ function cutWith(extracted, opts, size) {
       filledPanels,
       smallestSideMm: smallestSide,
       minBorderFraction: needBorder,
+      sanding,
       dihedralDeg: [Math.min(...joints.map((j) => j.dihedralDeg)), Math.max(...joints.map((j) => j.dihedralDeg))],
     },
   };
 }
+
+/**
+ * What the seams take to close: the angles to sand, from square, what that
+ * takes off an edge, and how wide they gape if left square, each from least
+ * to most. `steep`: edges past what a sander tilts to; `marked`: the angles
+ * differ, or some edges stay square, so each needs its own on the panel.
+ */
+function sandingOf(plans, t, on) {
+  const open = plans.filter((p) => p.bevel / D2R >= SAND_LEAST), fit = open.filter((p) => p.bevel / D2R <= SAND_MOST + 0.01);
+  const span = (list, f) => (list.length ? [Math.min(...list.map(f)), Math.max(...list.map(f))] : null);
+  const angles = [...new Set(fit.map((p) => inHalves(p.bevel)))].sort((x, y) => x - y);
+  return {
+    on, angles, steep: open.length - fit.length, marked: on && (angles.length > 1 || (angles.length > 0 && fit.length < plans.length)),
+    addMm: span(fit, (p) => t * Math.tan(p.bevel)), gapMm: span(open, (p) => 2 * t * Math.sin(p.bevel)),
+  };
+}
+
+/**
+ * The panels round each vertex, and whether it's free of valleys. Vertices
+ * an edge as short as `near` apart count as one: panels that only just miss
+ * each other there meet once they are cut larger.
+ */
+function panelsAround(panels, joints, near) {
+  const to = new Map(), root = (v) => (to.has(v) ? root(to.get(v)) : v);
+  for (const { v0, v1, lengthMm } of joints) if (lengthMm < near && root(v0) !== root(v1)) to.set(root(v0), root(v1));
+  const at = new Map(), of = (v) => at.get(root(v)) ?? at.set(root(v), { convex: true, panels: new Set() }).get(root(v));
+  for (const panel of panels) for (const v of panel.ring) of(v).panels.add(panel);
+  for (const j of joints) if (j.reflex) for (const v of [j.v0, j.v1]) of(v).convex = false;
+  return of;
+}
+
+/**
+ * A panel's outline with what sanding will take off, seen from inside: each
+ * side moves out to where the seam's plane meets the outside face. Where
+ * more than three panels meet, one across the vertex can come closer than
+ * the two beside it, and cuts the corner. By a valley, or where the seam
+ * runs on past the vertex, what lies behind it belongs to others: there a
+ * sharp corner goes no further along.
+ */
+function grownOutline(panel, sides, d, around, t) {
+  const out = sides.map((s, k) => d[k] - (s.plan?.grow ?? 0)), M = sides.map((s) => s.p0);
+  if (!isConvex(M)) return offsetEdges(M, out);
+  const b = bbox(M), far = 50 * t;
+  let left = [[b.minX - far, b.minY - far], [b.maxX + far, b.minY - far], [b.maxX + far, b.maxY + far], [b.minX - far, b.maxY + far]];
+  for (const [k, s] of sides.entries()) left = cutBy(left, add(s.p0, mul(s.m, out[k])), s.m);
+  // Into the view from inside, where x runs the other way.
+  const cut = (p, m) => { left = cutBy(left, [-p[0], p[1]], [-m[0], m[1]]); };
+  const f = panel.frame, P = panel.outline, dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const inLine = (x) => dot3(x.frame.normal, f.normal) > Math.cos(2 * SAND_LEAST * D2R);
+  const beside = (x) => x.ring.filter((v) => panel.ring.includes(v)).length > 1;
+  for (const [k, v] of panel.ring.entries()) {
+    const { convex, panels } = around(v), corner = P[k];
+    if (panels.size < 4) continue;
+    const others = [...panels].filter((x) => x !== panel);
+    if (!convex || others.some((x) => inLine(x) && !beside(x))) {
+      const ends = [P[(k - 1 + P.length) % P.length], P[(k + 1) % P.length]].map((q) => unit(sub(q, corner)));
+      if (dot(...ends) > 0) for (const end of ends) cut(corner, end);
+      continue;
+    }
+    const here = fromFaceFrame(f, ...corner);
+    for (const { frame } of others.filter((x) => !inLine(x))) {
+      const n = frame.normal, slope = [-dot3(n, f.u), -dot3(n, f.w)], l2 = dot(slope, slope);
+      // This panel's outside face stays under the other's.
+      const under = dot3(n, fromFaceFrame(frame, 0, 0)) - dot3(n, here);
+      cut(sub(corner, mul(slope, (under + t * (1 - dot3(n, f.normal))) / l2)), slope);
+    }
+  }
+  return left.filter((p, i) => len(sub(p, left[(i + 1) % left.length])) > 0.01);
+}
+
+/** A hole as cut: the beam widens it, so it's drawn that much smaller. */
+const easedHole = (pts, radii, kerf) =>
+  roundCorners(offsetPolygon(pts, -kerf / 2), radii ? pts.map((_, i) => Math.max(0, (radii[i] ?? 0) - kerf / 2)) : 0);
 
 /** The outline most of the connectors' tabs have, for the fit strip to try; null without connectors. */
 function commonestTab(connectors) {
@@ -448,7 +576,7 @@ const LONG_EDGE = 100;
  *   that got one; short: vertices without a whole connector; weak: panels
  *   held in one place or none
  */
-function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, tw, cornerAngles, onFewer, crossesOpening }) {
+function placeClips(plans, panels, { joined, corner, lip, per, t, c, w, web, reach, D, tw, cornerAngles, onFewer, crossesOpening }) {
   const along = tw + c;
   // Panel sides of a joint: pos(at) counts from the side's own start.
   const sidesOf = (j) => [
@@ -518,7 +646,7 @@ function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, t
       // Leave out the tabs that don't fit, and see what's left.
       let con = null, corners = all;
       for (;;) {
-        con = connectorAt(v, corners, { w, tw, c, web, lip, wide }, all);
+        con = connectorAt(v, corners, { w, tw, c, web, lip, wide, corner }, all);
         if (!con) break;
         const good = new Set(con.arms.filter(fitsIn).map((x) => x.panel));
         if (good.size === corners.length) break;
@@ -607,7 +735,7 @@ const inSpan = (s, q) => { const a = alongOf(s, q); return a > 0 && a < s.L; };
  * depth of whatever sits on or in the panel there) and occupied along-edge
  * intervals for one panel side.
  */
-function sideFeatures(s, { t, c, w, web, reach, tw, tieD }) {
+function sideFeatures(s, { t, c, w, web, reach, tw, tieD, slotCorner }) {
   const out = { offset: 0, holes: [], tabs: [], depth: 0, reach: 0, footprints: [], busy: [], labelAt: 1 };
   if (!s.plan) return out;
   const p = s.plan, { p0, p1 } = s;
@@ -620,7 +748,7 @@ function sideFeatures(s, { t, c, w, web, reach, tw, tieD }) {
     const hc = p.trim + web, arm = hc + w + reach;
     // `at` runs from v0 to v1. Seen from inside, panel A's side runs back.
     for (const a of s.role === "a" ? p.at.map((x) => s.L - x) : p.at) {
-      out.holes.push(edgeRect(p0, p1, a - (tw + c) / 2, a + (tw + c) / 2, hc, hc + w + END_PLAY));
+      out.holes.push({ pts: edgeRect(p0, p1, a - (tw + c) / 2, a + (tw + c) / 2, hc, hc + w + END_PLAY), radii: Array(4).fill(slotCorner) });
       // The clip's arm lies on the panel's inside face out to `arm`.
       out.footprints.push([a - (tw + c) / 2, a + (tw + c) / 2, arm]);
       out.busy.push([a - web - 3, a + web + 3]);
@@ -630,7 +758,7 @@ function sideFeatures(s, { t, c, w, web, reach, tw, tieD }) {
   } else if (p.kind === "ties") {
     const h = p.trim + web + tieD / 2;
     for (const a of p.at) {
-      out.holes.push(circle(add(add(p0, mul(s.u, a)), mul(s.m, h)), tieD / 2, 24));
+      out.holes.push({ pts: circle(add(add(p0, mul(s.u, a)), mul(s.m, h)), tieD / 2, 24) });
       out.footprints.push([a - tieD, a + tieD, h + tieD]);
       out.busy.push([a - tieD, a + tieD]);
     }
@@ -668,10 +796,11 @@ function spliceTabs(outline, sides, d, tabs) {
 /**
  * Engrave the joint number beside a side, away from its slots and clear of
  * openings; tries a few heights and positions, null when nothing fits.
+ * `marks`: others to stay clear of; `behind`: that much further from the edge.
  */
-function placeLabel(s, text, openings) {
+function placeLabel(s, text, openings, marks = [], behind = 0) {
   for (const h of [4, 3, 2.5]) {
-    const wd = textWidth(text, h), depth = s.labelAt + h / 2;
+    const wd = textWidth(text, h), depth = s.labelAt + behind + h / 2;
     for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
       const a = f * s.L;
       if (a - wd / 2 < depth || a + wd / 2 > s.L - depth) continue;
@@ -679,6 +808,7 @@ function placeLabel(s, text, openings) {
       const box = [[a - wd / 2, depth - h / 2], [a + wd / 2, depth - h / 2], [a + wd / 2, depth + h / 2], [a - wd / 2, depth + h / 2]]
         .map(([x, y]) => add(add(s.p0, mul(s.u, x)), mul(s.m, y)));
       if (openings.some((o) => box.some((q) => pointInPoly(q, o)) || o.some((q) => pointInPoly(q, box)))) continue;
+      if (marks.some((o) => polysOverlap(o, box))) continue;
       return strokeText(text, h, add(add(s.p0, mul(s.u, a)), mul(s.m, depth)), s.u, s.m);
     }
   }
@@ -731,7 +861,7 @@ function panelIdLabel(text, outline, sides) {
  * panels' inner surfaces leave the edge point O at the dihedral θ, the clip
  * sits on the inside and sends one tab through each panel's slot.
  */
-function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed }) {
+function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed, corner }) {
   const a = plan.th;
   const dA = [-1, 0], nA = [0, 1], dB = [-Math.cos(a), -Math.sin(a)], nB = [Math.sin(a), -Math.cos(a)];
   const bisIn = [Math.cos(Math.PI + a / 2), Math.sin(Math.PI + a / 2)];
@@ -751,8 +881,15 @@ function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, g
   poly = filletCorners(poly, poly.map((_, i) => (i === 11 || i === 13 ? D : i === 12 ? D / 3 : 0)));
   if (area(poly) < 0) poly = poly.reverse();
   const teeth = [[A, dA, nA], [B, dB, nB]].flatMap(([on, d, n]) => tabTeeth(on(hc), on(hc + w), d, n, long, grip));
-  if (!printed) poly = withTeeth(poly, teeth);
-  const paths = [{ layer: "cut", closed: true, pts: offsetPolygon(poly, kerf / 2) }];
+  let cut = poly;
+  if (!printed) {
+    // Its tabs' tips are eased; everything that bears on a panel stays square.
+    const tips = [hc, hc + w].flatMap((x) => [add(A(x), mul(nA, long)), add(B(x), mul(nB, long))]);
+    poly = withTeeth(poly, teeth);
+    cut = offsetPolygon(poly, kerf / 2);
+    if (corner) cut = roundCorners(cut, poly.map((p) => (tips.some((q) => len(sub(p, q)) < 1e-9) ? corner + kerf / 2 : 0)));
+  }
+  const paths = [{ layer: "cut", closed: true, pts: cut }];
   if (labels) {
     const at = mul(bisIn, (0.5 * D) / Math.sin(a / 2));
     for (const pts of strokeText(letter, Math.min(3, 0.4 * D), at, [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });
@@ -848,14 +985,14 @@ export function connectorGauges({ tab, long, tw }) {
  * wears with every try. Gauges cut from the sheet lie beside the key.
  * With `tab`, a connector's, the slots are its outline let out all round.
  */
-export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true, gauges = null, tab = null }) {
+export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true, gauges = null, tab = null, cornerMm = 0, slotCornerMm = 0 }) {
   // Lying across the strip, its high side down.
   const outlineAt = (dlt) => tab.ring(-dlt / 2).map(([x, y]) => [-y, x]);
   const w = tab ? tab.deep : gauges ? slotLongMm : Math.max(2 * t, 5, slotLongMm), pitch = Math.max(12, w + 7, (tab ? tab.wide : slotMm) + 7);
   const deltas = [-0.2, -0.1, 0, 0.1, 0.2];
   const rows = gauges ? GRIPS.length : 1, step = w + 4;
   const W = pitch * (deltas.length + 1) + 6, H = 4 + rows * step + 10;
-  const paths = [{ layer: "cut", closed: true, pts: offsetPolygon([[0, 0], [W, 0], [W, H], [0, H]], kerfMm / 2) }];
+  const paths = [{ layer: "cut", closed: true, pts: roundCorners(offsetPolygon([[0, 0], [W, 0], [W, H], [0, H]], kerfMm / 2), cornerMm) }];
   deltas.forEach((dlt, i) => {
     const x = 6 + pitch * (i + 0.5), sw = slotMm + dlt;
     for (let r = 0; r < rows; r++) {
@@ -863,7 +1000,7 @@ export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, s
       const slot = tab
         ? outlineAt(dlt).map((q) => add(q, [x, y - bbox(outlineAt(0)).minY]))
         : [[x - sw / 2, y], [x + sw / 2, y], [x + sw / 2, y + w], [x - sw / 2, y + w]];
-      paths.push({ layer: "cut", closed: true, pts: offsetPolygon(slot, -kerfMm / 2) });
+      paths.push({ layer: "cut", closed: true, pts: easedHole(slot, tab ? slotRadii(tab, dlt / 2) : slot.map(() => slotCornerMm), kerfMm) });
     }
     const lab = dlt === 0 ? "0" : `${dlt > 0 ? "+" : "-"}${Math.round(Math.abs(dlt) * 10)}`;
     for (const pts of strokeText(lab, 3.5, [x, (rows - 1) * step + 4 + w + 6], [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });

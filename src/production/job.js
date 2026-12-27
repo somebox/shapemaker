@@ -54,6 +54,10 @@ export const JOB_DEFS = Object.freeze({
       ["ties", "Ties", "Pairs of holes along each edge for zip ties or wire"],
       ["fingers", "Fingers", "Finger joints: the two edges interlock, flush, glued; near-90° edges only, others get clips"],
     ], { group: "main" }),
+    choice("edges", "Edges", "square", [
+      ["square", "Square", "As cut: seams stay open on the outside"],
+      ["sanded", "Sanded", "Panels are cut larger, to sand their edges to the angle that closes the seams"],
+    ], { group: "main", when: (m) => m.join !== "fingers", wide: true }),
     choice("clipSize", "Size", "auto", [
       ["auto", "Auto", "The largest clip whose arms stay clear of the openings"],
       ["small", "S"], ["medium", "M"], ["large", "L"],
@@ -78,6 +82,8 @@ export const JOB_DEFS = Object.freeze({
       ...GRIPS.map(([name, mm]) => [mm, name, `Teeth ${mm} mm high: the tab slides in and resists coming out`]),
     ], { group: "clips", when: hasClips }),
     range("kerfMm", "Kerf", 0, 0.4, 0.01, "mm", 0, { group: "advanced" }),
+    // Square slots grip their offcuts, and sharp corners tear.
+    range("cornerMm", "Ease corners", 0, 2, 0.1, "mm", 0.5, { group: "advanced" }),
     // Tenths of a millimetre, as the fit strip's slots are labelled.
     choice("clearanceMm", "Fit", 0.1, [
       [-0.2, "−2", "The slot marked −2 on the fit strip"],

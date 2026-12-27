@@ -85,7 +85,7 @@ and a cut into two halves, exported as two STLs.
 | Shape: distort | Jitter (amount, direction, seed), dual, truncate, spike, smooth |
 | Openings | Open or closed faces, polygon or ellipse outline, border, fillet, subdivide (radial or grid split) |
 | Build: Print | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
-| Build: Cut | Sheet thickness, join (clips, ties, fingers), board, labels; clips: size, place (middle, or intersections: one printed connector where edges meet), and in the middle per edge and made by (laser or print); width for printed ones, and grip (teeth on the tabs); advanced: kerf, fit, print bed |
+| Build: Cut | Sheet thickness, join (clips, ties, fingers), edges (square, or larger to sand to the angle shown), board, labels; clips: size, place (middle, or intersections: one printed connector where edges meet), and in the middle per edge and made by (laser or print); width for printed ones, and grip (teeth on the tabs); advanced: ease corners, kerf, fit, print bed |
 | Build: Fold | Join (tape, flaps, sew, with seam allowance and holes), fold lines (score, perforate, mark), board, labels, the face the first net centres on |
 | Files | Every file the design makes, Download all, geometry detail, warnings, Save, Open, Share |
 

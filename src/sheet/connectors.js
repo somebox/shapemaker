@@ -24,7 +24,7 @@
  */
 
 import { fromFaceFrame } from "../faceframe.js";
-import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly } from "./geom2.js";
+import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly, cornerRadii, roundCorners } from "./geom2.js";
 import { hullBody } from "./bodies.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -56,6 +56,8 @@ const FIT_ROOM = 0.05;
  * tab only `tw` deep they would leave too little depth.
  */
 export const tabWidths = (tw) => [...new Set([...[1.8, 1.2].map((x) => Math.max(1, Math.min(x, tw / 2))), 0])];
+/** Of a tab's width, the most its corners are eased by. */
+const EASE = 0.15;
 /** A corner tab's tip is no narrower than TIP, and its ends stand square for END, mm. */
 const TIP = 1.6, END = 0.6;
 /** A corner's side closer than this to the way down the slope, or to level (as cosines), can't be a flank. */
@@ -95,9 +97,13 @@ function axisOf(normals) {
  * middle. `ring(inset, back)` is the outline drawn in by `inset` (out when
  * negative), its low side by `back` more: always as many points,
  * counter-clockwise from the high side, the first and last being its ends.
- * `flanks` are the ring's edges that take teeth.
- * @typedef {{ ring: (inset?: number, back?: number) => number[][], flanks: number[], deep: number, wide: number }} TabShape
+ * `flanks` are the ring's edges that take teeth, `radii` how far its corners
+ * are eased.
+ * @typedef {{ ring: (inset?: number, back?: number) => number[][], flanks: number[], deep: number, wide: number, radii?: number[] }} TabShape
  */
+
+/** The corners of a slot for this tab: eased as the tab's are, about the same centres. `grow`: how far the slot stands clear of it. */
+export const slotRadii = (shape, grow) => (shape.radii ?? shape.ring().map(() => 0)).map((r) => (r > 0 ? Math.max(0, r + grow) : 0));
 
 /** A plain tab, tw down the slope and w across it. @returns {TabShape} */
 function plainTab(w, tw) {
@@ -155,9 +161,10 @@ function cornerTab(sides, w, tw, wide) {
  * @param {{ panel: object, k: number, trims: number[] }[]} corners  panel,
  *   its corner's index, and how far the two sides there (before the corner,
  *   after it) are cut back
- * @param {{ w: number, tw: number, c: number, web: number, lip: number, wide: number }} d
+ * @param {{ w: number, tw: number, c: number, web: number, lip: number, wide: number, corner?: number }} d
  *   w × tw: what a tab has to hold with; c: how much wider its slot is;
- *   wide: one of tabWidths
+ *   wide: one of tabWidths; corner: how far to ease a tab's corners, mm,
+ *   less on a narrow tab, whose flanks need their length for teeth
  * @param {object[]} [around]  every corner at the vertex, with those left out
  */
 export function connectorAt(vertex, corners, d, around = corners) {
@@ -188,6 +195,7 @@ export function connectorAt(vertex, corners, d, around = corners) {
     const fitted = d.wide > 0 && cornerTab(sides.map(([m, trim]) => ({ a: dot(m, g), b: dot(m, h), e: Math.max(trim + d.web + FIT_ROOM, EDGE_GAP + d.lip) })),
       d.w, d.tw, d.w * (lean > LEAN_MAX ? 1 : d.wide));
     const shape = fitted ? fitted.shape : plainTab(d.w, d.tw);
+    if (d.corner > 0) shape.radii = cornerRadii(shape.ring(), Math.min(d.corner, EASE * d.tw));
     let off = fitted && on([fitted.x, fitted.y]);
     if (!off) {
       const past = (ring, m) => Math.max(...ring.map((q) => -dot(on(q), m)));
@@ -352,7 +360,7 @@ export function connectorSolids({ con, letter, even }, { long, tw, teeth }) {
     const top = l0 ? [l0, ...a.top, l1] : a.top;
     add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, n, n + 1], a.top.map((_, i) => i + 1)]));
     const place = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
-    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope: undercut(a.lean, a.shape.deep, long) }));
+    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope: undercut(a, long) }));
   }
   for (const { strip, top } of linksOf(con)) add_.push(loft([ringAt(strip, RIM), top]));
   return { solids: add_, cuts: letterCuts(con, letter, even) };
@@ -434,11 +442,14 @@ function roofOver(con, a, b, zp, zq) {
 }
 
 /** How fast the underside of a steep tab, `deep` down the slope, is cut back, so it prints on its own; less where too little tab would be left. */
-const undercut = (lean, deep, t) => (lean > LEAN_MAX ? Math.min(Math.tan(lean - LEAN_MAX), Math.max(0, deep - Math.max(1.2, 0.4 * deep)) / t) : 0);
+function undercut({ lean, shape: { deep } }, t) {
+  const over = lean - LEAN_MAX;
+  return over > 0 ? Math.min(Math.tan(over), Math.max(0, deep - Math.max(1.2, 0.4 * deep)) / t) : 0;
+}
 
 /** How far the connector's tabs hang over, at worst, in degrees from upright. */
 export const overhangOf = (con, { long }) =>
-  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a.lean, a.shape.deep, long)))) * 180) / Math.PI;
+  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a, long)))) * 180) / Math.PI;
 
 /**
  * A tab, sunk into its foot, with teeth on its flanks. The teeth bite over
@@ -450,12 +461,14 @@ export const overhangOf = (con, { long }) =>
  */
 function tabSolids(shape, place, { t, tw, teeth, slope = 0 }) {
   const lead = Math.min(0.5, 0.3 * t), nip = 0.3;
-  const ring = (z, inset) => shape.ring(inset, slope * Math.max(0, z)).map(([x, y]) => place(x, y, z));
+  const { radii } = shape, eased = (ring) => (radii ? roundCorners(ring, radii) : ring);
+  const ring = (z, inset) => eased(shape.ring(inset, slope * Math.max(0, z))).map(([x, y]) => place(x, y, z));
   const out = [loft([ring(-0.8, 0), ring(0, 0), ring(t - lead, 0), ring(t, nip)])];
   const tip = shape.ring(0, slope * t);
   for (const i of teeth.length ? shape.flanks : []) {
     const p = tip[i], q = tip[(i + 1) % tip.length], u = unit(sub(q, p)), o = [u[1], -u[0]];
-    const mid = mul(add(p, q), 0.5), half = Math.min(len(sub(q, p)), tw) / 2 - nip;
+    // Clear of the eased corners.
+    const mid = mul(add(p, q), 0.5), half = Math.min(len(sub(q, p)), tw) / 2 - Math.max(nip, ...(radii ?? []));
     if (half < 0.3) continue;
     for (let k = 0; k < teeth.length; k += 2) {
       const [y0] = teeth[k], [y1, high] = teeth[k + 1], y2 = teeth[k + 2]?.[0] ?? t;

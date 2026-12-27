@@ -14,7 +14,7 @@ import { boardSvg } from "../src/sheet/index.js";
 import { area, pointInPoly } from "../src/sheet/geom2.js";
 import {
   JOB_DEFS, PROCESSES, normalizeJob, serializeJob, settingApplies, produce, finishProduction, runJob,
-  listArtifacts, pinnedArtifacts, sheetViews, summarize, headline, exportNotes, designStem, sheetOptions, assemblyOf, validSetting,
+  listArtifacts, pinnedArtifacts, sheetViews, summarize, headline, exportNotes, designStem, sheetOptions, assemblyOf, validSetting, settingNote,
 } from "../src/production/index.js";
 import { restoreSessionFromPopstate, sessionHistoryPayload } from "../src/session.js";
 import { boundingSphere } from "../scripts/lib/render3d.mjs";
@@ -385,6 +385,21 @@ describe("produce", () => {
     assert.equal(await finishProduction(done), done);
   });
 
+  it("says what sanding the edges comes to, before and after it's chosen", () => {
+    const shape = compileShape({ base: "rhombictriaconta", circumdiameterMm: 135, ...closed });
+    const at = (cut) => produce(shape, { process: "cut", cut: { sheetMm: 2, ...cut } });
+    assert.equal(settingNote(at({}), "edges"), "Seams open 1.2 mm on the outside. Sanded 18° from square, they close.");
+    const sanded = at({ edges: "sanded" });
+    assert.match(settingNote(sanded, "edges"), /^Sand 18° from square\. Panels are 0\.6 mm larger on each side/);
+    assert.ok(summarize(sanded).some((line) => /^sand +18° from square/.test(line)));
+    assert.equal(summarize(at({})).some((line) => /^sand/.test(line)), false);
+    assert.ok(exportNotes(sanded).some((n) => /^Sand the panels' edges 18°/.test(n)));
+    assert.equal(settingNote(at({}), "sheetMm"), "");
+    assert.equal(settingNote(produce(shape, { process: "fold" }), "edges"), "");
+    const many = produce(compileShape({ base: "icosidodeca", dual: true, truncate: 25, circumdiameterMm: 260, ...closed }), { process: "cut", cut: { edges: "sanded" } });
+    assert.match(settingNote(many, "edges"), /^Sand [\d.]+–[\d.]+° from square, as marked by each edge\./);
+  });
+
   it("keeps clips for the edges fingers can't take", () => {
     const prod = produce(compileShape({ base: "icosahedron", circumdiameterMm: 200, ...closed }), { process: "cut", cut: { join: "fingers", clipPlace: "intersections" } });
     assert.equal(prod.sheet.stats.connectors, 0);
@@ -448,10 +463,14 @@ describe("artifacts", () => {
     const { w, c, tw } = prod.sheet.dims;
     const strip = prod.sheet.parts.find((p) => p.kind === "coupon");
     const { ring } = prod.sheet.dims.tab, n = ring().length;
-    const slots = strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === n).slice(n === 4 ? 1 : 0).map((p) => p.pts);
+    // Between the strip's outline and its round hole; the key would come after.
+    const slots = strip.paths.filter((p) => p.closed && p.layer === "cut").slice(1, -1).map((p) => p.pts);
     assert.equal(slots.length, 5, "five slots, no key");
     assert.ok(Math.abs(area(ring()) - w * tw) < 1e-6);
-    assert.ok(slots.some((s) => Math.abs(area(s) - area(ring(-c / 2))) < 1e-6), "one is the slot the panels have");
+    // Eased corners take a little off the outline's area, never as much as 1 %.
+    const off = slots.map((s) => 1 - area(s) / area(ring(-c / 2)));
+    assert.ok(off.some((x) => x > 0 && x < 0.01), `one is the slot the panels have: ${off}`);
+    assert.ok(slots.every((s) => s.length > n), "its corners are eased");
     for (const [i, s] of slots.slice(1).entries()) assert.ok(area(s) > area(slots[i]), "each wider than the last");
     assert.match(exportNotes(prod)[0], /connector's tab/);
     assert.match(listArtifacts(prod)[0].detail, /printed tab/);
@@ -472,7 +491,8 @@ describe("artifacts", () => {
   it("keeps the key for sheet clips", () => {
     const prod = produce(compileShape(dodeca), { process: "cut" });
     const strip = prod.sheet.parts.find((p) => p.kind === "coupon");
-    assert.equal(strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === 4).length, 7);
+    // Slots for tabs cut square stay square; the strip's own corners are eased.
+    assert.equal(strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === 4).length, 6);
     assert.match(exportNotes(prod)[0], /push the key/);
   });
 
@@ -604,7 +624,7 @@ describe("examples", () => {
         sha.update(a.name).update(typeof data === "string" ? data : Buffer.from(data));
       }
     }
-    assert.equal(sha.digest("hex").slice(0, 16), "d8493c743a8cce08");
+    assert.equal(sha.digest("hex").slice(0, 16), "c1f03078c4e25636");
   });
 
   it("felt examples have no whip stitches", async () => {
