@@ -5,7 +5,7 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels, dividedOpenings, panelOpenings } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, bbox, insetEdges, offsetPolygon, centroid, convexHull, convexOverlap, pointInPoly, roundCorners } from "../src/sheet/geom2.js";
+import { area, apply, bbox, insetEdges, offsetPolygon, centroid, convexHull, convexOverlap, nearestOn, pointInPoly, polysOverlap, roundCorners } from "../src/sheet/geom2.js";
 import { plateMesh, buildConnectors, PRINT_BEDS } from "../src/sheet/printclips.js";
 import { spruesFor } from "../src/sheet/sprues.js";
 import { fromFaceFrame } from "../src/faceframe.js";
@@ -417,6 +417,52 @@ describe("sheet cut mode", () => {
     const tight = cut({ base: "rhombicenneaconta", circumdiameterMm: 150 }, { join: "clips", clipSize: "small" });
     assert.ok(tight.stats.glued > 0);
     assert.match(tight.warnings.join(" "), /no room for a clip clear of its neighbours: glue them/);
+  });
+
+  it("keeps tie holes in the wood, clear of each other and in line across each edge", () => {
+    const dist = (p, q) => Math.hypot(...p.map((x, i) => x - q[i]));
+    for (const [state, opts, ties, glued] of [
+      // Sharp corners, where ties at even places put holes past the outline.
+      [{ base: "random", seed: 1, points: 10, circumdiameterMm: 260 }, {}, 74, 0],
+      [{ base: "random", seed: 2, points: 30, circumdiameterMm: 135 }, {}, 72, 24],
+      // Cut to be sanded, a corner here is cut back into the panel.
+      [{ base: "random", seed: 3, points: 30, circumdiameterMm: 260 }, { edges: "sanded" }],
+      // Inside the outline, but holes of neighbouring edges ran together.
+      [{ base: "icosahedron", spike: 0.5628, circumdiameterMm: 220 }, {}, 210, 0],
+      // Room everywhere: ties stay evenly spread.
+      [{ base: "octahedron", circumdiameterMm: 150 }, {}, 24, 0],
+      [{ base: "tetrahedron", circumdiameterMm: 150 }, {}, 18, 0],
+    ]) {
+      const res = cut(state, { join: "ties", ...opts }), { panels, joints } = res.extracted, { web, tieD } = res.dims;
+      const what = JSON.stringify(state), centers = [];
+      const cuts = res.parts.map((part) => [part, ...part.paths.filter((p) => p.layer === "cut").map((p) => p.pts)]);
+      const past = cuts.filter(([, outline, ...holes]) => holes.flat().some((q) => !pointInPoly(q, outline)));
+      assert.deepEqual(past.map(([part]) => part.name), [], `${what}: holes past the outline`);
+      for (const [part, outline, ...holes] of cuts) {
+        const mids = centers[part.panel] = holes.map(centroid);
+        for (const { pts } of part.paths.filter((p) => p.layer === "mark")) {
+          assert.ok(!holes.some((h) => polysOverlap(pts, h)), `${what}: ${part.name} has a number across a hole`);
+        }
+        mids.forEach((m, i) => {
+          assert.ok(dist(m, nearestOn(outline, m)) > tieD / 2 + web - 1e-3, `${what}: ${part.name} has too little wood by a hole`);
+          for (const o of mids.slice(i + 1)) assert.ok(dist(m, o) > tieD + web - 1e-3, `${what}: ${part.name} has holes too close together`);
+        });
+      }
+      // Both panels of an edge have a hole where each of its ties goes.
+      const { positions } = skeletonOf(state), at3 = (v) => [...positions.slice(3 * v, 3 * v + 3)];
+      for (const { joint, kind, at, trim } of res.joins) {
+        assert.equal(kind, at.length ? "ties" : "glue");
+        const p0 = at3(joint.v0), e = at3(joint.v1).map((x, i) => (x - p0[i]) / joint.lengthMm);
+        for (const x of at) for (const id of [joint.a, joint.b]) {
+          const on = p0.map((c, i) => c + e[i] * x);
+          const near = centers[id].map(([mx, my]) => dist(fromFaceFrame(panels[id].frame, -mx, my), on));
+          assert.ok(near.some((d) => Math.abs(d - (trim + web + tieD / 2)) < 1e-3), `${what}: P${id + 1} has no hole at ${x} on edge ${joint.id}`);
+        }
+      }
+      if (ties !== undefined) assert.deepEqual([res.stats.ties, res.stats.glued], [ties, glued], what);
+      const crowded = res.stats.glued - joints.filter((j) => j.lengthMm < 18).length;
+      if (crowded) assert.ok(res.warnings.some((w) => w.startsWith(`${crowded} edges have no room for a tie`)), what);
+    }
   });
 
   it("lets a short side vanish rather than turn a panel inside out", () => {

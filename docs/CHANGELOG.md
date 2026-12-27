@@ -80,6 +80,10 @@ onward every release gets a full entry here, and breaking changes to the
 - Clips no longer run into each other or into a neighbouring panel at sharp
   or dimpled vertices. They move along the edge, or there are fewer; an edge
   with no room for one is glued, and the status line says so.
+- Zip-tie holes no longer run past a panel's edge near a sharp corner, or into
+  the next edge's holes. A tie moves along its edge to where both its holes
+  have wood all round, or there are fewer; an edge with no room for one is
+  glued, and the status line counts it. Edge numbers keep clear of the holes.
 - Small printed clips lost the square shoulder beside some of their tabs, on
   most shapes in 3 mm sheet, and wouldn't have sat flat against the panel.
 

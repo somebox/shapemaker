@@ -268,8 +268,10 @@ export function roundCorners(poly, radii, steps = 3) {
 }
 
 /** The point of a polygon nearest to q; q itself when it's inside. */
-export function nearestIn(poly, q) {
-  if (pointInPoly(q, poly)) return q;
+export const nearestIn = (poly, q) => (pointInPoly(q, poly) ? q : nearestOn(poly, q));
+
+/** The point of a polygon's outline nearest to q. */
+export function nearestOn(poly, q) {
   let best = null, least = Infinity;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i], e = sub(poly[(i + 1) % poly.length], a), l2 = dot(e, e);
