@@ -35,7 +35,8 @@ The switch at the top of the Build tab picks how the shape gets made. Shape
 and Openings stay the same in every process, but Smooth's curved form is
 Print's alone: Cut and Fold are laid out from the shape's flat faces, so
 Smooth changes them only under Subdivide, where it moves the sub-faces'
-corners.
+corners. Cut also divides the opening rather than the face under Subdivide,
+which keeps a full border for the joints.
 
 - **Print** — a hollow or solid shell with walls in millimetres, oriented on
   its resting face, as an STL.

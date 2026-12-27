@@ -42,6 +42,12 @@ onward every release gets a full entry here, and breaking changes to the
   was and leaves the opening more room: a rhombic triacontahedron 135 mm
   across in 2 mm sheet opens at 36% Border, not 47%. The fit strip's slots and
   the grip test's handles have the same outline. Not cut or printed yet.
+- **Cut: Subdivide divides the opening, not the face.** The border stays as
+  wide as on an undivided face, so joints clear it just as well; before, most
+  divided faces closed. The bars between the openings follow Border too, and
+  are never narrower than the wood left beside a slot. Sub-faces too small for
+  that stay closed, and the status line counts them. Print and Fold divide the
+  face as before.
 - Designs saved with Corners still open: printed clips become connectors,
   laser-cut ones stay laser-cut at two per edge.
 - Printed tabs are 0.2 mm longer than the sheet is thick (less in sheet under

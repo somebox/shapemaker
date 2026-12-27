@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { compile } from "../src/compile.js";
 import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
-import { extractPanels } from "../src/sheet/panels.js";
+import { extractPanels, dividedOpenings, panelOpenings } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
 import { area, apply, insetEdges, centroid, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
 import { plateMesh, buildConnectors } from "../src/sheet/printclips.js";
@@ -530,6 +530,51 @@ describe("sheet cut mode", () => {
       assert.equal(laser.gripTest, null);
       const loops = (res) => res.parts.find((p) => p.kind === "coupon").paths.filter((p) => p.layer === "cut").length;
       assert.equal(loops(laser), loops(plain) + 3 + 10);
+    });
+  });
+
+  describe("subdivided openings", () => {
+    const { polygon, ellipse } = OPENING_GENERATORS;
+    const RHOMBIC = { base: "rhombictriaconta", circumdiameterMm: 135 };
+    const clips = { join: "clips", clipPlace: "intersections", sheetMm: 2, clipWidthMm: 4, clipSize: "medium" };
+    const panelsOf = (state) => extractPanels(skeletonOf(state)).panels;
+
+    it("lie inside the opening the whole face would have, with a bar between them", () => {
+      for (const base of ["cube", "dodecahedron", "rhombictriaconta"]) for (const subdivStyle of ["grid", "radial"]) for (const generator of [polygon, ellipse]) {
+        const [panel] = panelsOf({ base, circumdiameterMm: 200, subdiv: 1, subdivStyle });
+        const cells = dividedOpenings(panel, generator, 0.4, 4.5, 2);
+        assert.equal(cells.length, panel.faces.length);
+        const m = centroid(panel.outline), whole = panel.outline.map((p) => p.map((x, k) => m[k] + (x - m[k]) * 0.6001));
+        for (const [i, cell] of cells.entries()) {
+          assert.ok(cell.every((q) => pointInPoly(q, whole)), `${base} ${subdivStyle}: inside the border`);
+          for (const other of cells.slice(i + 1)) {
+            const gap = Math.min(...cell.flatMap((p) => other.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1]))));
+            assert.ok(gap > 2 - 1e-6, `${base} ${subdivStyle}: a ${gap} mm bar`);
+          }
+        }
+      }
+    });
+
+    it("need no wider a border than the whole face, whichever way it's divided", () => {
+      const need = (state) => cut({ ...RHOMBIC, ...state }, { ...clips, openings: { generator: polygon, borderFraction: 0.05, filletMm: 4.5 } }).stats.minBorderFraction;
+      const whole = need({});
+      for (const state of [{ subdiv: 1, subdivStyle: "grid" }, { subdiv: 1, subdivStyle: "radial" }, { subdiv: 2, subdivStyle: "grid" }]) {
+        assert.ok(need(state) < whole + 0.005, `${JSON.stringify(state)}: ${need(state)}, not ${whole}`);
+      }
+    });
+
+    it("leaves faces that aren't divided, and dented ones, as they were", () => {
+      const [panel] = panelsOf(RHOMBIC);
+      assert.deepEqual(dividedOpenings(panel, polygon, 0.4, 4.5, 2), panelOpenings(panel, polygon, 0.4, 4.5));
+      const dented = { outline: [[0, 0], [20, 0], [20, 20], [10, 5]], faceRings2d: [[[0, 0], [20, 0], [10, 5]], [[20, 0], [20, 20], [10, 5]]] };
+      assert.deepEqual(dividedOpenings(dented, polygon, 0.4, 1, 2), panelOpenings(dented, polygon, 0.4, 1));
+    });
+
+    it("says when sub-faces come out too small to open", () => {
+      const openings = { generator: polygon, borderFraction: 0.6, filletMm: 4.5 };
+      const res = cut({ ...RHOMBIC, subdiv: 2, subdivStyle: "radial" }, { ...clips, openings });
+      assert.match(res.warnings.join(" "), /960 sub-faces are too small to open/);
+      assert.equal(res.stats.filledPanels, 0);
     });
   });
 

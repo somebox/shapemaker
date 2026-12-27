@@ -174,7 +174,7 @@ what's left.
 | # | Decision | Status |
 |---|---|---|
 | 1 | Three processes on one **Build** switch, at the top of the Build tab: Print, Cut, Fold. Print is the default, so every existing link and project opens as it does now. | Locked |
-| 2 | Every shape works in every process. Shape and Openings don't change with the process. | Locked |
+| 2 | Every shape works in every process. Shape and Openings don't change with the process, except how Cut divides an opening (8a). | Locked |
 | 3 | Cut joins: Clips, Ties, Fingers. One choice per design; edges it can't serve fall back and the status line counts them. | Locked |
 | 4 | Clip options stay, collapsed: Size (Auto, S, M, L), Per edge, Place. | Locked |
 | 5 | Printed clips ship in the first release, with Width and Print bed. Hybrid laser and print is the distinctive output, and the plates are checked as closed solids. | Locked |
@@ -182,6 +182,7 @@ what's left.
 | 6a | **Grip** puts teeth on clip tabs, named by the sheet they suit (Off, MDF, Ply, Card) but only a tooth height underneath, so there is still no material library (9). Off until tried: the heights are guesses, and the grip test is how to choose. For connectors the test's handles carry the design's commonest tab, standing as it prints on a connector. | Built |
 | 7 | Fold joins: Tape, Flaps, Sew. Sew has Allowance and Holes. | Locked |
 | 8 | One openings rule everywhere: a joint's footprint closes the whole face, never part of it, and the status line offers the Border that opens it. | Locked |
+| 8a | In Cut, Subdivide divides the opening a face would have undivided, so the border the joints sit in stays the same width all round. Print and Fold divide the face itself. Decided 2026-12-27. | Built |
 | 9 | No material library. Sheet thickness, kerf and Fit are the whole model. No laser power or speed. | Locked |
 
 ### The panel

@@ -9,7 +9,7 @@
  */
 
 import { toFaceFrame, projectToFrame } from "../faceframe.js";
-import { sub, dot, cross, area, centroid, polysOverlap } from "./geom2.js";
+import { add, sub, mul, dot, cross, len, area, centroid, insetEdges, filletCorners, isConvex, polysOverlap } from "./geom2.js";
 
 /** The widest Border the app offers. */
 export const MAX_BORDER = 0.9;
@@ -151,6 +151,53 @@ export function panelOpenings(panel, generator, borderFraction, filletMm, segmen
     return area(hole) < 0 ? hole.reverse() : hole;
   });
 }
+
+/** A sub-face with less than this from its middle to a bar gets no opening, mm. */
+const LEAST_CELL = 0.75;
+
+/**
+ * Openings for a panel that is cut from a sheet: as panelOpenings, but a
+ * subdivided face keeps the border it has undivided, and it is the opening
+ * inside it that gets divided. Each sub-face shrinks toward the panel's
+ * middle with the opening, and only the sides it shares with other sub-faces
+ * draw in further, to leave a bar between them: Border of the sub-face, as
+ * on any face, but never under `minBar` across. Joints sit in the border, so
+ * they clear a divided face just as they clear a whole one.
+ * @param {{ outline: number[][], faceRings2d: number[][][] }} panel
+ * @param {{ generate: Function, cornered?: boolean }} generator
+ * @param {number} minBar  mm
+ * @returns {number[][][]}  fewer than the panel has faces where some are too
+ *   small to open
+ */
+export function dividedOpenings(panel, generator, borderFraction, filletMm, minBar, segments = 48) {
+  const { outline: O, faceRings2d } = panel;
+  if (faceRings2d.length < 2 || !isConvex(O)) return panelOpenings(panel, generator, borderFraction, filletMm, segments);
+  const middle = centroid(O), k = 1 - borderFraction, whole = k * nearestSide(O, middle);
+  const onOutline = (p, q) => O.some((a, i) => {
+    const e = sub(O[(i + 1) % O.length], a), l = len(e);
+    return [p, q].every((r) => Math.abs(cross(e, sub(r, a))) < 1e-6 * l * l);
+  });
+  return faceRings2d.flatMap((face) => {
+    const ring = area(face) < 0 ? face.slice().reverse() : face;
+    const small = ring.map((p) => add(middle, mul(sub(p, middle), k)));
+    const bar = Math.max(minBar / 2, borderFraction * nearestSide(small, centroid(small)));
+    const shared = ring.map((p, i) => !onOutline(p, ring[(i + 1) % ring.length]));
+    const cell = insetEdges(small, shared.map((x) => (x ? bar : 0)));
+    if (cell.length < 3 || area(cell) <= 0) return [];
+    const c = centroid(cell), room = nearestSide(cell, c);
+    if (room < LEAST_CELL) return [];
+    // A curved opening is the largest the cell holds.
+    if (!generator.cornered) return panelOpenings({ faceRings2d: [cell] }, generator, 0, filletMm, segments);
+    // The opening's own corners keep their fillet; the bars' get one to
+    // suit the smaller hole.
+    const own = cell.map((q) => O.some((p) => len(sub(add(middle, mul(sub(p, middle), k)), q)) < 1e-6));
+    return [filletCorners(cell, own.map((x) => (x ? filletMm : filletMm * Math.min(1, room / whole))))];
+  });
+}
+
+/** Distance from a point in a convex polygon to its nearest side. */
+const nearestSide = (poly, c) =>
+  Math.min(...poly.map((p, i) => { const e = sub(poly[(i + 1) % poly.length], p); return cross(e, sub(c, p)) / len(e); }));
 
 /**
  * A face's openings, if they stay clear of what it must carry. One rule

@@ -24,7 +24,7 @@ import {
   add, sub, mul, dot, unit, leftNormal, offsetEdges, insetEdges, offsetPolygon, area,
   edgeRect, convexHull, convexOverlap, compareMm, bbox, polysOverlap, centroid, len, filletCorners, circle, pointInPoly,
 } from "./geom2.js";
-import { insideView, panelOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
+import { insideView, dividedOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
 import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
 import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, sturdy, tabHandle, LIPS, tabWidths } from "./connectors.js";
 import { chamferOf } from "./prism.js";
@@ -208,7 +208,7 @@ function cutWith(extracted, opts, size) {
   const crossesOpening = (panel, poly) => {
     if (!opts.openings) return false;
     const { generator, borderFraction, filletMm } = opts.openings;
-    return panelOpenings(panel, generator, borderFraction, filletMm).some((o) => polysOverlap(o, offsetPolygon(poly, bridge)));
+    return dividedOpenings(panel, generator, borderFraction, filletMm, web).some((o) => polysOverlap(o, offsetPolygon(poly, bridge)));
   };
   // Clips next: where they go depends on their neighbours.
   const { crowded, loose, short, weak, connectors } = placeClips(plans, panels, {
@@ -239,7 +239,7 @@ function cutWith(extracted, opts, size) {
   }
   const parts = [];
   const outlines = [];
-  let filledPanels = 0, labelsSkipped = 0, marksSkipped = 0, thinPanels = 0, needBorder = 0;
+  let filledPanels = 0, labelsSkipped = 0, marksSkipped = 0, thinPanels = 0, needBorder = 0, tooSmall = 0;
   let smallestSide = Infinity;
 
   for (const panel of panels) {
@@ -280,12 +280,12 @@ function cutWith(extracted, opts, size) {
     let openings = [];
     if (opts.openings) {
       const { generator, borderFraction, filletMm } = opts.openings;
-      const cleared = clearOpenings((b) => panelOpenings(panel, generator, b, filletMm).map(view.flipPoly), footprints, borderFraction);
+      const cleared = clearOpenings((b) => dividedOpenings(panel, generator, b, filletMm, web).map(view.flipPoly), footprints, borderFraction);
       openings = cleared.openings;
       if (cleared.closed) {
         filledPanels++;
         needBorder = Math.max(needBorder, cleared.needBorder);
-      }
+      } else tooSmall += panel.faces.length - openings.length;
     }
 
     if (labels) {
@@ -369,6 +369,7 @@ function cutWith(extracted, opts, size) {
   const hanging = kinds.filter((k) => k.hangs).reduce((n, k) => n + k.uses.length, 0);
   if (hanging) warnings.push(`${hanging} connectors have thin tabs that lean too far to print without supports: try a larger Width`);
   if (marksSkipped && kinds.length > 1) warnings.push(`${marksSkipped} connector letters didn't fit beside their slots`);
+  if (tooSmall) warnings.push(`${tooSmall} sub-faces are too small to open between bars ${fmt(web)} mm wide: try less Subdivide, a narrower Border or a larger shape`);
   if (thinPanels) warnings.push(`${thinPanels} panels vanish after the valley insets`);
 
   return {
