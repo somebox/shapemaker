@@ -452,10 +452,11 @@ export function buildSolid(solids, cuts = []) {
     let m = own(Manifold.union(solids.map(of)));
     if (cuts.length) m = own(m.subtract(own(Manifold.union(cuts.map(of)))));
     if (m.status() !== "NoError") throw new Error(`the solids don't join: ${m.status()}`);
-    // Faces that meet exactly can leave a speck with no volume behind.
+    // Faces that meet exactly can leave a speck with no volume behind, and
+    // ones that nearly do a sealed pocket (less than nothing), which is filled.
     const pieces = m.decompose();
     owned.push(...pieces);
-    const real = pieces.filter((x) => Math.abs(x.volume()) > 1e-3);
+    const real = pieces.filter((x) => x.volume() > 1e-3);
     if (real.length !== 1) throw new Error(`the solids come out as ${real.length} pieces`);
     if (pieces.length > 1) [m] = real;
     const { positions, indices } = meshOf(m, owned);

@@ -11,7 +11,7 @@ import { followFace } from "../src/orient.js";
 import { DEFAULT_STATE, PRINT_KEYS } from "../src/schema.js";
 import { parseProject, serializeProjectV1 } from "../src/project-format.js";
 import { boardSvg } from "../src/sheet/index.js";
-import { pointInPoly } from "../src/sheet/geom2.js";
+import { area, pointInPoly } from "../src/sheet/geom2.js";
 import {
   JOB_DEFS, PROCESSES, normalizeJob, serializeJob, settingApplies, produce, finishProduction, runJob,
   listArtifacts, pinnedArtifacts, sheetViews, summarize, headline, exportNotes, designStem, sheetOptions, assemblyOf, validSetting,
@@ -447,18 +447,22 @@ describe("artifacts", () => {
     const prod = await runJob(state, project.production, { applyFixes: true });
     const { w, c, tw } = prod.sheet.dims;
     const strip = prod.sheet.parts.find((p) => p.kind === "coupon");
-    const rects = strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === 4).slice(1);
-    assert.equal(rects.length, 5, "five slots, no key");
-    for (const r of rects) assert.ok(Math.abs(r.pts[2][1] - r.pts[0][1]) >= w + c - 1e-6);
-    assert.ok(Math.abs(rects[2].pts[1][0] - rects[2].pts[0][0] - tw) < 0.5);
+    const { ring } = prod.sheet.dims.tab, n = ring().length;
+    const slots = strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === n).slice(n === 4 ? 1 : 0).map((p) => p.pts);
+    assert.equal(slots.length, 5, "five slots, no key");
+    assert.ok(Math.abs(area(ring()) - w * tw) < 1e-6);
+    assert.ok(slots.some((s) => Math.abs(area(s) - area(ring(-c / 2))) < 1e-6), "one is the slot the panels have");
+    for (const [i, s] of slots.slice(1).entries()) assert.ok(area(s) > area(slots[i]), "each wider than the last");
     assert.match(exportNotes(prod)[0], /connector's tab/);
     assert.match(listArtifacts(prod)[0].detail, /printed tab/);
   });
 
-  it("lists the grip test first among the prints, before the connectors are made too", async () => {
+  it("lists the grip test first among the prints, once its tabs are made solid", async () => {
     const prod = produce(compileShape(dodeca), { process: "cut", cut: { clipPlace: "intersections", gripMm: 0.2 } });
     const stls = (p) => listArtifacts(p).filter((f) => f.name.endsWith(".stl")).map((f) => f.id);
-    assert.deepEqual(stls(prod), ["grip-test"]);
+    assert.deepEqual(stls(prod), []);
+    const clips = produce(compileShape(dodeca), { process: "cut", cut: { clipPlace: "middle", clipsBy: "print", gripMm: 0.2 } });
+    assert.equal(stls(clips)[0], "grip-test", "loose clips need no solids");
     const done = await finishProduction(prod);
     assert.equal(done.connectors.error, undefined);
     assert.deepEqual(stls(done).slice(0, 2), ["grip-test", "connectors"]);
@@ -600,7 +604,7 @@ describe("examples", () => {
         sha.update(a.name).update(typeof data === "string" ? data : Buffer.from(data));
       }
     }
-    assert.equal(sha.digest("hex").slice(0, 16), "e03aebd244f0dc67");
+    assert.equal(sha.digest("hex").slice(0, 16), "d8493c743a8cce08");
   });
 
   it("felt examples have no whip stitches", async () => {

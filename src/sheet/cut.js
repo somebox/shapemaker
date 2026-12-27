@@ -26,7 +26,7 @@ import {
 } from "./geom2.js";
 import { insideView, panelOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
 import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
-import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, sturdy, LIPS } from "./connectors.js";
+import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, sturdy, tabHandle, LIPS, tabWidths } from "./connectors.js";
 import { chamferOf } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -42,10 +42,12 @@ const fmt = (n) => String(Math.round(n * 10) / 10);
 export const MIN_TAB = 2;
 
 /**
- * A slot is this much longer than its tab, whatever Fit says. Fit sets how
+ * A clip's slot is this much longer than its tab, whatever Fit says. Fit sets how
  * tightly the slot takes the tab's thickness, which is what the fit strip's
  * slots try; the teeth bite the slot's ends, so those stay the same for a
  * Grip chosen in any of the strip's slots to hold in the panels too.
+ * A connector's slot is its tab's outline, let out all round by Fit, and the
+ * strip has that same outline to try.
  */
 export const END_PLAY = 0.1;
 
@@ -223,7 +225,7 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0 };
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0, tab: commonestTab(connectors) };
   const kinds = connectorKinds(connectors, classLetter).map((kind) => ({ ...kind, hangs: t >= 2 && overhangOf(kind.con, dims) > 60, ...connectorSolids(kind, { ...dims, teeth: toothProfile(long, dims.grip) }) }));
   const tabsOn = new Map();
   for (const kind of kinds) {
@@ -287,15 +289,18 @@ function cutWith(extracted, opts, size) {
     }
 
     if (labels) {
+      const numbers = [];
       for (const s of sides) {
         if (!s.plan) continue;
         const text = String(s.plan.joint.id);
         const placed = placeLabel(s, text, [...openings, ...tabsHere.map((x) => view.flipPoly(x.pad))]);
-        if (placed) marks.push(...placed);
-        else labelsSkipped++;
+        if (placed) {
+          marks.push(...placed);
+          numbers.push(convexHull(placed.flat()));
+        } else labelsSkipped++;
       }
       for (const x of tabsHere) {
-        const mark = connectorMark(x, view, outline, [...openings, ...tabsHere.filter((y) => y !== x).map((y) => view.flipPoly(y.pad))]);
+        const mark = connectorMark(x, view, outline, [...openings, ...numbers, ...tabsHere.filter((y) => y !== x).map((y) => view.flipPoly(y.pad))]);
         if (mark) marks.push(...mark);
         else marksSkipped++;
       }
@@ -393,6 +398,22 @@ function cutWith(extracted, opts, size) {
   };
 }
 
+/** The outline most of the connectors' tabs have, for the fit strip to try; null without connectors. */
+function commonestTab(connectors) {
+  const byOutline = new Map();
+  for (const { shape } of connectors.flatMap((con) => con.arms)) {
+    const key = shape.ring().map((q) => q.map((x) => Math.round(x * 50))).join();
+    byOutline.set(key, { shape, n: (byOutline.get(key)?.n ?? 0) + 1 });
+  }
+  return [...byOutline.values()].reduce((best, x) => (best && best.n >= x.n ? best : x), null)?.shape ?? null;
+}
+
+/** Whether one of the connectors holds both sides of a joint at vertex v. */
+function holdsBy(connectors) {
+  const held = new Set(connectors.flatMap((con) => con.arms.map((x) => `${con.vertex}:${x.panel.id}`)));
+  return (v, j) => held.has(`${v}:${j.a}`) && held.has(`${v}:${j.b}`);
+}
+
 const clipKey = (j) => Math.round(j.dihedralDeg * 2) / 2;
 const classLetter = (i) => (i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26)}`);
 
@@ -454,11 +475,19 @@ function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, t
   const onWood = (panel, poly) => poly.every((q) => pointInPoly(q, wood[panel.id]));
   const free = (panel, poly) => !taken[panel.id].some((o) => convexOverlap(poly, o, -ARM_GAP));
 
-  let short = 0;
-  const connectors = [];
   /** How many tabs and clips hold each panel. */
   const holdsOn = panels.map(() => 0);
-  if (joined) {
+  const { connectors, short } = joined ? connectorsOn() : { connectors: [], short: 0 };
+  for (const con of connectors) {
+    for (const x of con.arms) {
+      taken[x.panel.id].push(x.pad);
+      holdsOn[x.panel.id]++;
+    }
+    for (const body of connectorBodies(con)) bodies.add(body);
+  }
+
+  /** The connectors with the tabs that hold the most edges, then the most panels; on a tie, the ones that leave the openings most room. */
+  function connectorsOn() {
     // The panels themselves, which a connector must not reach through: behind
     // a sharp or shallow vertex there may be others close by.
     const walls = bodyIndex();
@@ -470,32 +499,46 @@ function placeClips(plans, panels, { joined, lip, per, t, c, w, web, reach, D, t
         cornersAt.set(v, [...(cornersAt.get(v) ?? []), { panel, k, trims }]);
       });
     }
-    for (const [v, all] of [...cornersAt].sort(([a], [b]) => a - b)) {
+    const vertices = [...cornersAt].sort(([a], [b]) => a - b);
+    let best = null;
+    for (const wide of tabWidths(tw)) {
+      const res = connectorsWith(wide, vertices, walls);
+      if (!best || res.edges > best.edges || (res.edges === best.edges && res.tabs > best.tabs)) best = res;
+      if (!res.short) break;
+    }
+    return best;
+  }
+
+  function connectorsWith(wide, vertices, walls) {
+    const connectors = [], own = bodyIndex(), pads = panels.map(() => []);
+    let short = 0, tabs = 0;
+    const fitsIn = (x) => x.far <= FAR * (web + w) && inside(x.panel, x.pad) && onWood(x.panel, x.pad) && !pads[x.panel.id].some((o) => convexOverlap(x.pad, o, -ARM_GAP));
+    for (const [v, all] of vertices) {
       // Leave out the tabs that don't fit, and see what's left.
       let con = null, corners = all;
       for (;;) {
-        con = connectorAt(v, corners, { slotW: w + END_PLAY, slotT: tw + c, w, tw, web, lip }, all);
+        con = connectorAt(v, corners, { w, tw, c, web, lip, wide }, all);
         if (!con) break;
-        const good = new Set(con.arms.filter((x) => x.far <= FAR * (web + w) && inside(x.panel, x.pad) && onWood(x.panel, x.pad) && free(x.panel, x.pad)).map((x) => x.panel));
+        const good = new Set(con.arms.filter(fitsIn).map((x) => x.panel));
         if (good.size === corners.length) break;
         corners = corners.filter((q) => good.has(q.panel));
       }
-      const own = con && connectorBodies(con);
-      if (!con || !sturdy(con) || own.some((body) => bodies.hits(body) || walls.hits(body))) {
+      const parts = con && connectorBodies(con);
+      if (!con || !sturdy(con) || parts.some((body) => own.hits(body) || walls.hits(body))) {
         short++;
         continue;
       }
       if (corners.length < all.length) short++;
       connectors.push(con);
-      for (const x of con.arms) {
-        taken[x.panel.id].push(x.pad);
-        holdsOn[x.panel.id]++;
-      }
-      for (const body of own) bodies.add(body);
+      tabs += con.arms.length;
+      for (const x of con.arms) pads[x.panel.id].push(x.pad);
+      for (const body of parts) own.add(body);
     }
+    const holds = holdsBy(connectors);
+    return { connectors, short, tabs, edges: plans.filter(({ joint: j }) => holds(j.v0, j) || holds(j.v1, j)).length };
   }
-  const held = new Set(connectors.flatMap((con) => con.arms.map((x) => `${con.vertex}:${x.panel.id}`)));
-  const holds = (v, j) => held.has(`${v}:${j.a}`) && held.has(`${v}:${j.b}`);
+
+  const holds = holdsBy(connectors);
 
   const bodiesOf = (p, at) => sidesOf(p.joint).map((s) =>
     armBody(s, s.pos(at) - along / 2, s.pos(at) + along / 2, { b: p.trim + web + w + reach, D, th: p.th }));
@@ -645,18 +688,26 @@ function placeLabel(s, text, openings) {
  * The letter of the connector that goes on a tab's slot, beside its shoulder
  * where it still shows once the connector is in; null when nothing fits.
  */
-function connectorMark({ pad, mid, center, text }, view, outline, openings) {
-  const p = view.flipPoly(pad), c = [-center[0], center[1]];
-  const out = [-mid[0], mid[1]], side = [out[1], -out[0]];
+function connectorMark({ pad, mid, center, corner, sides, text }, view, outline, taken) {
+  const flip = ([x, y]) => [-x, y], p = view.flipPoly(pad), c = flip(center);
+  const out = flip(mid), side = [out[1], -out[0]];
   for (const h of [3.5, 2.5]) {
     const wd = textWidth(text, h);
+    const past = (from, dir) => Math.max(...p.map((q) => dot(sub(q, from), dir)));
     // Into the panel first, then beside the shoulder, then toward the vertex.
-    for (const dir of [out, side, mul(side, -1), mul(out, -1)]) {
-      const reach = Math.max(...p.map((q) => dot(sub(q, c), dir)));
-      const at = add(c, mul(dir, reach + 0.8 + (Math.abs(dot(dir, side)) > 0.5 ? wd : h) / 2));
-      const box = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => add(at, add(mul(side, (x * wd) / 2), mul(out, (y * h) / 2))));
-      if (!box.every((q) => pointInPoly(q, outline)) || openings.some((o) => polysOverlap(o, box))) continue;
-      return strokeText(text, h, at, side, out);
+    const spots = [out, side, mul(side, -1), mul(out, -1)].map((dir) => ({
+      at: add(c, mul(dir, past(c, dir) + 0.8 + (Math.abs(dot(dir, side)) > 0.5 ? wd : h) / 2)), u: side, up: out,
+    }));
+    // Where the opening comes close, past the shoulder along either side, in
+    // line with the edge numbers.
+    for (const { along, m, trim } of sides) {
+      const v = flip(corner), dir = flip(along), up = flip(m);
+      spots.push({ at: add(add(v, mul(dir, past(v, dir) + 0.8 + wd / 2)), mul(up, Math.max(0, trim) + 1 + h / 2)), u: [up[1], -up[0]], up });
+    }
+    for (const { at, u, up } of spots) {
+      const box = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => add(at, add(mul(u, (x * wd) / 2), mul(up, (y * h) / 2))));
+      if (!box.every((q) => pointInPoly(q, outline)) || taken.some((o) => polysOverlap(o, offsetPolygon(box, 0.4)))) continue;
+      return strokeText(text, h, at, u, up);
     }
   }
   return null;
@@ -777,6 +828,14 @@ export function gripGauges({ t, long, w, tw }, { printed, kerfMm = 0 }) {
   });
 }
 
+/** The same for connectors: their commonest tab, on handles that print standing as a connector does. */
+export function connectorGauges({ tab, long, tw }) {
+  return GRIPS.map(([name, grip], i) => {
+    const { outline, solids, cuts } = tabHandle(tab, { long, tw, teeth: toothProfile(long, grip), notches: i + 1 });
+    return { name: `grip ${name}`, kind: "gauge", paths: [{ layer: "cut", closed: true, pts: outline }], solids, cuts };
+  });
+}
+
 /**
  * A fit-test strip: slots at slotMm − 0.2 … + 0.2 mm (labelled in tenths;
  * slotMm is the sheet thickness, or a printed clip's width, and slotLongMm
@@ -786,9 +845,12 @@ export function gripGauges({ t, long, w, tw }, { printed, kerfMm = 0 }) {
  * exactly as long as the panels', for the teeth to bite, and there is a row
  * for each gauge, marked with as many strokes as it has notches, since a slot
  * wears with every try. Gauges cut from the sheet lie beside the key.
+ * With `tab`, a connector's, the slots are its outline let out all round.
  */
-export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true, gauges = null }) {
-  const w = gauges ? slotLongMm : Math.max(2 * t, 5, slotLongMm), pitch = Math.max(12, w + 7, slotMm + 7);
+export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, slotLongMm = 0, key = true, gauges = null, tab = null }) {
+  // Lying across the strip, its high side down.
+  const outlineAt = (dlt) => tab.ring(-dlt / 2).map(([x, y]) => [-y, x]);
+  const w = tab ? tab.deep : gauges ? slotLongMm : Math.max(2 * t, 5, slotLongMm), pitch = Math.max(12, w + 7, (tab ? tab.wide : slotMm) + 7);
   const deltas = [-0.2, -0.1, 0, 0.1, 0.2];
   const rows = gauges ? GRIPS.length : 1, step = w + 4;
   const W = pitch * (deltas.length + 1) + 6, H = 4 + rows * step + 10;
@@ -797,7 +859,9 @@ export function fitCoupon({ sheetMm: t, kerfMm = 0, tieHoleMm = 4, slotMm = t, s
     const x = 6 + pitch * (i + 0.5), sw = slotMm + dlt;
     for (let r = 0; r < rows; r++) {
       const y = 4 + r * step;
-      const slot = [[x - sw / 2, y], [x + sw / 2, y], [x + sw / 2, y + w], [x - sw / 2, y + w]];
+      const slot = tab
+        ? outlineAt(dlt).map((q) => add(q, [x, y - bbox(outlineAt(0)).minY]))
+        : [[x - sw / 2, y], [x + sw / 2, y], [x + sw / 2, y + w], [x - sw / 2, y + w]];
       paths.push({ layer: "cut", closed: true, pts: offsetPolygon(slot, -kerfMm / 2) });
     }
     const lab = dlt === 0 ? "0" : `${dlt > 0 ? "+" : "-"}${Math.round(Math.abs(dlt) * 10)}`;

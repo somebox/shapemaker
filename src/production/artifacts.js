@@ -104,10 +104,10 @@ function sheetArtifacts(prod, stem0) {
   });
   // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_connectors.stl.
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
-  // Connectors wait until they've been made solid.
+  // Connectors, and a grip test with their tab, wait until they've been made solid.
   const bed = cutting ? PRINT_BEDS[m.printBed] : null;
   const grip = views.find((v) => v.kind === "grip");
-  if (grip) {
+  if (grip && grip.items.every((it) => !it.part.solids || it.part.mesh)) {
     const name = `${stem}_grip-test`;
     files.push({
       id: grip.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",

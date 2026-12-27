@@ -37,12 +37,18 @@ onward every release gets a full entry here, and breaking changes to the
 - A panel has one slot by each corner instead of two by each edge, close to
   the vertex, so short edges, thick sheet and wide openings all fit better.
   An edge over 100 mm also gets a clip in the middle where one fits.
+- A connector's tab is shaped to its corner, with a flank along each of the
+  panel's two sides, instead of a rectangle. It is as large as the rectangle
+  was and leaves the opening more room: a rhombic triacontahedron 135 mm
+  across in 2 mm sheet opens at 36% Border, not 47%. The fit strip's slots and
+  the grip test's handles have the same outline. Not cut or printed yet.
 - Designs saved with Corners still open: printed clips become connectors,
   laser-cut ones stay laser-cut at two per edge.
 - Printed tabs are 0.2 mm longer than the sheet is thick (less in sheet under
   2 mm), so they come out level with it.
-- Fit sets only how tightly a slot takes a tab's thickness; its length stays
-  the same. A Fit read off the fit strip now cuts panels with exactly the slot
+- Fit sets only how tightly a slot takes a clip tab's thickness; its length
+  stays the same. A connector's slot widens all round, and the tab stays as it
+  is, so connectors needn't be printed again for a new Fit. A Fit read off the fit strip now cuts panels with exactly the slot
   that was tried.
 
 ### Fixed

@@ -53,7 +53,7 @@ export function plateMesh(plate, t) {
   const tris = [], meshes = [];
   for (const { part, tf } of plate.items) {
     if (part.mesh) {
-      // A connector: already standing on its base.
+      // A connector, or a handle with its tab: already standing on its base.
       meshes.push({ mesh: part.mesh, tf });
       continue;
     }
@@ -93,7 +93,7 @@ export function bedWarning(plates) {
 
 /**
  * Build each kind of connector's mesh, once, and hand it to every part of
- * that kind.
+ * that kind; and the grip test's, where its handles carry a connector's tab.
  * @param {ReturnType<import('./index.js').buildSheet>} sheet
  * @param {(solids: number[][][][], cuts: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} buildSolid
  *   from solid/csg.js, loaded
@@ -101,5 +101,7 @@ export function bedWarning(plates) {
 export function buildConnectors(sheet, buildSolid) {
   const connectorKinds = sheet.connectorKinds.map((kind) => ({ ...kind, mesh: buildSolid(kind.solids, kind.cuts) }));
   const withMesh = (it) => (it.part.kind === "connector" ? { ...it, part: { ...it.part, mesh: connectorKinds[it.part.connector].mesh } } : it);
-  return { ...sheet, connectorKinds, plates: sheet.plates.map((p) => ({ ...p, items: p.items.map(withMesh) })) };
+  const solid = (it) => (it.part.solids ? { ...it, part: { ...it.part, mesh: buildSolid(it.part.solids, it.part.cuts) } } : it);
+  const gripTest = sheet.gripTest && { ...sheet.gripTest, items: sheet.gripTest.items.map(solid) };
+  return { ...sheet, connectorKinds, gripTest, plates: sheet.plates.map((p) => ({ ...p, items: p.items.map(withMesh) })) };
 }

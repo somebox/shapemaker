@@ -5,7 +5,7 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, insetEdges, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
+import { area, apply, insetEdges, centroid, convexHull, convexOverlap, pointInPoly } from "../src/sheet/geom2.js";
 import { plateMesh, buildConnectors } from "../src/sheet/printclips.js";
 import { fromFaceFrame } from "../src/faceframe.js";
 import { standing, sturdy } from "../src/sheet/connectors.js";
@@ -226,15 +226,99 @@ describe("sheet cut mode", () => {
               // The kind's tab, stood here, meets this panel at its slot.
               const mid = fromFaceFrame(f, ...own.center);
               assert.ok(Math.hypot(...D3.sub(foot, mid)) < 0.05, `${kind.letter}, vertex ${use.con.vertex}`);
-              const cutHoles = res.parts.find((p) => p.panel === own.panel.id).paths.slice(1).filter((p) => p.pts.length === 4);
-              const c = (pts) => [0, 1].map((k) => pts.reduce((a, p) => a + p[k], 0) / pts.length);
-              assert.ok(cutHoles.some((h) => { const [x, y] = c(h.pts); return Math.hypot(x + own.center[0], y - own.center[1]) < 1e-6; }), "slot cut there");
+              const holes = res.parts.find((p) => p.panel === own.panel.id).paths.slice(1).filter((p) => p.layer === "cut");
+              const slot = holes.find(({ pts }) => { const [x, y] = centroid(pts); return Math.hypot(x + own.center[0], y - own.center[1]) < 0.2; });
+              assert.ok(slot, "slot cut there");
+              // Its whole outline goes through, not just its middle.
+              for (const [x, y] of arm.shape.ring(0.05)) {
+                const p = D3.sub(to3(arm.c3.map((c, k) => c + arm.g3[k] * x + arm.h3[k] * y)), fromFaceFrame(f, 0, 0));
+                const [u, v] = [[1, 0], [0, 1]].map((e) => D3.dot(p, D3.sub(fromFaceFrame(f, ...e), fromFaceFrame(f, 0, 0))));
+                assert.ok(pointInPoly([-u, v], slot.pts), `${kind.letter}, vertex ${use.con.vertex}: the tab catches`);
+              }
               tabs++;
             });
           }
         }
         assert.equal(tabs, res.connectorKinds.flatMap((k) => k.uses).reduce((n, u) => n + u.con.arms.length, 0));
       }
+    });
+
+    const RHOMBIC = [{ base: "rhombictriaconta", circumdiameterMm: 135 }, { sheetMm: 2, clipWidthMm: 4, clipSize: "medium" }];
+    const armsOf = (res) => res.connectorKinds.flatMap((k) => k.uses.flatMap((u) => u.con.arms));
+    /** How far a ring in a panel stays from each side of its corner. */
+    const beside = (arm, ring) => arm.sides.map(({ m, trim }) => Math.min(...ring.map((q) => (q[0] - arm.corner[0]) * m[0] + (q[1] - arm.corner[1]) * m[1])) - trim);
+
+    it("shapes a tab to its corner, with a plain tab's strength and wood on both sides", () => {
+      for (const clearanceMm of [-0.2, 0, 0.2]) {
+        const res = cut(RHOMBIC[0], { join: "clips", clipPlace: "intersections", ...RHOMBIC[1], clearanceMm });
+        const { w, tw, web } = res.dims;
+        for (const arm of armsOf(res)) {
+          assert.equal(arm.shape.ring().length, 6);
+          assert.ok(Math.abs(area(arm.shape.ring()) - w * tw) < 1e-6, "as much of it as of a plain tab");
+          for (const d of beside(arm, arm.slot)) assert.ok(d > web - 0.051 && d < web + 0.2, `${d} mm of wood, both sides alike`);
+        }
+      }
+    });
+
+    it("moves no tab when Fit changes, so connectors already printed still go in", () => {
+      const at = (clearanceMm) => armsOf(cut(RHOMBIC[0], { join: "clips", clipPlace: "intersections", ...RHOMBIC[1], clearanceMm })).map((a) => [a.center, a.shape.ring()]);
+      assert.deepEqual(at(0.2), at(-0.2));
+    });
+
+    it("leaves the openings more room than plain tabs did", () => {
+      const openings = { generator: OPENING_GENERATORS.polygon, borderFraction: 0.05, filletMm: 4.5 };
+      // Plain tabs needed 41, 47 and 53% here.
+      for (const [clipSize, most] of [["small", 0.34], ["medium", 0.37], ["large", 0.44]]) {
+        const res = cut(RHOMBIC[0], { join: "clips", clipPlace: "intersections", ...RHOMBIC[1], clipSize, openings });
+        assert.ok(res.stats.minBorderFraction < most, `${clipSize}: ${res.stats.minBorderFraction}`);
+      }
+    });
+
+    it("goes back to narrower tabs where wide ones would cost a connector", () => {
+      // Wide tabs alone leave 24 of the 60.
+      const res = cut({ base: "icosahedron", truncate: 25, circumdiameterMm: 135 }, { join: "clips", clipPlace: "intersections", sheetMm: 2, clipWidthMm: 4, clipSize: "medium" });
+      assert.equal(res.stats.connectors, 60);
+      assert.equal(res.stats.shortConnectors, 0);
+    });
+
+    it("sets every letter of a border as narrow as it goes, clear of everything cut", () => {
+      const openings = { generator: OPENING_GENERATORS.polygon, borderFraction: 0.36, filletMm: 4.5 };
+      const res = cut(RHOMBIC[0], { join: "clips", clipPlace: "intersections", ...RHOMBIC[1], openings });
+      assert.equal(res.stats.filledPanels, 0);
+      assert.deepEqual(res.warnings, []);
+      for (const part of res.parts.filter((p) => p.kind === "panel")) {
+        const [outline, ...holes] = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
+        for (const q of part.paths.filter((p) => p.layer === "mark").flatMap((p) => p.pts)) {
+          assert.ok(pointInPoly(q, outline) && !holes.some((h) => pointInPoly(q, h)), part.name);
+        }
+      }
+    });
+
+    it("has the strip and the grip test try the tab the connectors have", async () => {
+      await loadCsg();
+      for (const clearanceMm of [-0.1, 0.2]) {
+        const res = joined(RHOMBIC[0], { ...RHOMBIC[1], gripMm: 0.35, coupon: true, clearanceMm });
+        const sidesOf = (pts) => pts.map((p, i) => Math.hypot(...[0, 1].map((k) => pts[(i + 1) % pts.length][k] - p[k])));
+        const same = (a, b) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-6);
+        const strip = res.parts.find((p) => p.kind === "coupon").paths.filter((p) => p.layer === "cut" && p.pts.length === 6);
+        assert.equal(strip.length, 15, "a fresh row for each handle");
+        const slots = armsOf(res).map((a) => sidesOf(a.slot)), tried = strip.map((p) => sidesOf(p.pts));
+        const n = slots.filter((s) => tried.some((x) => same(s, x))).length;
+        assert.ok(n >= slots.length / 2, `${n} of ${slots.length} slots are on the strip`);
+        // Each handle stands on the bed with the tab up, a tooth higher on each.
+        const handles = res.gripTest.items.map((it) => it.part.mesh.positions);
+        for (const P of handles) {
+          const z = P.filter((_, i) => i % 3 === 2);
+          assert.ok(Math.abs(Math.min(...z)) < 1e-6 && Math.abs(Math.max(...z) - 8 - res.dims.long) < 1e-6);
+        }
+        assert.doesNotThrow(() => writeBinaryStl(plateMesh(res.gripTest, res.dims.t)));
+      }
+    });
+
+    it("fills a pocket sealed between a connector's parts", async () => {
+      await loadCsg();
+      const res = joined({ base: "icosidodeca", spike: 2, circumdiameterMm: 135 }, { sheetMm: 2, clipWidthMm: 4, clipSize: "medium", gripMm: 0.35 });
+      assert.ok(res.connectorKinds.every((k) => k.mesh));
     });
 
     it("sorts connectors into kinds by shape, mirror images apart", () => {

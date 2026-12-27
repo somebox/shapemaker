@@ -7,7 +7,10 @@
  * its axis the panels round a vertex never overlap, so everything under
  * them is open and each part can rise straight up from the bed:
  *
- * - **Tabs** go through the panels, one each, square to it.
+ * - **Tabs** go through the panels, one each, square to it. Seen along
+ *   itself a tab follows its panel's corner: two flanks beside the corner's
+ *   sides and a back toward the opening, so it leaves the opening more room
+ *   than a rectangle that holds as well.
  * - **Feet** carry the tabs: walls straight up from the base to a sloping
  *   shoulder the panel sits on.
  * - **The base** ties the feet together. It is thin, so it's strong in its
@@ -21,7 +24,7 @@
  */
 
 import { fromFaceFrame } from "../faceframe.js";
-import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, convexHull, offsetPolygon, pointInPoly } from "./geom2.js";
+import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly } from "./geom2.js";
 import { hullBody } from "./bodies.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -44,6 +47,19 @@ const LEAN_MAX = (50 * Math.PI) / 180;
 const STEEP = Math.cos((85 * Math.PI) / 180);
 /** A shoulder keeps this far from its panel's edges, mm. */
 const EDGE_GAP = 0.3;
+/** A slot is taken to be this much wider than its tab all round, whatever Fit says, so a new Fit moves no tab: the connectors printed still fit. */
+const FIT_ROOM = 0.05;
+/**
+ * How a connector's tabs may be shaped, best for the openings first: to the
+ * corner, and in a wide corner at most this many times as wide as a clip's
+ * tab, or plain (0). Wide tabs crowd each other along a short edge, and in a
+ * tab only `tw` deep they would leave too little depth.
+ */
+export const tabWidths = (tw) => [...new Set([...[1.8, 1.2].map((x) => Math.max(1, Math.min(x, tw / 2))), 0])];
+/** A corner tab's tip is no narrower than TIP, and its ends stand square for END, mm. */
+const TIP = 1.6, END = 0.6;
+/** A corner's side closer than this to the way down the slope, or to level (as cosines), can't be a flank. */
+const SKEW = 0.2, LEVEL = 0.05;
 /** Letter: how deep and how wide its strokes are cut into the base. */
 const CUT = 0.4, STROKE = 0.7;
 /** The base's bottom rim is drawn in by this, for the first layer's squash. */
@@ -75,12 +91,73 @@ function axisOf(normals) {
 }
 
 /**
+ * A tab's outline in its own axes, x down the slope and y across, about its
+ * middle. `ring(inset, back)` is the outline drawn in by `inset` (out when
+ * negative), its low side by `back` more: always as many points,
+ * counter-clockwise from the high side, the first and last being its ends.
+ * `flanks` are the ring's edges that take teeth.
+ * @typedef {{ ring: (inset?: number, back?: number) => number[][], flanks: number[], deep: number, wide: number }} TabShape
+ */
+
+/** A plain tab, tw down the slope and w across it. @returns {TabShape} */
+function plainTab(w, tw) {
+  const ring = (inset = 0, back = 0) => {
+    const x0 = inset - tw / 2, x1 = tw / 2 - inset - back, y = w / 2 - inset;
+    return [[x0, -y], [x1, -y], [x1, y], [x0, y]];
+  };
+  return { ring, flanks: [0, 2], deep: tw, wide: w };
+}
+
+/**
+ * A tab shaped to its corner, as large as a plain one: its flanks run along
+ * the corner's two sides, its back lies square across, and what would be
+ * sharp is cut off. Null where the slope runs too far to one side.
+ * @param {{ a: number, b: number, e: number }[]} sides  each side's inward
+ *   normal in the tab's axes, and how far from the side the flank stays
+ * @returns {{ shape: TabShape, x: number, y: number } | null}  x, y: the
+ *   tab's middle, from the panel's corner
+ */
+function cornerTab(sides, w, tw, wide) {
+  const [lo, hi] = sides[0].b > 0 ? sides : [sides[1], sides[0]];
+  if (!(lo.b > LEVEL && hi.b < -LEVEL && lo.a > SKEW && hi.a > SKEW)) return null;
+  // Across, the tab lies between y = -(s·x - k) of one side and y = s·x - k of the other.
+  const [L, H] = [lo, hi].map(({ a, b, e }) => ({ s: a / Math.abs(b), k: e / Math.abs(b), n: 1 / Math.abs(b) }));
+  const xAt = (width) => (width + L.k + H.k) / (L.s + H.s);
+  const x0 = xAt(TIP);
+  const outline = (x1) => {
+    const xe = Math.min(xAt(wide), x1 - END), end = [L, H].map(({ s, k }) => s * xe - k);
+    return (inset, back) => {
+      const low = x1 - inset - back, [l, h] = [L, H].map(({ s, k, n }, i) => {
+        const y = (x) => s * x - k - n * inset, cap = end[i] - inset;
+        // Where the flank meets the square end, or just short of the back.
+        const x = Math.min((cap + k + n * inset) / s, low - 0.1);
+        return { tip: y(x0 + inset), x, y: y(x), back: Math.min(cap, y(low)) };
+      });
+      return [[x0 + inset, -l.tip], [l.x, -l.y], [low, -l.back], [low, h.back], [h.x, h.y], [x0 + inset, h.tip]];
+    };
+  };
+  let near = x0 + 2 * END, far = near + w * tw;
+  for (let i = 0; i < 40; i++) {
+    const x1 = (near + far) / 2;
+    if (area(outline(x1)(0, 0)) < w * tw) near = x1;
+    else far = x1;
+  }
+  const at = outline(far), [x, y] = centroid(at(0, 0)), ys = at(0, 0).map((q) => q[1]);
+  return {
+    x, y,
+    shape: { ring: (inset = 0, back = 0) => at(inset, back).map(([p, q]) => [p - x, q - y]), flanks: [0, 4], deep: far - x0, wide: Math.max(...ys) - Math.min(...ys) },
+  };
+}
+
+/**
  * The connector for some of the panel corners at a vertex; null when it
  * can't be made (fewer than two, or a panel too steep).
  * @param {{ panel: object, k: number, trims: number[] }[]} corners  panel,
  *   its corner's index, and how far the two sides there (before the corner,
  *   after it) are cut back
- * @param {{ slotW: number, slotT: number, w: number, tw: number, web: number, lip: number }} d
+ * @param {{ w: number, tw: number, c: number, web: number, lip: number, wide: number }} d
+ *   w × tw: what a tab has to hold with; c: how much wider its slot is;
+ *   wide: one of tabWidths
  * @param {object[]} [around]  every corner at the vertex, with those left out
  */
 export function connectorAt(vertex, corners, d, around = corners) {
@@ -104,17 +181,23 @@ export function connectorAt(vertex, corners, d, around = corners) {
     const lean = Math.acos(Math.min(1, dot3(f.normal, axis)));
     const down = [-dot3(axis, f.u), -dot3(axis, f.w)];
     const g = lean > 0.17 ? unit(down) : mid, h = [-g[1], g[0]];
-    const rect = (a, b) => [[-a, -b], [a, -b], [a, b], [-a, b]].map(([x, y]) => add(mul(g, x), mul(h, y)));
-    const slot0 = rect(d.slotT / 2, d.slotW / 2), pad0 = rect(d.tw / 2 + d.lip, d.w / 2 + d.lip);
+    const on = ([x, y]) => add(mul(g, x), mul(h, y));
     // As near the vertex as it goes with wood beside the slot, and the
     // shoulder clear of the next panel.
-    const past = (rect_, m) => Math.max(...rect_.map((q) => -dot(q, m)));
-    const s = Math.max(...[[m0, trims[0]], [m1, trims[1]]].flatMap(([m, trim]) => [trim + d.web + past(slot0, m), EDGE_GAP + past(pad0, m)])) / rise;
-    const center = add(v, mul(mid, s)), at = (q) => add(center, q);
-    const pad = pad0.map(at), top = pad.map((q) => flat(fromFaceFrame(f, ...q)));
+    const sides = [[m0, trims[0]], [m1, trims[1]]];
+    const fitted = d.wide > 0 && cornerTab(sides.map(([m, trim]) => ({ a: dot(m, g), b: dot(m, h), e: Math.max(trim + d.web + FIT_ROOM, EDGE_GAP + d.lip) })),
+      d.w, d.tw, d.w * (lean > LEAN_MAX ? 1 : d.wide));
+    const shape = fitted ? fitted.shape : plainTab(d.w, d.tw);
+    let off = fitted && on([fitted.x, fitted.y]);
+    if (!off) {
+      const past = (ring, m) => Math.max(...ring.map((q) => -dot(on(q), m)));
+      off = mul(mid, Math.max(...sides.flatMap(([m, trim]) => [trim + d.web + past(shape.ring(-FIT_ROOM), m), EDGE_GAP + past(shape.ring(-d.lip), m)])) / rise);
+    }
+    const center = add(v, off), at = (q) => add(center, on(q));
+    const pad = shape.ring(-d.lip).map(at), top = pad.map((q) => flat(fromFaceFrame(f, ...q)));
     return {
-      panel, k, center, mid, slot: slot0.map(at), pad, top, lean,
-      far: s, reach: s + Math.max(...pad0.map((q) => dot(q, mid))),
+      panel, k, center, mid, shape, slot: shape.ring(-d.c / 2).map(at), pad, top, lean,
+      far: len(off), corner: v, sides: [{ along: back, m: m0, trim: trims[0] }, { along: into, m: m1, trim: trims[1] }],
       // The tab's own axes, in local directions.
       c3: flat(fromFaceFrame(f, ...center)),
       g3: turn(add3(mul3(f.u, g[0]), mul3(f.w, g[1]))), h3: turn(add3(mul3(f.u, h[0]), mul3(f.w, h[1]))), n3: turn(f.normal),
@@ -172,7 +255,7 @@ function roofOf(wedges) {
  */
 function ledgeBehind(a, roof) {
   if (a.lean < LEDGE_LEAN) return [];
-  const [p, q] = [a.top[0], a.top[3]], back = unit([-a.g3[0], -a.g3[1]]);
+  const [p, q] = [a.top[0], a.top.at(-1)], back = unit([-a.g3[0], -a.g3[1]]);
   // Narrower than the foot where the next panels close in on it.
   const mid = mul3(add3(p, q), 0.5);
   let best = [], most = 0;
@@ -207,7 +290,7 @@ export function connectorBodies(con) {
   return [
     ...con.arms.map((a) => hullBody(low(a.top), a.top.map(con.world))),
     ...con.arms.filter((a) => a.ledge.length).map((a) => {
-      const ring = [a.ledge[0], a.top[0], a.top[3], a.ledge[1]];
+      const ring = [a.ledge[0], a.top[0], a.top.at(-1), a.ledge[1]];
       return hullBody(low(ring), ring.map(con.world));
     }),
     hullBody(low(con.plate), con.plate.map(([x, y]) => con.world([x, y, BASE]))),
@@ -241,7 +324,10 @@ function matches(a, b, r) {
     return (p) => [p[0] * x + p[1] * y, p[1] * x - p[0] * y, p[2]];
   };
   const ta = turned(a, 0), tb = turned(b, r), n = a.arms.length;
-  return a.arms.every((arm, i) => arm.top.every((p, k) => Math.hypot(...sub3(ta(p), tb(b.arms[(i + r) % n].top[k]))) < 0.02));
+  return a.arms.every((arm, i) => {
+    const { top } = b.arms[(i + r) % n];
+    return arm.top.length === top.length && arm.top.every((p, k) => Math.hypot(...sub3(ta(p), tb(top[k]))) < 0.02);
+  });
 }
 
 /** Where use `first` of a kind stands: kind's local coordinates to the model. */
@@ -255,27 +341,54 @@ export function standing(kind, { con, first }) {
  * A connector as closed convex solids to join, and the strokes of its letter
  * to cut out of the base, as triangles in local coordinates.
  * @param {{ con: object, letter: string, even: boolean }} kind
- * @param {{ long: number, w: number, tw: number, teeth: number[][] }} d  long:
- *   a tab's length; teeth:
- *   a tab's tooth profile from the shoulder up, as [height, how far out]
+ * @param {{ long: number, tw: number, teeth: number[][] }} d  long: a tab's
+ *   length; teeth: a tab's tooth profile from the shoulder up, as [height,
+ *   how far out]
  */
-export function connectorSolids({ con, letter, even }, { long, w, tw, teeth }) {
-  const at = (ring, z) => ring.map(([x, y]) => [x, y, z]);
-  // Up from the bed with its rim drawn in, if it's wide enough to spare it.
-  const upright = (ring, top, caps) => {
-    const inner = offsetPolygon(ring, -RIM);
-    const spare = area(inner) > 0.3 * area(ring) && inner.every((q) => pointInPoly(q, ring));
-    return loft([at(spare ? inner : ring, 0), at(ring, RIM), top], caps);
-  };
-  const add_ = [upright(con.plate, at(con.plate, BASE))];
+export function connectorSolids({ con, letter, even }, { long, tw, teeth }) {
+  const add_ = [upright(con.plate, ringAt(con.plate, BASE))];
   for (const a of con.arms) {
-    const [t0, t1, t2, t3] = a.top, [l0, l3] = a.ledge;
-    const top = l0 ? [l0, t0, t1, t2, t3, l3] : a.top;
-    add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, 4, 5], [1, 2, 3, 4]]));
-    add_.push(...tabSolids(a, { t: long, w, tw, teeth }));
+    const [l0, l1] = a.ledge, n = a.top.length;
+    const top = l0 ? [l0, ...a.top, l1] : a.top;
+    add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, n, n + 1], a.top.map((_, i) => i + 1)]));
+    const place = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
+    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope: undercut(a.lean, a.shape.deep, long) }));
   }
-  for (const { strip, top } of linksOf(con)) add_.push(loft([at(strip, RIM), top]));
+  for (const { strip, top } of linksOf(con)) add_.push(loft([ringAt(strip, RIM), top]));
   return { solids: add_, cuts: letterCuts(con, letter, even) };
+}
+
+/** A flat ring at height z. */
+const ringAt = (ring, z) => ring.map(([x, y]) => [x, y, z]);
+
+/** Up from the bed to `top` with its rim drawn in, if it's wide enough to spare it. */
+function upright(ring, top, caps) {
+  const inner = offsetPolygon(ring, -RIM);
+  const spare = area(inner) > 0.3 * area(ring) && inner.every((q) => pointInPoly(q, ring));
+  return loft([ringAt(spare ? inner : ring, 0), ringAt(ring, RIM), top], caps);
+}
+
+/**
+ * A tab like a connector's on a handle, to try in the fit strip: it prints
+ * standing, as a connector does, so its teeth come out the same. Its outline
+ * from above, and the solids to join and to cut.
+ * @param {TabShape} shape
+ * @param {{ long: number, tw: number, teeth: number[][], notches: number }} d
+ */
+export function tabHandle(shape, { long, tw, teeth, notches }) {
+  const W = Math.max(18, shape.wide + 8) / 2, D = Math.max(12, shape.deep + 6) / 2, H = 8, step = 4;
+  const block = [[-W, -D], [W, -D], [W, D], [-W, D]];
+  const grooves = Array.from({ length: notches }, (_, i) => (i - (notches - 1) / 2) * step);
+  // Across the handle, tip away from the notches.
+  const place = (x, y, z) => [y, -x, z + H];
+  return {
+    outline: [[-W, -D], ...grooves.flatMap((x) => [[x - 1, -D], [x - 1, 1.5 - D], [x + 1, 1.5 - D], [x + 1, -D]]), [W, -D], [W, D], [-W, D]],
+    solids: [upright(block, ringAt(block, H)), ...tabSolids(shape, place, { t: long, tw, teeth })],
+    cuts: grooves.map((x) => {
+      const ring = [[x - 1, -D - 1], [x + 1, -D - 1], [x + 1, 1.5 - D], [x - 1, 1.5 - D]];
+      return loft([ringAt(ring, -1), ringAt(ring, H + 1)]);
+    }),
+  };
 }
 
 /** The links between neighbouring feet: each one's outline on the base, and its top. */
@@ -302,7 +415,9 @@ const braceOf = (a) => Math.max(LINK, BRACE * Math.min(...a.top.map((r) => r[2])
 export function sturdy(con) {
   const n = con.arms.length;
   return con.arms.every((a, i) => {
-    const thick = Math.hypot(a.top[1][0] - a.top[0][0], a.top[1][1] - a.top[0][1]) + (a.ledge.length ? 0.6 : 0);
+    // On average, from its high side to its low one.
+    const plan = a.top.map(([x, y]) => [x, y]), level = plan.map((q) => dot(q, leftNormal(unit(a.g3.slice(0, 2)))));
+    const thick = area(plan) / (Math.max(...level) - Math.min(...level)) + (a.ledge.length ? 0.6 : 0);
     const h = Math.min(...a.top.map((r) => r[2]));
     const held = [con.arms[(i + 1) % n], con.arms[(i - 1 + n) % n]].some((b) => b !== a && roofOver(con, a, b, braceOf(a), braceOf(b)));
     return h - (held ? braceOf(a) : LINK) <= 4 * thick;
@@ -318,30 +433,34 @@ function roofOver(con, a, b, zp, zq) {
   }));
 }
 
-/** How fast a steep tab's underside is cut back, so it prints on its own; less where too little tab would be left. */
-const undercut = (lean, tw, t) => (lean > LEAN_MAX ? Math.min(Math.tan(lean - LEAN_MAX), Math.max(0, tw - Math.max(1.2, 0.4 * tw)) / t) : 0);
+/** How fast the underside of a steep tab, `deep` down the slope, is cut back, so it prints on its own; less where too little tab would be left. */
+const undercut = (lean, deep, t) => (lean > LEAN_MAX ? Math.min(Math.tan(lean - LEAN_MAX), Math.max(0, deep - Math.max(1.2, 0.4 * deep)) / t) : 0);
 
 /** How far the connector's tabs hang over, at worst, in degrees from upright. */
-export const overhangOf = (con, { long, tw }) =>
-  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a.lean, tw, long)))) * 180) / Math.PI;
+export const overhangOf = (con, { long }) =>
+  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a.lean, a.shape.deep, long)))) * 180) / Math.PI;
 
-/** A tab, sunk into its foot, with its teeth on the two ends that stand upright. */
-function tabSolids(a, { t, w, tw, teeth }) {
-  const P = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
-  const slope = undercut(a.lean, tw, t);
+/**
+ * A tab, sunk into its foot, with teeth on its flanks. The teeth bite over
+ * the same length on every shape of tab, that of a plain one's side, so Grip
+ * means the same on each.
+ * @param {TabShape} shape
+ * @param {(x: number, y: number, z: number) => number[]} place  from the tab's axes, z up from its foot
+ * @param {{ t: number, tw: number, teeth: number[][], slope?: number }} d  slope: how fast its low side draws in
+ */
+function tabSolids(shape, place, { t, tw, teeth, slope = 0 }) {
   const lead = Math.min(0.5, 0.3 * t), nip = 0.3;
-  const ring = (z, in_) => {
-    const x1 = tw / 2 - slope * Math.max(0, z) - in_, x0 = -tw / 2 + in_, y = w / 2 - in_;
-    return [P(x0, -y, z), P(x1, -y, z), P(x1, y, z), P(x0, y, z)];
-  };
+  const ring = (z, inset) => shape.ring(inset, slope * Math.max(0, z)).map(([x, y]) => place(x, y, z));
   const out = [loft([ring(-0.8, 0), ring(0, 0), ring(t - lead, 0), ring(t, nip)])];
-  const x0 = -tw / 2 + nip, x1 = tw / 2 - slope * t - nip;
-  for (let i = 0; i < teeth.length; i += 2) {
-    const [y0] = teeth[i], [y1, high] = teeth[i + 1], y2 = teeth[i + 2]?.[0] ?? t;
-    for (const s of [-1, 1]) {
-      const prof = [[-0.4, y0], [0, y0], [high, y1], [0, y2], [-0.4, y2]].map(([o, z]) => [s * (w / 2 + o), z]);
-      const [r0, r1] = [x0, x1].map((x) => prof.map(([y, z]) => P(x, y, z)));
-      out.push(loft(s > 0 ? [r0, r1] : [r1, r0]));
+  const tip = shape.ring(0, slope * t);
+  for (const i of teeth.length ? shape.flanks : []) {
+    const p = tip[i], q = tip[(i + 1) % tip.length], u = unit(sub(q, p)), o = [u[1], -u[0]];
+    const mid = mul(add(p, q), 0.5), half = Math.min(len(sub(q, p)), tw) / 2 - nip;
+    if (half < 0.3) continue;
+    for (let k = 0; k < teeth.length; k += 2) {
+      const [y0] = teeth[k], [y1, high] = teeth[k + 1], y2 = teeth[k + 2]?.[0] ?? t;
+      const prof = [[-0.4, y0], [0, y0], [high, y1], [0, y2], [-0.4, y2]];
+      out.push(loft([half, -half].map((s) => prof.map(([x, z]) => place(...add(mid, add(mul(u, s), mul(o, x))), z)))));
     }
   }
   return out;
