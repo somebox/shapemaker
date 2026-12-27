@@ -12,7 +12,7 @@
 
 import { compile, compileShape } from "../compile.js";
 import { OPENING_GENERATORS } from "../solid/shell.js";
-import { loadCsg, needsCsg, buildSolid } from "../solid/csg.js";
+import { loadCsg, needsCsg, buildSolid, joinSolids } from "../solid/csg.js";
 import { DEFAULT_STATE, patchState } from "../schema.js";
 import { buildSheet } from "../sheet/index.js";
 import { buildAssembly } from "../sheet/assembly.js";
@@ -87,7 +87,7 @@ export function produce(shape, rawJob) {
   try {
     const opts = sheetOptions(job, shape.state);
     const sheet = buildSheet(shape.skeleton, opts);
-    const pending = sheet.connectorKinds?.length > 0;
+    const pending = sheet.connectorKinds?.length > 0 || [...sheet.plates, sheet.gripTest].some((p) => p?.sprue);
     // Sheet openings scale with each face, so a border in mm can't apply.
     const mmBorder = opts.openings && shape.state.borderMm != null
       ? [{ key: "borderMm", message: `Border is set in millimetres, which sheet openings can't use: using ${Math.round(opts.openings.borderFraction * 100)}%` }]
@@ -114,10 +114,11 @@ export async function finishProduction(prod) {
   if (!prod.connectors?.pending) return prod;
   try {
     await loadCsg();
-    return { ...prod, sheet: buildConnectors(prod.sheet, buildSolid), connectors: {} };
+    return { ...prod, sheet: buildConnectors(prod.sheet, buildSolid, joinSolids), connectors: {} };
   } catch (err) {
     console.error("connectors:", err);
-    const message = `The connectors couldn't be made, so there is no file to print them from: ${err.message}`;
+    const what = prod.sheet.connectorKinds.length ? "connectors" : "sprues";
+    const message = `The ${what} couldn't be made, so there is no file to print them from: ${err.message}`;
     return { ...prod, warnings: [...prod.warnings, message], problems: [...prod.problems, { key: "sheet", message }], connectors: { error: err.message } };
   }
 }

@@ -5,8 +5,9 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels, dividedOpenings, panelOpenings } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, insetEdges, centroid, convexHull, convexOverlap, pointInPoly, roundCorners } from "../src/sheet/geom2.js";
-import { plateMesh, buildConnectors } from "../src/sheet/printclips.js";
+import { area, apply, bbox, insetEdges, offsetPolygon, centroid, convexHull, convexOverlap, pointInPoly, roundCorners } from "../src/sheet/geom2.js";
+import { plateMesh, buildConnectors, PRINT_BEDS } from "../src/sheet/printclips.js";
+import { spruesFor } from "../src/sheet/sprues.js";
 import { fromFaceFrame } from "../src/faceframe.js";
 import { standing, sturdy } from "../src/sheet/connectors.js";
 import { panelClashes } from "../src/sheet/bodies.js";
@@ -14,7 +15,7 @@ import { printedClipSolid } from "../src/sheet/assembly.js";
 import { chamferedPrism, clipPrism } from "../src/sheet/prism.js";
 import { writeBinaryStl } from "../src/export/stl.js";
 import { DEGENERATE_AREA2 } from "../src/mesh.js";
-import { loadCsg, buildSolid } from "../src/solid/csg.js";
+import { loadCsg, buildSolid, joinSolids } from "../src/solid/csg.js";
 
 const skeletonOf = (state) =>
   compile({ ...DEFAULT_STATE, roundingMm: 0, openings: false, ...state }).skeleton;
@@ -656,6 +657,82 @@ describe("sheet cut mode", () => {
       const square = panelsIn(cut(state, { join: "clips", clipPlace: "intersections" })).reduce((n, p) => n + p.paths.filter((x) => x.layer === "mark").length, 0);
       assert.ok(marks({}) > square);
       assert.equal(marks({ labels: false }), 0);
+    });
+  });
+
+  describe("sprues", () => {
+    const bed = PRINT_BEDS["prusa-core-one"];
+    const printed = { join: "clips", sheetMm: 3, clipWidthMm: 4, clipSize: "medium", gripMm: 0.35 };
+    const connectors = { ...printed, clipPlace: "intersections" }, clips = { ...printed, clipPlace: "middle", clipsBy: "print" };
+    const plated = async (state, opts) => {
+      await loadCsg();
+      return buildConnectors(cut(state, { ...opts, sprues: true }), buildSolid, joinSolids);
+    };
+    /** How many separate pieces a mesh is. */
+    const pieces = ({ indices }) => {
+      const to = new Map(), root = (v) => { while (to.get(v) !== v) v = to.get(v); return v; };
+      for (const v of indices) to.set(v, v);
+      for (let k = 0; k < indices.length; k += 3) for (const q of [indices[k + 1], indices[k + 2]]) to.set(root(indices[k]), root(q));
+      return new Set([...to.keys()].map(root)).size;
+    };
+
+    /** Edges with no triangle on their other side. */
+    const openEdges = ({ indices }) => {
+      const seen = new Set();
+      for (let k = 0; k < indices.length; k += 3) for (let e = 0; e < 3; e++) seen.add(`${indices[k + e]} ${indices[k + ((e + 1) % 3)]}`);
+      return [...seen].filter((e) => !seen.has(e.split(" ").reverse().join(" "))).length;
+    };
+
+    it("make each plate one piece, on the bed, touching parts only by points", async () => {
+      for (const [base, opts] of [["rhombictriaconta", connectors], ["octahedron", connectors], ["icosidodeca", clips], ["dodecahedron", clips]]) {
+        const { plates, dims } = await plated({ base, circumdiameterMm: 200 }, opts);
+        for (const plate of plates) {
+          const { sprue, items } = plate, name = `${base} ${plate.letter}`;
+          assert.ok(sprue.runners >= items.length - 1, name);
+          assert.equal(sprue.loose, 0, name);
+          assert.equal(pieces(plate.mesh), 1, name);
+          assert.equal(openEdges(plate.mesh), 0, name);
+          assert.equal(plateMesh(plate, dims.t).indices.length, plate.mesh.indices.length);
+          const { positions: P } = plate.mesh;
+          for (let k = 0; k < P.length; k += 3) assert.ok(P[k] > 0.9 && P[k] < bed.w - 0.9 && P[k + 1] > 0.9 && P[k + 1] < bed.h - 0.9 && P[k + 2] > -1e-6, name);
+          const cores = items.flatMap(({ part, tf }) => part.feet.map((ring) => offsetPolygon(ring.map((p) => apply(tf, p)), -0.5)));
+          for (const { pts } of sprue.part.paths) for (const q of pts) assert.ok(!cores.some((c) => pointInPoly(q, c)), `${name}: no more than a point goes in`);
+        }
+      }
+    });
+
+    it("leave the parts themselves as they are", () => {
+      for (const opts of [connectors, clips]) {
+        const [on, off] = [true, false].map((sprues) => cut({ base: "octahedron", circumdiameterMm: 200 }, { ...opts, sprues }));
+        assert.ok(off.plates.every((p) => !("sprue" in p)));
+        assert.deepEqual(on.connectorKinds.map((k) => k.solids), off.connectorKinds.map((k) => k.solids));
+        const shapes = (res) => res.parts.filter((p) => p.kind !== "connector").map((p) => p.paths);
+        assert.deepEqual(shapes(on), shapes(off));
+      }
+    });
+
+    it("hold up the ends of steep tabs with posts, clear of the base but for a point", () => {
+      const postsOn = (res) => res.plates.find((p) => p.letter === "connectors").sprue.posts;
+      assert.equal(postsOn(cut({ base: "rhombictriaconta", circumdiameterMm: 200 }, { ...connectors, sprues: true })), 0);
+      const res = cut({ base: "octahedron", circumdiameterMm: 200 }, { ...connectors, sheetMm: 5, clipWidthMm: 5, sprues: true });
+      const [kind] = res.connectorKinds;
+      assert.ok(kind.posts.length >= kind.con.arms.length);
+      assert.equal(postsOn(res), kind.posts.length * 6);
+      const top = Math.max(...kind.solids.flat(2).map((p) => p[2]));
+      for (const { solids: [post], foot } of kind.posts) {
+        const zs = post.flat().map((p) => p[2]);
+        assert.ok(Math.abs(Math.min(...zs)) < 1e-9 && Math.max(...zs) > 2 && Math.max(...zs) < top);
+        assert.ok(!foot.some((q) => pointInPoly(q, kind.con.plate)), "stands beside the base");
+        const b = bbox(foot);
+        assert.ok(Math.min(b.maxX - b.minX, b.maxY - b.minY) >= 2, "on a foot that holds");
+      }
+    });
+
+    it("say how many parts nothing could be joined to", () => {
+      const at = (x) => ({ part: { feet: [[[0, 0], [10, 0], [10, 10], [0, 10]]], grab: [[[10, 0], [10, 10]], [[0, 10], [0, 0]]] }, tf: { a: 0, t: [x, 50] } });
+      const { runners, loose } = spruesFor([at(20), at(35), at(150)], bed);
+      assert.deepEqual([runners, loose], [2, 1], "two holds between near ones, none across the bed");
+      assert.equal(spruesFor([at(20), at(150)], bed), null);
     });
   });
 

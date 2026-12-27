@@ -29,6 +29,13 @@ export function settingNote(prod, key) {
     if (!on) return `${gap} Sanded ${sandAngle({ angles })} from square, they close.`;
     return `Sand ${sandAngle({ angles })} from square${marked && prod.job.cut.labels ? ", as marked by each edge" : ""}. Panels are ${span(addMm)} mm larger on each side, which comes off the inside.`;
   }
+  if (key === "sprues") {
+    const on = prod.sheet.plates.filter((p) => "sprue" in p && p.items.length > 1), sum = (of) => on.reduce((n, p) => n + of(p), 0);
+    if (!on.length) return "";
+    const runners = sum((p) => p.sprue?.runners ?? 0), posts = sum((p) => p.sprue?.posts ?? 0), loose = sum((p) => p.sprue?.loose ?? p.items.length - 1);
+    return [`${plural(runners, "runner")}${posts ? ` and ${plural(posts, "post")} under steep tabs` : ""}.`,
+      loose && `${plural(loose, "part")} had no clear way to the rest.`].filter(Boolean).join(" ");
+  }
   return "";
 }
 

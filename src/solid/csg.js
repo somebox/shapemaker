@@ -466,6 +466,28 @@ export function buildSolid(solids, cuts = []) {
   }
 }
 
+/**
+ * Meshes and closed triangle soups that overlap, as one mesh. Pieces that
+ * touch nothing stay as they are.
+ * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number> }[]} meshes
+ * @param {number[][][][]} solids
+ * @returns {{ positions: Float64Array, indices: Uint32Array }}
+ */
+export function joinSolids(meshes, solids) {
+  if (!wasm) throw new Error("mesh boolean library not loaded — await loadCsg() first");
+  const { Manifold } = wasm;
+  const owned = [], own = (m) => { owned.push(m); return m; };
+  try {
+    const all = [...meshes.map((m) => ({ ...m, faceIds: new Uint32Array(m.indices.length / 3) })), ...solids.map(indexSoup)];
+    const out = own(Manifold.union(all.map((m) => own(toManifold(m)))));
+    if (out.status() !== "NoError") throw new Error(`the parts don't join: ${out.status()}`);
+    const { positions, indices } = meshOf(out, owned);
+    return { positions, indices };
+  } finally {
+    for (const m of owned) m.delete();
+  }
+}
+
 /** Index a triangle soup, merging corners at equal positions. */
 function indexSoup(tris) {
   const index = new Map(), positions = [], indices = [];

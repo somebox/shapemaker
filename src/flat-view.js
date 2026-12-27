@@ -22,6 +22,7 @@ function partLabel(part) {
   if (part.kind === "net") return `Net ${part.name.replace(/^net /, "")} · ${plural(part.panels.length, "face")} · ${see}`;
   if (part.kind === "connector") return `Connector ${part.name.replace(/^connector /, "")} · ${see}`;
   if (part.kind === "gauge") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · try it in the fit strip`;
+  if (part.kind === "sprue") return "Sprue · snap the parts off its points";
   if (part.kind === "coupon") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · cut this first to check the slot fit`;
   return part.name;
 }

@@ -26,6 +26,8 @@
 import { fromFaceFrame } from "../faceframe.js";
 import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly, cornerRadii, roundCorners } from "./geom2.js";
 import { hullBody } from "./bodies.js";
+import { loft } from "./prism.js";
+import { postTo } from "./sprues.js";
 import { strokeText, textWidth } from "./font.js";
 
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -349,21 +351,33 @@ export function standing(kind, { con, first }) {
  * A connector as closed convex solids to join, and the strokes of its letter
  * to cut out of the base, as triangles in local coordinates.
  * @param {{ con: object, letter: string, even: boolean }} kind
- * @param {{ long: number, tw: number, teeth: number[][] }} d  long: a tab's
- *   length; teeth: a tab's tooth profile from the shoulder up, as [height,
- *   how far out]
+ * @param {{ long: number, tw: number, teeth: number[][], sprues?: boolean }} d
+ *   long: a tab's length; teeth: a tab's tooth profile from the shoulder up,
+ *   as [height, how far out]; sprues: with posts that hold up the ends of
+ *   steep tabs
  */
-export function connectorSolids({ con, letter, even }, { long, tw, teeth }) {
+export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues = false }) {
+  const posts = [];
   const add_ = [upright(con.plate, ringAt(con.plate, BASE))];
   for (const a of con.arms) {
     const [l0, l1] = a.ledge, n = a.top.length;
     const top = l0 ? [l0, ...a.top, l1] : a.top;
     add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, n, n + 1], a.top.map((_, i) => i + 1)]));
     const place = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
-    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope: undercut(a, long) }));
+    const slope = undercut(a, long);
+    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope }));
+    if (sprues && a.lean > LEAN_MAX) posts.push(...postsFor(con, a, long, slope, place));
   }
   for (const { strip, top } of linksOf(con)) add_.push(loft([ringAt(strip, RIM), top]));
-  return { solids: add_, cuts: letterCuts(con, letter, even) };
+  return { solids: add_, cuts: letterCuts(con, letter, even), posts };
+}
+
+/** Posts under a steep tab: one near its end, two when it's wide. */
+function postsFor(con, a, long, slope, place) {
+  const ring = a.shape.ring(0.15), low = Math.max(...ring.map((q) => q[0]));
+  const ys = ring.filter((q) => q[0] > low - 0.3).map((q) => q[1]), lo = Math.min(...ys), hi = Math.max(...ys);
+  const out = unit(a.g3.slice(0, 2));
+  return (hi - lo > 5 ? [lo + 1, hi - 1] : [(lo + hi) / 2]).map((y) => postTo(place(low - 0.25 - slope * (long - 0.45), y, long - 0.45), out, con.plate));
 }
 
 /** A flat ring at height z. */
@@ -508,28 +522,6 @@ function letterCuts(con, letter, even) {
     const ring = [sub(sub(p, u), m), sub(add(q, u), m), add(add(q, u), m), add(sub(p, u), m)];
     return loft([ring.map(([x, y]) => [x, y, -1]), ring.map(([x, y]) => [x, y, CUT])]);
   }));
-}
-
-/**
- * The closed solid through rings of as many points, bottom to top,
- * counter-clockwise from above. `caps`: the flat pieces the end rings are
- * made of, when they aren't one.
- */
-function loft(rings, caps = null) {
-  const tris = [], n = rings[0].length, a = rings[0], b = rings[rings.length - 1];
-  for (const cap of caps ?? [rings[0].map((_, i) => i)]) {
-    for (let i = 1; i + 1 < cap.length; i++) {
-      const [p, q, r] = [cap[0], cap[i], cap[i + 1]];
-      tris.push([a[p], a[r], a[q]], [b[p], b[q], b[r]]);
-    }
-  }
-  for (let r = 0; r + 1 < rings.length; r++) {
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, lo = rings[r], hi = rings[r + 1];
-      tris.push([lo[i], lo[j], hi[j]], [lo[i], hi[j], hi[i]]);
-    }
-  }
-  return tris;
 }
 
 /** A convex polygon cut down to what lies inside another, both counter-clockwise. */

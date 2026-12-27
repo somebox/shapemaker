@@ -18,6 +18,11 @@ import { fmt, plural, sandAngle } from "./summary.js";
 
 export { designStem };
 
+/** What lies on a plate, its sprue last. */
+const onPlate = (plate) => (plate.sprue ? [...plate.items, plate.sprue] : plate.items);
+/** Does this plate wait for something to be made solid: its sprue, a connector, or a handle with a connector's tab? */
+const waits = (plate) => (plate.sprue ? !plate.mesh : plate.items.some(({ part }) => (part.solids || part.kind === "connector") && !part.mesh));
+
 /** What each cut-file layer does, in words. */
 export const LAYER_NAMES = Object.freeze({ cut: "cut", mark: "engrave", valley: "valley fold", mountain: "mountain fold", score: "score" });
 
@@ -45,11 +50,11 @@ export function sheetViews(prod) {
     const nth = count.get(plate.letter) > 1 ? k : "";
     return {
       kind: "plate", plate, id: `${joined ? CONNECTORS : `clips${plate.letter}`}${k > 1 ? `-${k}` : ""}`,
-      label: `Print ${joined ? CONNECTORS : plate.letter}${nth && `-${nth}`}`, items: plate.items, size: bed,
+      label: `Print ${joined ? CONNECTORS : plate.letter}${nth && `-${nth}`}`, items: onPlate(plate), size: bed,
     };
   });
   const { gripTest } = prod.sheet;
-  const grip = gripTest ? [{ kind: "grip", plate: gripTest, id: "grip-test", label: "Print grip test", items: gripTest.items, size: bed }] : [];
+  const grip = gripTest ? [{ kind: "grip", plate: gripTest, id: "grip-test", label: "Print grip test", items: onPlate(gripTest), size: bed }] : [];
   return [...boards, ...grip, ...plates];
 }
 
@@ -105,9 +110,8 @@ function sheetArtifacts(prod, stem0) {
   // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_connectors.stl.
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
   const bed = cutting ? PRINT_BEDS[m.printBed] : null;
-  // Connectors, and a grip test with their tab, wait until they've been made solid.
   const grip = views.find((v) => v.kind === "grip");
-  if (grip && grip.items.every((it) => !it.part.solids || it.part.mesh)) {
+  if (grip && !waits(grip.plate)) {
     const name = `${stem}_grip-test`;
     files.push({
       id: grip.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
@@ -118,16 +122,16 @@ function sheetArtifacts(prod, stem0) {
   }
   for (const view of views.filter((v) => v.kind === "plate")) {
     const { plate } = view;
-    if (plate.items.some((it) => it.part.kind === "connector" && !it.part.mesh)) continue;
+    if (waits(plate)) continue;
     const name = `${stem}_${view.id}`;
     const n = plate.items.length;
     const letters = [...new Set(plate.items.map((it) => it.part.name.replace(/^connector /, "")))];
     files.push({
       id: view.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
       detail: plate.letter === CONNECTORS
-        ? `${plural(n, "connector")}${letters.length <= 6 ? ` (${letters.join(", ")})` : ""}, base down, ${prod.sheet.connectorKinds.some((k) => k.hangs) ? "supports under steep tabs" : "no supports"} · ${bed.label}`
-        : `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick ?? prod.sheet.dims.t)} mm thick · ${bed.label}`,
-      thumb: () => thumbSvg(plate.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
+        ? `${plural(n, "connector")}${letters.length <= 6 ? ` (${letters.join(", ")})` : ""}, base down, ${prod.sheet.connectorKinds.some((k) => k.hangs) ? "supports under steep tabs" : "no supports"}${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`
+        : `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick ?? prod.sheet.dims.t)} mm thick${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`,
+      thumb: () => thumbSvg(view.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
       bytes: () => writeBinaryStl(plateMesh(plate, prod.sheet.dims.t), { header: name }),
     });
   }
@@ -198,6 +202,10 @@ export function exportNotes(prod) {
   if (prod.process === "cut" && prod.sheet.stats.connectors) {
     notes.push(`Connectors print standing on their flat side${prod.sheet.connectorKinds.some((k) => k.hangs) ? "" : ", without supports"}. ${prod.job.cut.labels ? `The letter there matches the ones by the slots${prod.sheet.connectorKinds.some((k) => !k.even) ? "; a dot marks the tab for the slot whose letter has one" : ""}.` : "The letter there tells the kinds apart; turn Labels on to mark the slots to match."} PETG bends further than PLA before it breaks.`);
     notes.push("Put each connector on with the first panel that reaches it, from the inside. Once two of its panels are in place it can't go in any more. Then push every further panel straight onto its tabs.");
+  }
+  if (prod.process === "cut" && prod.sheet.plates.some((p) => p.sprue)) {
+    const posts = prod.sheet.plates.some((p) => p.sprue?.posts);
+    notes.push(`Leave the printed parts on their sprues until you need them, then snip or twist each off at the points and trim what stays behind.${posts ? " Trim the posts' points off the tabs especially: a tab with a burr won't go into its slot." : ""}`);
   }
   if (prod.process === "fold" && prod.job.fold.foldStyle === "score" && prod.job.fold.join !== "sew") {
     notes.push("Cut the fold strip on a scrap first: V and M should fold cleanly without cutting through; P is a perforated line for comparison.");

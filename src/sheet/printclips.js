@@ -10,6 +10,7 @@
 import { packParts } from "./layout.js";
 import { apply } from "./geom2.js";
 import { clipPrism } from "./prism.js";
+import { spruesFor, SPRUE_GAP, SPRUE_MARGIN } from "./sprues.js";
 
 /** The `letter` of a plate of connectors. */
 export const CONNECTORS = "connectors";
@@ -27,9 +28,10 @@ export const PRINT_BEDS = Object.freeze({
  * connectors of every kind together, since each carries its letter.
  * @param {{ name: string, paths: object[] }[]} clips
  * @param {{ w: number, h: number }} bed
- * @returns {{ letter: string, items: { part: object, tf: object }[], oversize: boolean }[]}
+ * @param {boolean} [sprues]  join what's on a plate
+ * @returns {{ letter: string, items: { part: object, tf: object }[], oversize: boolean, sprue?: object | null }[]}
  */
-export function clipPlates(clips, bed) {
+export function clipPlates(clips, bed, sprues = false) {
   const byLetter = new Map();
   for (const c of clips) {
     const letter = c.kind === "connector" ? CONNECTORS : c.name.replace(/^clip /, "");
@@ -37,9 +39,15 @@ export function clipPlates(clips, bed) {
   }
   const plates = [];
   for (const [letter, set] of [...byLetter].sort(([a], [b]) => a.length - b.length || a.localeCompare(b))) {
-    for (const board of packParts(set, bed, { marginMm: 5, gapMm: 3 }).boards) plates.push({ letter, items: board.items, oversize: !!board.oversize });
+    for (const board of onBed(set, bed, sprues)) plates.push({ letter, ...board, oversize: !!board.oversize });
   }
   return plates;
+}
+
+/** Parts laid out on as many beds as they take, with sprues if asked. */
+export function onBed(parts, bed, sprues = false) {
+  const { boards } = packParts(parts, bed, sprues ? { marginMm: SPRUE_MARGIN, gapMm: SPRUE_GAP } : { marginMm: 5, gapMm: 3 });
+  return sprues ? boards.map((board) => ({ ...board, sprue: spruesFor(board.items, bed) })) : boards;
 }
 
 /**
@@ -47,9 +55,11 @@ export function clipPlates(clips, bed) {
  * as thick as its part says (a printed clip's width), else t. Triangles
  * share a point where they meet, and every point is on one surface (a
  * clip is solid), so the writer can repair an edge float32 cannot hold.
+ * A plate with sprues comes ready made, as one solid (buildConnectors).
  * @returns {{ positions: Float32Array, indices: Uint32Array, surface: Uint8Array }}
  */
 export function plateMesh(plate, t) {
+  if (plate.mesh) return { positions: new Float32Array(plate.mesh.positions), indices: plate.mesh.indices, surface: new Uint8Array(plate.mesh.positions.length / 3) };
   const tris = [], meshes = [];
   for (const { part, tf } of plate.items) {
     if (part.mesh) {
@@ -94,14 +104,28 @@ export function bedWarning(plates) {
 /**
  * Build each kind of connector's mesh, once, and hand it to every part of
  * that kind; and the grip test's, where its handles carry a connector's tab.
+ * Then join every plate that has sprues to them.
  * @param {ReturnType<import('./index.js').buildSheet>} sheet
  * @param {(solids: number[][][][], cuts: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} buildSolid
  *   from solid/csg.js, loaded
+ * @param {(meshes: object[], solids: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} [joinSolids]
+ *   from there too
  */
-export function buildConnectors(sheet, buildSolid) {
+export function buildConnectors(sheet, buildSolid, joinSolids) {
   const connectorKinds = sheet.connectorKinds.map((kind) => ({ ...kind, mesh: buildSolid(kind.solids, kind.cuts) }));
   const withMesh = (it) => (it.part.kind === "connector" ? { ...it, part: { ...it.part, mesh: connectorKinds[it.part.connector].mesh } } : it);
   const solid = (it) => (it.part.solids ? { ...it, part: { ...it.part, mesh: buildSolid(it.part.solids, it.part.cuts) } } : it);
-  const gripTest = sheet.gripTest && { ...sheet.gripTest, items: sheet.gripTest.items.map(solid) };
-  return { ...sheet, connectorKinds, gripTest, plates: sheet.plates.map((p) => ({ ...p, items: p.items.map(withMesh) })) };
+  const placed = ({ mesh: { positions: P, indices }, tf }) => {
+    const positions = new Float64Array(P.length);
+    for (let k = 0; k < P.length; k += 3) positions.set([...apply(tf, [P[k], P[k + 1]]), P[k + 2]], k);
+    return { positions, indices };
+  };
+  const onSprue = (plate) => {
+    if (!plate?.sprue) return plate;
+    const made = plate.items.filter(({ part }) => part.mesh).map(({ part, tf }) => placed({ mesh: part.mesh, tf }));
+    const flat = plate.items.filter(({ part }) => !part.mesh).map(({ part, tf }) => clipPrism(part, sheet.dims.t, tf));
+    return { ...plate, mesh: joinSolids(made, [...flat, ...plate.sprue.solids]) };
+  };
+  const gripTest = sheet.gripTest && onSprue({ ...sheet.gripTest, items: sheet.gripTest.items.map(solid) });
+  return { ...sheet, connectorKinds, gripTest, plates: sheet.plates.map((p) => onSprue({ ...p, items: p.items.map(withMesh) })) };
 }

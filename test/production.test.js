@@ -385,6 +385,28 @@ describe("produce", () => {
     assert.equal(await finishProduction(done), done);
   });
 
+  it("joins a plate's parts with sprues, once they've been made", async () => {
+    const shape = compileShape(dodeca), cut = { clipsBy: "print", gripMm: 0.35 };
+    const plate = (prod) => listArtifacts(prod).find((f) => f.id === "clipsA");
+    const plain = produce(shape, { process: "cut", cut });
+    assert.equal(plain.connectors, null);
+    assert.equal(settingNote(plain, "sprues"), "", "off unless asked for");
+    const prod = produce(shape, { process: "cut", cut: { ...cut, sprues: true } });
+    assert.equal(prod.connectors.pending, true);
+    assert.equal(plate(prod), undefined, "its file waits");
+    assert.match(settingNote(prod, "sprues"), /^\d+ runners\.$/);
+    const done = await finishProduction(prod);
+    assert.equal(done.connectors.error, undefined);
+    assert.match(plate(done).detail, /^30 clips A, flat, .* on a sprue/);
+    assert.ok(plate(done).bytes().byteLength > plate(plain).bytes().byteLength);
+    const view = sheetViews(done).find((v) => v.id === "clipsA");
+    assert.equal(view.items.length, 31);
+    assert.equal(view.items.at(-1).part.kind, "sprue");
+    assert.match(headline(done), /30 printed clips/, "a sprue is no part to count");
+    assert.ok(exportNotes(done).some((n) => /sprues/.test(n)));
+    assert.equal(exportNotes(plain).some((n) => /sprues/.test(n)), false);
+  });
+
   it("says what sanding the edges comes to, before and after it's chosen", () => {
     const shape = compileShape({ base: "rhombictriaconta", circumdiameterMm: 135, ...closed });
     const at = (cut) => produce(shape, { process: "cut", cut: { sheetMm: 2, ...cut } });

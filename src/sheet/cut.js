@@ -117,6 +117,7 @@ const CLIP_SIZES = Object.freeze({
  *   edges?: 'square'|'sanded',  sanded: panels are cut larger by what sanding
  *     their edges to the seam's angle takes off
  *   cornerMm?: number,  how far sharp corners are eased; 0 leaves them
+ *   sprues?: boolean,  printed parts come with what a plate's sprues need (sprues.js)
  *   labels?: boolean,
  *   openings?: { generator: object, borderFraction: number, filletMm: number } | null,
  * }} opts
@@ -246,7 +247,7 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0, tab: commonestTab(connectors), corner,
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, grip: opts.gripMm ?? 0, tab: commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
     // A printed tab's chamfers clear an eased corner of its slot; one cut
     // from the sheet is square, and needs the slot square.
     slotCorner: printed ? Math.min(corner, tabChamfer(tw, t)) : 0,
@@ -392,9 +393,10 @@ function cutWith(extracted, opts, size) {
 
   // Connectors, for the print plates: what each covers of the bed.
   for (const [i, kind] of kinds.entries()) {
-    const pts = convexHull(kind.solids.flat(2).map(([x, y]) => [x, y]));
+    const pts = convexHull([...kind.solids, ...kind.posts.flatMap((x) => x.solids)].flat(2).map(([x, y]) => [x, y]));
+    const held = dims.sprues && { grab: edgesOf(kind.con.plate), feet: [kind.con.plate], posts: kind.posts };
     for (const { con } of kind.uses) {
-      parts.push({ name: `connector ${kind.letter}`, kind: "connector", connector: i, vertex: con.vertex, print: true, paths: [{ layer: "cut", closed: true, pts }] });
+      parts.push({ name: `connector ${kind.letter}`, kind: "connector", connector: i, vertex: con.vertex, print: true, paths: [{ layer: "cut", closed: true, pts }], ...held });
     }
   }
 
@@ -522,6 +524,9 @@ function grownOutline(panel, sides, d, around, t) {
   }
   return left.filter((p, i) => len(sub(p, left[(i + 1) % left.length])) > 0.01);
 }
+
+/** A polygon's edges as [from, to], the polygon on their left. */
+const edgesOf = (poly) => poly.map((p, i) => [p, poly[(i + 1) % poly.length]]);
 
 /** A hole as cut: the beam widens it, so it's drawn that much smaller. */
 const easedHole = (pts, radii, kerf) =>
@@ -861,7 +866,7 @@ function panelIdLabel(text, outline, sides) {
  * panels' inner surfaces leave the edge point O at the dihedral θ, the clip
  * sits on the inside and sends one tab through each panel's slot.
  */
-function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed, corner }) {
+function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed, corner, sprues }) {
   const a = plan.th;
   const dA = [-1, 0], nA = [0, 1], dB = [-Math.cos(a), -Math.sin(a)], nB = [Math.sin(a), -Math.cos(a)];
   const bisIn = [Math.cos(Math.PI + a / 2), Math.sin(Math.PI + a / 2)];
@@ -894,7 +899,9 @@ function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, g
     const at = mul(bisIn, (0.5 * D) / Math.sin(a / 2));
     for (const pts of strokeText(letter, Math.min(3, 0.4 * D), at, [1, 0], [0, 1])) paths.push({ layer: "mark", closed: false, pts });
   }
-  return { name: `clip ${letter}`, kind: "clip", paths, ...(printed && { teeth, chamfer: tabChamfer(tw, t) }) };
+  return { name: `clip ${letter}`, kind: "clip", paths, ...(printed && { teeth, chamfer: tabChamfer(tw, t) }),
+    // Sprues touch its back, where nothing bears on a panel.
+    ...(sprues && { feet: [poly], grab: edgesOf(poly).filter(([p, q]) => [nA, nB].every((n) => dot(mul(add(p, q), 0.5), n) < -0.5)) }) };
 }
 
 /** A printed clip's chamfer, small enough to leave a thin sheet's tab whole. */
@@ -949,7 +956,7 @@ export const GRIPS = Object.freeze([["MDF", 0.2], ["Ply", 0.35], ["Card", 0.45]]
  * strip: one notch in the back for the lowest teeth, two for the next, three
  * for the highest.
  */
-export function gripGauges({ t, long, w, tw }, { printed, kerfMm = 0 }) {
+export function gripGauges({ t, long, w, tw, sprues }, { printed, kerfMm = 0 }) {
   const W = Math.max(18, w + 6), H = 10, step = 4;
   return GRIPS.map(([name, grip], i) => {
     const x0 = -w / 2, n = i + 1;
@@ -962,15 +969,19 @@ export function gripGauges({ t, long, w, tw }, { printed, kerfMm = 0 }) {
       name: `grip ${name}`, kind: "gauge", thick: tw,
       paths: [{ layer: "cut", closed: true, pts }],
       ...(printed && { teeth, chamfer: tabChamfer(tw, t) }),
+      ...(printed && sprues && { feet: [poly], grab: handleEdges(poly) }),
     };
   });
 }
 
+/** Where sprues may touch a handle: its sides and back, not beside its tab. */
+const handleEdges = (poly) => edgesOf(poly).filter(([p, q]) => (p[1] + q[1]) / 2 < -1 && len(sub(q, p)) > 1.6);
+
 /** The same for connectors: their commonest tab, on handles that print standing as a connector does. */
-export function connectorGauges({ tab, long, tw }) {
+export function connectorGauges({ tab, long, tw, sprues }) {
   return GRIPS.map(([name, grip], i) => {
     const { outline, solids, cuts } = tabHandle(tab, { long, tw, teeth: toothProfile(long, grip), notches: i + 1 });
-    return { name: `grip ${name}`, kind: "gauge", paths: [{ layer: "cut", closed: true, pts: outline }], solids, cuts };
+    return { name: `grip ${name}`, kind: "gauge", paths: [{ layer: "cut", closed: true, pts: outline }], solids, cuts, ...(sprues && { feet: [outline], grab: edgesOf(outline).filter(([p, q]) => len(sub(q, p)) > 1.6) }) };
   });
 }
 

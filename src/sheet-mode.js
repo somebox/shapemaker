@@ -336,7 +336,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     }
     const files = prod?.ok ? listArtifacts(prod).map((f) => ({ ...f, run: () => download(f.bytes(), f.name, f.mime) })) : [];
     const notes = prod?.ok ? exportNotes(prod) : [];
-    if (prod?.connectors?.pending) notes.unshift("Making the connectors… their print file follows in a moment.");
+    if (prod?.connectors?.pending) notes.unshift(`Making the ${prod.sheet.connectorKinds.length ? "connectors" : "sprues"}… the print files follow in a moment.`);
     ui.setFiles({ intro: fileIntro(), files, notes });
   }
 

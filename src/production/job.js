@@ -81,6 +81,10 @@ export const JOB_DEFS = Object.freeze({
       [0, "Off", "Smooth tabs. Use this for acrylic (plexi): teeth can crack it"],
       ...GRIPS.map(([name, mm]) => [mm, name, `Teeth ${mm} mm high: the tab slides in and resists coming out`]),
     ], { group: "clips", when: hasClips }),
+    choice("sprues", "Sprues", false, [
+      [false, "Off", "Every printed part stands by itself"],
+      [true, "On", "Runners join the parts on a plate by points that snap off, so none comes loose; posts hold up steep tabs"],
+    ], { group: "clips", when: printsClips, wide: true }),
     range("kerfMm", "Kerf", 0, 0.4, 0.01, "mm", 0, { group: "advanced" }),
     // Square slots grip their offcuts, and sharp corners tear.
     range("cornerMm", "Ease corners", 0, 2, 0.1, "mm", 0.5, { group: "advanced" }),

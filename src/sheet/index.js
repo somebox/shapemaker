@@ -11,7 +11,7 @@ import { buildCut, fitCoupon, gripGauges, connectorGauges, END_PLAY } from "./cu
 import { buildFold } from "./fold.js";
 import { packParts, BOARD_PROFILES } from "./layout.js";
 import { boardSvg, LAYERS } from "./svg.js";
-import { clipPlates, bedWarning, PRINT_BEDS } from "./printclips.js";
+import { clipPlates, onBed, bedWarning, PRINT_BEDS } from "./printclips.js";
 
 export { BOARD_PROFILES, PRINT_BEDS, LAYERS, boardSvg };
 
@@ -40,8 +40,8 @@ export function buildSheet(skeleton, opts) {
   // Printed clips go to print plates instead of the boards.
   const printed = parts.filter((p) => p.print);
   const { boards, oversize } = packParts(parts.filter((p) => !p.print), opts.board, { marginMm: opts.marginMm, gapMm: opts.gapMm });
-  const plates = printed.length ? clipPlates(printed, opts.printBed ?? PRINT_BEDS["prusa-core-one"]) : [];
-  const gripTest = gauges && onPlates ? packParts(gauges, opts.printBed ?? PRINT_BEDS["prusa-core-one"], { marginMm: 5, gapMm: 3 }).boards[0] : null;
+  const plates = printed.length ? clipPlates(printed, opts.printBed ?? PRINT_BEDS["prusa-core-one"], opts.sprues) : [];
+  const gripTest = gauges && onPlates ? onBed(gauges, opts.printBed ?? PRINT_BEDS["prusa-core-one"], opts.sprues)[0] : null;
   const warnings = [...res.warnings];
   if (oversize.length) warnings.push(`${oversize.length} parts are larger than the board (${oversize.slice(0, 3).join(", ")}…)`);
   const offBed = bedWarning(plates);

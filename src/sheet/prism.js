@@ -1,6 +1,7 @@
 /**
  * Chamfered prism over a flat outline: a printed clip's solid, shared by the
- * print plates and the 3D assembly.
+ * print plates and the 3D assembly. And lofts, which connectors and sprues
+ * are made of.
  */
 
 import { area, apply, offsetPolygon } from "./geom2.js";
@@ -111,4 +112,26 @@ function dropShortEdges(P, min) {
     else i++;
   }
   return out;
+}
+
+/**
+ * The closed solid through rings of as many points, bottom to top,
+ * counter-clockwise from above. `caps`: the flat pieces the end rings are
+ * made of, when they aren't one.
+ */
+export function loft(rings, caps = null) {
+  const tris = [], n = rings[0].length, a = rings[0], b = rings[rings.length - 1];
+  for (const cap of caps ?? [rings[0].map((_, i) => i)]) {
+    for (let i = 1; i + 1 < cap.length; i++) {
+      const [p, q, r] = [cap[0], cap[i], cap[i + 1]];
+      tris.push([a[p], a[r], a[q]], [b[p], b[q], b[r]]);
+    }
+  }
+  for (let r = 0; r + 1 < rings.length; r++) {
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, lo = rings[r], hi = rings[r + 1];
+      tris.push([lo[i], lo[j], hi[j]], [lo[i], hi[j], hi[i]]);
+    }
+  }
+  return tris;
 }

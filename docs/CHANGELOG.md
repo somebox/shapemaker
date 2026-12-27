@@ -32,6 +32,11 @@ onward every release gets a full entry here, and breaking changes to the
   strip made before this don't match the new slots exactly. Slots for
   laser-cut clips stay square, since the clips' tabs are. Saved designs get
   the new corners too; 0 brings the old ones back.
+- **Cut: Sprues** for printed parts, off to start with. Runners on the bed join
+  the parts of a plate, as on a model kit, by points that snap off, so none
+  comes loose while it prints. Posts hold up the ends of tabs that lean over
+  50°. The parts themselves don't change. Checked in PrusaSlicer, not printed
+  yet.
 - Cut says when a design can't be put together as it is: panels held in one
   place or none, panels that run into or lock out one another because the
   sheet is too thick for a deep dimple or spike, connectors too small for
