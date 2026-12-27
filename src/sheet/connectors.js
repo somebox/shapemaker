@@ -3,7 +3,8 @@
  * by one tab.
  *
  * A connector stands on a flat base that faces the middle of the shape, the
- * side nobody sees, and prints in that pose without supports. Seen along
+ * side nobody sees, and prints in that pose, without supports unless its tabs
+ * are thin and lean far over (overhangOf). Seen along
  * its axis the panels round a vertex never overlap, so everything under
  * them is open and each part can rise straight up from the bed:
  *
@@ -374,10 +375,11 @@ export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues
 
 /** Posts under a steep tab: one near its end, two when it's wide. */
 function postsFor(con, a, long, slope, place) {
-  const ring = a.shape.ring(0.15), low = Math.max(...ring.map((q) => q[0]));
+  // The tab as it is where the points go in: cut back below, and narrower there on a corner tab.
+  const z = long - 0.45, ring = a.shape.ring(0.15, slope * z), low = Math.max(...ring.map((q) => q[0]));
   const ys = ring.filter((q) => q[0] > low - 0.3).map((q) => q[1]), lo = Math.min(...ys), hi = Math.max(...ys);
   const out = unit(a.g3.slice(0, 2));
-  return (hi - lo > 5 ? [lo + 1, hi - 1] : [(lo + hi) / 2]).map((y) => postTo(place(low - 0.25 - slope * (long - 0.45), y, long - 0.45), out, con.plate));
+  return (hi - lo > 5 ? [lo + 1, hi - 1] : [(lo + hi) / 2]).map((y) => postTo(place(low - 0.25, y, z), out, con.plate));
 }
 
 /** A flat ring at height z. */

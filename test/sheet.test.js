@@ -5,16 +5,16 @@ import { DEFAULT_STATE } from "../src/schema.js";
 import { OPENING_GENERATORS } from "../src/solid/shell.js";
 import { extractPanels, dividedOpenings, panelOpenings } from "../src/sheet/panels.js";
 import { buildSheet, boardSvg, BOARD_PROFILES } from "../src/sheet/index.js";
-import { area, apply, bbox, insetEdges, offsetPolygon, centroid, convexHull, convexOverlap, nearestOn, pointInPoly, polysOverlap, roundCorners } from "../src/sheet/geom2.js";
-import { plateMesh, buildConnectors, PRINT_BEDS } from "../src/sheet/printclips.js";
+import { area, apply, bbox, insetEdges, isConvex, offsetPolygon, centroid, convexHull, convexOverlap, nearestOn, pointInPoly, polysOverlap, roundCorners } from "../src/sheet/geom2.js";
+import { plateMesh, buildConnectors, looseParts, looseWarning, PRINT_BEDS } from "../src/sheet/printclips.js";
 import { spruesFor } from "../src/sheet/sprues.js";
 import { fromFaceFrame } from "../src/faceframe.js";
 import { standing, sturdy } from "../src/sheet/connectors.js";
 import { panelClashes } from "../src/sheet/bodies.js";
+import { GRIPS } from "../src/sheet/cut.js";
 import { printedClipSolid } from "../src/sheet/assembly.js";
 import { chamferedPrism, clipPrism } from "../src/sheet/prism.js";
 import { writeBinaryStl } from "../src/export/stl.js";
-import { DEGENERATE_AREA2 } from "../src/mesh.js";
 import { loadCsg, buildSolid, joinSolids } from "../src/solid/csg.js";
 
 const skeletonOf = (state) =>
@@ -316,6 +316,61 @@ describe("sheet cut mode", () => {
       }
     });
 
+    it("puts Grip's teeth on every tab, of connectors and handles alike", async () => {
+      await loadCsg();
+      const D3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      /** How far a mesh stands out past a tab's flanks, at most; `on` takes a point to the tab's axes. */
+      const proud = ({ positions: P }, shape, long, on) => {
+        const ring = shape.ring(), pts = Array.from({ length: P.length / 3 }, (_, k) => on([P[3 * k], P[3 * k + 1], P[3 * k + 2]])).filter((q) => q[2] > 0.2 && q[2] < long + 1e-6);
+        return shape.flanks.map((i) => {
+          const p = ring[i], q = ring[(i + 1) % ring.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]), u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+          const beside = pts.map(([x, y]) => [(x - p[0]) * u[0] + (y - p[1]) * u[1], (x - p[0]) * u[1] - (y - p[1]) * u[0]]).filter(([along, out]) => along > -1e-6 && along < l + 1e-6 && Math.abs(out) < 1);
+          return Math.max(...beside.map(([, out]) => out));
+        });
+      };
+      for (const grip of [0, ...GRIPS.map(([, mm]) => mm)]) {
+        const res = joined(RHOMBIC[0], { ...RHOMBIC[1], gripMm: grip, coupon: true }), { long, tab } = res.dims;
+        for (const { con, mesh } of res.connectorKinds) {
+          for (const a of con.arms) {
+            const on = (p) => { const q = p.map((v, k) => v - a.c3[k]); return [D3(q, a.g3), D3(q, a.h3), D3(q, a.n3)]; };
+            for (const out of proud(mesh, a.shape, long, on)) assert.ok(Math.abs(out - grip) < 1e-6, `a tab's teeth stand out ${out} mm, not ${grip}`);
+          }
+        }
+        assert.equal(res.gripTest?.items.length ?? 0, grip ? GRIPS.length : 0);
+        for (const [i, { part }] of (res.gripTest?.items ?? []).entries()) {
+          for (const out of proud(part.mesh, tab, long, ([x, y, z]) => [-y, x, z - 8])) assert.ok(Math.abs(out - GRIPS[i][1]) < 1e-6, `${part.name}: ${out} mm`);
+        }
+      }
+    });
+
+    it("engraves each connector's letter, and a dot where its first tab goes", () => {
+      const res = cut({ base: "cuboctahedron", circumdiameterMm: 150 }, { join: "clips", clipPlace: "intersections" });
+      const [kind] = res.connectorKinds;
+      assert.equal(kind.even, false);
+      assert.equal(kind.letter, "A");
+      // Cut into the base: two strokes of an A, in five pieces, and the dot by the first tab.
+      assert.ok(kind.cuts.length > 1);
+      const near = (p, tris) => Math.min(...tris.flat().map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])));
+      const dot = kind.cuts.at(-1), dists = kind.con.arms.map((a) => near(a.c3, dot));
+      assert.ok(dists[0] < 1 && dists.slice(1).every((d) => d > 3), `the dot is ${dists} mm from the tabs`);
+      const isDot = (pts) => pts.length === 2 && Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) < 0.5;
+      let dots = 0;
+      for (const use of kind.uses) {
+        const to3 = standing(kind, use), at = kind.con.arms.map((a) => to3(a.c3));
+        for (const arm of use.con.arms) {
+          const f = arm.panel.frame, foot = fromFaceFrame(f, ...arm.center);
+          // Which of the kind's tabs comes through here when it stands in place.
+          const which = at.findIndex((p) => Math.hypot(...D3.sub(p, foot)) < 0.05);
+          assert.ok(which >= 0);
+          const marks = res.parts.find((p) => p.panel === arm.panel.id).paths.filter((p) => p.layer === "mark");
+          const here = marks.filter(({ pts }) => isDot(pts) && Math.hypot(pts[0][0] + arm.center[0], pts[0][1] - arm.center[1]) < 9);
+          assert.equal(here.length, which === 0 ? 1 : 0, `vertex ${use.con.vertex}, tab ${which}`);
+          dots += here.length;
+        }
+      }
+      assert.equal(dots, kind.uses.length);
+    });
+
     it("fills a pocket sealed between a connector's parts", async () => {
       await loadCsg();
       const res = joined({ base: "icosidodeca", spike: 2, circumdiameterMm: 135 }, { sheetMm: 2, clipWidthMm: 4, clipSize: "medium", gripMm: 0.35 });
@@ -343,6 +398,34 @@ describe("sheet cut mode", () => {
       assert.deepEqual(panelClashes(outlines(res.parts), 3), { overlap: 0, locked: 0 });
       // As ties leave them, faces only just meeting, they lock.
       assert.ok(panelClashes(outlines(cut(GREAT, { join: "ties" }).parts), 3).locked > 0);
+    });
+
+    it("counts panels that run into each other", () => {
+      const res = cut({ base: "cube", circumdiameterMm: 150 }, { join: "ties" }), own = res.extracted.panels.map((panel) => ({ panel, outline: panel.outline }));
+      assert.equal(panelClashes(own, 3).overlap, 0);
+      // Two neighbours a millimetre too large all round meet at their edge.
+      const { a, b } = res.extracted.joints[0], large = own.map((x, i) => (i === a || i === b ? { ...x, outline: offsetPolygon(x.outline, 1) } : x));
+      assert.equal(panelClashes(large, 3).overlap, 2);
+      assert.equal(panelClashes(own.map((x) => ({ ...x, top: offsetPolygon(x.outline, 4) })), 3).overlap, 6, "sanded edges too");
+    });
+
+    // Each of these is a design as small as was found to get the warning.
+    it("warns about tabs, letters and panels that won't come out", () => {
+      const at = { join: "clips", clipPlace: "intersections" }, RHOMB = { base: "rhombictriaconta", circumdiameterMm: 135 };
+      for (const [state, opts, words] of [
+        [{ ...RHOMB, spike: 0.4 }, { sheetMm: 3, clipWidthMm: 2, clipSize: "small" }, /^20 connectors have thin tabs that lean too far to print without supports/],
+        [{ base: "dodecahedron", spike: 1.5, truncate: 20, circumdiameterMm: 240 }, { sheetMm: 2, clipWidthMm: 2 }, /^20 connectors are too small to carry their letter/],
+        [{ base: "tetrahedron", truncate: 20, circumdiameterMm: 80 }, { edges: "sanded", openings: { ...small, filletMm: 4.5 } }, /^12 edges have no room to mark their sanding angle/],
+        [{ base: "tetrahedron", spike: 0.4, truncate: 20, circumdiameterMm: 80 }, { sheetMm: 6 }, /^12 panels vanish after the valley insets/],
+        [RHOMB, { sheetMm: 0.5 }, /^Tabs through a sheet this thin are too short to hold by themselves/],
+      ]) {
+        const said = (o) => cut(state, { ...at, ...o }).warnings.filter((w) => words.test(w)).length;
+        assert.equal(said(opts), 1, `${words}`);
+      }
+      const roomy = cut({ ...RHOMB, circumdiameterMm: 200 }, { ...at, edges: "sanded" });
+      assert.deepEqual(roomy.warnings, []);
+      const { stats, parts } = cut({ base: "tetrahedron", spike: 0.4, truncate: 20, circumdiameterMm: 80 }, { ...at, sheetMm: 6 });
+      assert.equal(parts.filter((p) => p.kind === "panel").length, stats.panels - 12, "what vanished isn't cut");
     });
 
     it("says when the sheet is too thick for the shape", () => {
@@ -382,7 +465,10 @@ describe("sheet cut mode", () => {
     });
 
     it("keeps openings off an edge that a valley cuts back", () => {
-      const res = cut(GREAT, { join: "clips", clipPlace: "intersections", sheetMm: 5, openings: small });
+      // Without the rule, 24 of these panels have an opening through their edge.
+      const res = cut({ base: "cuboctahedron", spike: 0.2, circumdiameterMm: 260 }, { join: "clips", clipPlace: "intersections", sheetMm: 8, openings: { ...small, borderFraction: 0.3 } });
+      assert.ok(res.joins.some((j) => j.trim > 0));
+      assert.ok(res.parts.filter((p) => p.kind === "panel" && !p.filled).length > 0, "some panels are open");
       for (const part of res.parts.filter((p) => p.kind === "panel")) {
         const [outline, ...holes] = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
         for (const h of holes) for (const q of h) assert.ok(pointInPoly(q, outline), `${part.name}: a hole crosses the outline`);
@@ -473,11 +559,47 @@ describe("sheet cut mode", () => {
     for (const q of left) assert.ok(q[0] >= -1e-9 && q[0] <= 20 && q[1] >= -1e-9 && q[1] <= 18, String(q));
     assert.deepEqual(insetEdges(P, [1, 0, 0, 0]).length, 4);
     assert.equal(insetEdges(P, [9, 9, 9, 9]).length < 3, true);
+    // A dented one too, except by the sides that run up to its dent: then
+    // nothing, rather than crossed lines.
+    const dented = [[0, 0], [10, 4], [20, 0], [11, 18], [9, 18]];
+    assert.equal(insetEdges(dented, [1, 1, 0, 0, 0]).length, 5);
+    const cut = insetEdges(dented, [0, 0, 3, 0, 3]);
+    assert.equal(cut.length, 4);
+    assert.ok(cut.some((p) => Math.hypot(p[0] - 10, p[1] - 4) < 1e-9), "the dent stays");
+    assert.ok(cut.every((p) => pointInPoly(p, offsetPolygon(dented, 1e-6))));
+    assert.deepEqual(insetEdges(dented, [3, 0, 3, 0, 3]), []);
+  });
+
+  // Its three dented panels used to reach for kilometres, and clips never finished.
+  it("trims a dented panel at a valley to the part that's left", () => {
+    const state = { base: "octahedron", circumdiameterMm: 145, spike: 2.143, truncate: 32, jitter: 0.07 };
+    const res = cut(state, { sheetMm: 5 }), dented = res.extracted.panels.filter((p) => !isConvex(p.outline));
+    assert.equal(dented.length, 3);
+    for (const { id, outline } of dented) {
+      const [{ pts }] = res.parts.find((p) => p.panel === id).paths, reach = (P) => Math.max(...P.flat().map(Math.abs));
+      assert.ok(area(pts) > 0 && area(pts) < area(outline));
+      assert.ok(reach(pts) < reach(outline) + 1, `${reach(pts)} mm`);
+    }
+  });
+
+  it("gives edges clips where a valley takes the wood for their fingers", () => {
+    const res = cut({ base: "globe", points: 31, spike: 1.742, circumdiameterMm: 292 }, { join: "fingers", sheetMm: 6 });
+    assert.match(res.warnings.join(" "), /edges are cut short by a valley, with no room for fingers, and use clips/);
+    const turns = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for (const { name, paths: [{ pts }] } of res.parts.filter((p) => p.kind === "panel")) {
+      assert.ok(area(pts) > 0, name);
+      pts.forEach((a, i) => pts.slice(i + 2, i ? undefined : -1).forEach((c, k) => {
+        const b = pts[i + 1], d = pts[(i + k + 3) % pts.length];
+        assert.ok(!(turns(a, b, c) * turns(a, b, d) < -1e-9 && turns(c, d, a) * turns(c, d, b) < -1e-9), `${name} crosses itself`);
+      }));
+    }
   });
 
   it("glues an edge folded too flat for a clip", () => {
     const res = cut({ base: "globe", points: 22, spike: 0.57, circumdiameterMm: 220 }, { join: "clips", clipsBy: "print" });
-    for (const jn of res.joins.filter((x) => x.joint.dihedralDeg < 30)) assert.notEqual(jn.kind, "clips");
+    const folded = res.joins.filter((x) => x.joint.dihedralDeg < 30);
+    assert.ok(folded.length > 0);
+    for (const jn of folded) assert.notEqual(jn.kind, "clips");
     for (const plate of res.plates) assert.doesNotThrow(() => writeBinaryStl(plateMesh(plate, 3)));
   });
 
@@ -510,7 +632,7 @@ describe("sheet cut mode", () => {
 
     it("closes every toothed solid, and its plate writes", () => {
       for (const sheetMm of [1, 2, 3, 5]) {
-        for (const gripMm of [0.1, 0.35]) {
+        for (const [, gripMm] of GRIPS) {
           const res = onRhombic({ sheetMm, clipWidthMm: 4, gripMm });
           for (const plate of [res.gripTest, ...res.plates]) {
             const edges = new Map();
@@ -589,15 +711,22 @@ describe("sheet cut mode", () => {
     it("lie inside the opening the whole face would have, with a bar between them", () => {
       for (const base of ["cube", "dodecahedron", "rhombictriaconta"]) for (const subdivStyle of ["grid", "radial"]) for (const generator of [polygon, ellipse]) {
         const [panel] = panelsOf({ base, circumdiameterMm: 200, subdiv: 1, subdivStyle });
-        const cells = dividedOpenings(panel, generator, 0.4, 4.5, 2);
-        assert.equal(cells.length, panel.faces.length);
-        const m = centroid(panel.outline), whole = panel.outline.map((p) => p.map((x, k) => m[k] + (x - m[k]) * 0.6001));
-        for (const [i, cell] of cells.entries()) {
-          assert.ok(cell.every((q) => pointInPoly(q, whole)), `${base} ${subdivStyle}: inside the border`);
-          for (const other of cells.slice(i + 1)) {
-            const gap = Math.min(...cell.flatMap((p) => other.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1]))));
-            assert.ok(gap > 2 - 1e-6, `${base} ${subdivStyle}: a ${gap} mm bar`);
+        // A wide Border, whose bars are wider than they have to be, and a thin one that needs the least.
+        for (const [border, least] of [[0.4, 2], [0.03, 6]]) {
+          const cells = dividedOpenings(panel, generator, border, 4.5, least), gaps = [];
+          assert.equal(cells.length, panel.faces.length);
+          const m = centroid(panel.outline), whole = panel.outline.map((p) => p.map((x, k) => m[k] + (x - m[k]) * (1.0001 - border)));
+          for (const [i, cell] of cells.entries()) {
+            assert.ok(cell.every((q) => pointInPoly(q, whole)), `${base} ${subdivStyle}: inside the border`);
+            for (const other of cells.slice(i + 1)) {
+              assert.ok(!polysOverlap(cell, other), `${base} ${subdivStyle}: openings run together`);
+              // From each corner to the nearest point of the other's sides.
+              gaps.push(Math.min(...[[cell, other], [other, cell]].flatMap(([P, Q]) => P.map((p) => { const q = nearestOn(Q, p); return Math.hypot(p[0] - q[0], p[1] - q[1]); }))));
+            }
           }
+          const gap = Math.min(...gaps);
+          assert.ok(gap > least - 1e-6, `${base} ${subdivStyle}: a ${gap} mm bar`);
+          if (generator === polygon && least === 6) assert.ok(gap < 6.01, `${base} ${subdivStyle}: ${gap} mm, so the least doesn't apply`);
         }
       }
     });
@@ -615,6 +744,22 @@ describe("sheet cut mode", () => {
       assert.deepEqual(dividedOpenings(panel, polygon, 0.4, 4.5, 2), panelOpenings(panel, polygon, 0.4, 4.5));
       const dented = { outline: [[0, 0], [20, 0], [20, 20], [10, 5]], faceRings2d: [[[0, 0], [20, 0], [10, 5]], [[20, 0], [20, 20], [10, 5]]] };
       assert.deepEqual(dividedOpenings(dented, polygon, 0.4, 1, 2), panelOpenings(dented, polygon, 0.4, 1));
+    });
+
+    it("offers no Border that would leave a face without any opening", () => {
+      const at = (state, sheetMm, borderFraction, clipPlace) => cut(state, { join: "clips", clipPlace, sheetMm, openings: { generator: polygon, borderFraction, filletMm: 4.5 } });
+      const cube = { base: "cube", circumdiameterMm: 100, subdiv: 1, subdivStyle: "radial" };
+      // From 65% on, its cells are too small to open: that's not a way to open them.
+      const shut = at(cube, 6, 0.36, "middle");
+      assert.equal(shut.stats.filledPanels, 6);
+      assert.equal(shut.stats.minBorderFraction, Infinity);
+      assert.doesNotMatch(shut.warnings.join(" "), /raise Border/);
+      for (const [sheetMm, clipPlace] of [[2, "middle"], [3, "middle"], [3, "intersections"]]) {
+        const res = at(cube, sheetMm, 0.1, clipPlace), need = res.stats.minBorderFraction, open = (b) => at(cube, sheetMm, b, clipPlace).parts.filter((p) => p.kind === "panel" && !p.filled).length;
+        assert.equal(Math.round(need * 100) / 100, need, "in whole percent, as it's offered");
+        assert.equal(open(need), 6, `${need} opens them`);
+        assert.equal(open(need - 0.01), 0, "and nothing less does");
+      }
     });
 
     it("says when sub-faces come out too small to open", () => {
@@ -707,6 +852,7 @@ describe("sheet cut mode", () => {
   });
 
   describe("sprues", () => {
+    const D3 = { sub: (a, b) => a.map((x, i) => x - b[i]) };
     const bed = PRINT_BEDS["prusa-core-one"];
     const printed = { join: "clips", sheetMm: 3, clipWidthMm: 4, clipSize: "medium", gripMm: 0.35 };
     const connectors = { ...printed, clipPlace: "intersections" }, clips = { ...printed, clipPlace: "middle", clipsBy: "print" };
@@ -774,11 +920,67 @@ describe("sheet cut mode", () => {
       }
     });
 
+    it("reach the tab with every post, also where its cut-back end is narrower", () => {
+      const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      let posts = 0;
+      for (const seed of [1, 4, 5]) {
+        const res = cut({ base: "random", seed, points: 10, circumdiameterMm: 260 }, { ...connectors, clipSize: "large", sheetMm: 6, sprues: true });
+        for (const { con, solids, posts: own } of res.connectorKinds) {
+          for (const { solids: [post] } of own) {
+            const pts = post.flat(), top = Math.max(...pts.map((p) => p[2])), ring = pts.filter((p) => p[2] > top - 1e-6);
+            const tip = [0, 1, 2].map((k) => (Math.min(...ring.map((p) => p[k])) + Math.max(...ring.map((p) => p[k]))) / 2);
+            // Inside the tab itself, a convex solid: behind every one of its triangles.
+            const within = solids.some((tris) => tris.every(([a, b, c]) => {
+              const [u, v] = [D3.sub(b, a), D3.sub(c, a)], n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+              return dot3(D3.sub(tip, a), n) < 1e-9;
+            }));
+            assert.ok(within, `seed ${seed}: a post ends beside its tab`);
+            assert.ok(con.arms.some((a) => dot3(D3.sub(tip, a.c3), a.n3) > 0), "above the foot");
+            posts++;
+          }
+        }
+      }
+      assert.ok(posts > 100);
+    });
+
+    const block = (x, more) => ({ part: { feet: [[[0, 0], [10, 0], [10, 10], [0, 10]]], grab: [[[10, 0], [10, 10]], [[0, 10], [0, 0]]], ...more }, tf: { a: 0, t: [x, 50] } });
     it("say how many parts nothing could be joined to", () => {
-      const at = (x) => ({ part: { feet: [[[0, 0], [10, 0], [10, 10], [0, 10]]], grab: [[[10, 0], [10, 10]], [[0, 10], [0, 0]]] }, tf: { a: 0, t: [x, 50] } });
-      const { runners, loose } = spruesFor([at(20), at(35), at(150)], bed);
+      const { runners, loose } = spruesFor([block(20), block(35), block(150)], bed);
       assert.deepEqual([runners, loose], [2, 1], "two holds between near ones, none across the bed");
-      assert.equal(spruesFor([at(20), at(150)], bed), null);
+      assert.equal(spruesFor([block(20), block(150)], bed), null);
+      // The plates' own warning, whether a plate got any sprues or none.
+      const plate = (xs) => { const items = xs.map((x) => block(x)); return { items, sprue: spruesFor(items, bed) }; };
+      assert.equal(looseParts([plate([20, 35]), plate([20, 35, 150]), plate([20, 150]), plate([20]), { items: [block(20), block(150)] }]), 2);
+      assert.equal(looseWarning(0), null);
+      const res = cut({ base: "cube", circumdiameterMm: 135 }, { join: "clips", clipsBy: "print", sprues: true });
+      assert.ok(res.stats.looseParts > 0);
+      assert.ok(res.warnings.includes(looseWarning(res.stats.looseParts)), res.warnings.join(" | "));
+      assert.doesNotMatch(cut({ base: "cube", circumdiameterMm: 135 }, { join: "clips", clipsBy: "print" }).warnings.join(" "), /loose/, "only with sprues");
+    });
+
+    it("keep off the bar that joins a post to its part", () => {
+      const link = [[12, -4], [13, -4], [13, 11], [12, 11]], foot = [[11, 11], [14, 11], [14, 14], [11, 14]];
+      const items = [block(20, { posts: [{ solids: [], foot, link }] }), block(45)];
+      const { part, runners, loose } = spruesFor(items, bed), bar = link.map((p) => apply(items[0].tf, p));
+      assert.equal(loose, 0);
+      for (const { pts } of part.paths.slice(0, runners)) assert.ok(!polysOverlap(pts, bar));
+    });
+
+    it("come out the same whatever the rounding noise", () => {
+      let seed = 1;
+      const jog = (p) => p.map((x) => { seed = (seed * 48271) % 2147483647; return x + (seed / 2147483647 - 0.5) * 2e-12 * Math.max(1, Math.abs(x)); });
+      const drawn = (sprue) => sprue.part.paths.map(({ pts }) => pts.map((p) => p.map((x) => Math.round(x * 100) / 100 + 0)));
+      for (const [state, opts] of [[{ base: "cube", truncate: 20, circumdiameterMm: 200 }, clips], [{ base: "octahedron", circumdiameterMm: 200 }, connectors], [{ base: "icosidodeca", circumdiameterMm: 200 }, clips]]) {
+        for (const { items, sprue } of cut(state, { ...opts, sprues: true }).plates) {
+          const moved = items.map(({ part, tf }) => ({
+            part: { ...part, grab: part.grab.map((e) => e.map(jog)), feet: part.feet.map((r) => r.map(jog)), posts: part.posts?.map((x) => ({ ...x, foot: x.foot.map(jog), link: x.link.map(jog) })) },
+            tf: { a: jog([tf.a])[0], t: jog(tf.t) },
+          }));
+          const [was, now] = [sprue, spruesFor(moved, bed)].map(drawn);
+          assert.equal(now.length, was.length);
+          now.forEach((ring, i) => ring.forEach((p, k) => assert.ok(Math.hypot(p[0] - was[i][k][0], p[1] - was[i][k][1]) < 0.02, `${state.base}: runner ${i} moved`)));
+        }
+      }
     });
   });
 
@@ -807,6 +1009,25 @@ describe("sheet cut mode", () => {
             assert.ok(off > 0 && off < 0.02, `only just: ${off}`);
           }
         }
+      }
+    });
+
+    it("eases openings whose Fillet is smaller, and leaves larger ones", () => {
+      /** The tightest a path curves: its length over how far it turns, where it turns 60° or more. */
+      const tightest = (pts) => Math.min(...pts.map((_, i) => {
+        let turned = 0, l = 0;
+        for (let k = 0; k < pts.length && turned < Math.PI / 3; k++) {
+          const [a, b, c] = [0, 1, 2].map((n) => pts[(i + k + n) % pts.length]), u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]];
+          turned += Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]));
+          l += Math.hypot(...v);
+        }
+        return l / turned;
+      }));
+      for (const subdiv of [0, 1]) for (const [filletMm, kerfMm, least] of [[0.1, 0, 0.45], [0.2, 0.2, 0.35], [0.1, 0.4, 0.25], [1, 0, 0.45]]) {
+        const res = cut({ base: "cube", circumdiameterMm: 200, subdiv }, { join: "ties", sheetMm: 2, kerfMm, cornerMm: 0.5, openings: { ...openings, filletMm } });
+        const holes = res.parts.flatMap((p) => p.paths.filter((x) => x.layer === "cut").slice(1)).map((x) => x.pts).filter((pts) => Math.abs(area(pts)) > 60);
+        assert.ok(holes.length >= 6);
+        for (const pts of holes) assert.ok(tightest(pts) > least, `Fillet ${filletMm}, Kerf ${kerfMm}: ${tightest(pts)} mm`);
       }
     });
 

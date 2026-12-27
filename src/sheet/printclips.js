@@ -95,6 +95,16 @@ export function plateMesh(plate, t) {
   return { positions, indices, surface: new Uint8Array(positions.length / 3) };
 }
 
+/** How many pieces of a plate with sprues no runner joins to the rest. */
+const looseOn = (plate) => ("sprue" in plate ? plate.sprue?.loose ?? plate.items.length - 1 : 0);
+
+/** How many printed parts sprues leave loose, on all of these plates. */
+export const looseParts = (plates) => plates.reduce((n, p) => n + looseOn(p), 0);
+
+/** What to say about them; null when there are none. */
+export const looseWarning = (n) =>
+  (n ? `${n} printed ${n === 1 ? "part has" : "parts have"} no clear way for a runner to the rest of the plate and will print loose: give ${n === 1 ? "it" : "them"} a brim` : null);
+
 /** What to say about parts too big for the bed; null when they all fit. */
 export function bedWarning(plates) {
   const n = plates.filter((p) => p.oversize).length;

@@ -63,20 +63,29 @@ export function offsetEdges(poly, dist) {
   });
 }
 
+/** A dent shallower than this doesn't count, mm: what's cut off past it is no loss. */
+const DENT = 0.5;
+
 /**
- * offsetEdges for a convex polygon's insets, where a short side may vanish:
- * moving the lines on past that point turns it inside out and throws its
- * corners far away, so there the polygon is cut by each line in turn.
- * Empty when nothing is left.
+ * offsetEdges for insets, where a short side may vanish: moving the lines on
+ * past that point turns the polygon inside out and throws its corners far
+ * away, so there it is cut by each line in turn. Empty when nothing is left.
+ *
+ * A dented polygon can be cut like that too, but not by a side that runs up
+ * to the dent, as part of it lies beyond that side's line. If one of those has
+ * to move, the result is empty: better no part than one that crosses itself.
  */
 export function insetEdges(poly, dist) {
   const out = offsetEdges(poly, dist), n = poly.length;
   const turned = out.some((p, i) => dot(sub(out[(i + 1) % n], p), sub(poly[(i + 1) % n], poly[i])) < 0);
-  if (!turned || !isConvex(poly)) return out;
+  if (!turned) return out;
+  const dented = !isConvex(poly);
   let left = poly;
   for (let i = 0; i < n && left.length; i++) {
-    const m = leftNormal(unit(sub(poly[(i + 1) % n], poly[i]))), p = add(poly[i], mul(m, dist[i]));
-    left = cutBy(left, p, m);
+    if (dented && !dist[i]) continue;
+    const m = leftNormal(unit(sub(poly[(i + 1) % n], poly[i])));
+    if (dented && (dist[i] < 0 || poly.some((q) => dot(sub(q, poly[i]), m) < -DENT))) return [];
+    left = cutBy(left, add(poly[i], mul(m, dist[i])), m);
   }
   return left.filter((p, i) => len(sub(p, left[(i + 1) % left.length])) > 1e-6);
 }

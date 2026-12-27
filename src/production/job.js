@@ -68,7 +68,7 @@ export const JOB_DEFS = Object.freeze({
     ], { group: "clips", when: spreads }),
     choice("clipPlace", "Place", "middle", [
       ["middle", "Middle", "Loose clips, spread along each edge"],
-      ["intersections", "Intersections", "One 3D-printed connector where edges meet, with a tab for every panel there. Prints without supports"],
+      ["intersections", "Intersections", "One 3D-printed connector where edges meet, with a tab for every panel there. Prints without supports, unless thin tabs lean far over"],
     ], { group: "clips", when: (m) => m.join === "clips" }),
     choice("clipsBy", "Made by", "cut", [
       ["cut", "Laser", "Cut from the sheet with the panels"],
@@ -138,26 +138,50 @@ export function validSetting(def, v) {
 }
 
 /**
+ * Cut settings from an older version, in today's terms. Up to 0.17 a clip
+ * could sit by the corners without joining its neighbours (Place: Corners,
+ * Weld off). Printed ones become intersections; laser-cut ones stay
+ * laser-cut, two to an edge.
+ *
+ * Settings saved for later leave out what's at its default, so this has to
+ * see them before any others are mixed in: without a Made by they were
+ * laser-cut, whatever the browser last used.
+ * @param {object} [cut]
+ */
+export function upgradeCut(cut) {
+  if (cut?.clipPlace !== "corners") return cut;
+  return { ...cut, ...(cut.clipsBy === "print" ? { clipPlace: "intersections" } : { clipPlace: "middle", clipsPerEdge: 2 }) };
+}
+
+/**
  * A complete job from anything: missing or invalid settings take their
  * defaults, so an old or hand-edited file still opens.
- *
- * Up to 0.17 a clip could sit by the corners without joining its neighbours
- * (Place: Corners, Weld off). Printed ones become intersections; laser-cut
- * ones stay laser-cut, two to an edge.
  * @param {object} [raw]
  */
 export function normalizeJob(raw) {
   const job = { process: PROCESSES.includes(raw?.process) ? raw.process : "print" };
   for (const process of SETTLED) {
-    let from = raw?.[process] ?? {};
-    if (process === "cut" && from.clipPlace === "corners") {
-      from = { ...from, ...(from.clipsBy === "print" ? { clipPlace: "intersections" } : { clipPlace: "middle", clipsPerEdge: 2 }) };
-    }
+    const from = (process === "cut" ? upgradeCut(raw?.cut) : raw?.[process]) ?? {};
     job[process] = Object.fromEntries(
       JOB_DEFS[process].map((def) => [def.key, validSetting(def, from[def.key]) ? structuredClone(from[def.key]) : structuredClone(def.default)]),
     );
   }
   return job;
+}
+
+/**
+ * A project's job over the settings in use here. The file decides its own
+ * process and whatever it sets of the others; the rest stay as they are.
+ * @param {object} [job]  as saved; none means Print, as in a file without one
+ * @param {object} own  a complete job
+ */
+export function mergeJob(job, own) {
+  const { process } = normalizeJob(job), theirs = { ...job, cut: upgradeCut(job?.cut) };
+  const merged = { ...theirs, process };
+  for (const p of PROCESSES) if (p !== process && own[p]) merged[p] = { ...own[p], ...theirs[p] };
+  // A net centre belongs to the design that picked it: only the file's own.
+  if (merged.fold) merged.fold = { ...merged.fold, rootFace: job?.fold?.rootFace ?? -1 };
+  return normalizeJob(merged);
 }
 
 /**

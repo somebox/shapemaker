@@ -6,7 +6,7 @@
  * (connectors.js) are part of them.
  */
 
-import { add, sub, mul, dot, unit, len, leftNormal, bbox, apply, convexHull, polysOverlap } from "./geom2.js";
+import { add, sub, mul, dot, unit, len, leftNormal, bbox, apply, convexHull, polysOverlap, compareMm } from "./geom2.js";
 import { loft } from "./prism.js";
 
 /** A runner's width and height, and those of the points it ends in, mm. */
@@ -21,6 +21,11 @@ const REACH = 60;
 const SECOND = 20, SPREAD = 3;
 /** How far a runner may go straight out from a part before it bends. */
 const OUT = [3, 5, 8, 12];
+/**
+ * Slack for comparing lengths that come out equal on regular shapes, mm. As
+ * with compareMm, rounding noise must not decide which runners a plate gets.
+ */
+const SLACK = 1e-6;
 /** Room to leave for runners: between parts, and to the edge of the bed. */
 export const SPRUE_GAP = 5, SPRUE_MARGIN = 7;
 
@@ -82,10 +87,10 @@ function spotsOn(edges) {
     else lines.push([{ p, q, u, l }]);
   }
   return lines.flatMap((line) => {
-    const total = line.reduce((n, e) => n + e.l, 0), n = Math.floor((total - 1) / 2) || (total >= 1.5 ? 1 : 0);
+    const total = line.reduce((n, e) => n + e.l, 0) + SLACK, n = Math.floor((total - 1) / 2) || (total >= 1.5 ? 1 : 0);
     return Array.from({ length: n }, (_, i) => {
       let s = ((i + 0.5) / n) * total, k = 0;
-      while (k < line.length - 1 && s > line[k].l) s -= line[k++].l;
+      while (k < line.length - 1 && s > line[k].l + 2 * SLACK) s -= line[k++].l;
       const { p, u } = line[k];
       return { at: add(p, mul(u, s)), out: [u[1], -u[0]] };
     });
@@ -96,7 +101,7 @@ function spotsOn(edges) {
 const mitre = (cos) => (RUN.w / 2) * Math.sqrt((1 - cos) / (1 + cos));
 
 /**
- * @param {{ part: { grab: number[][][], feet: number[][][], posts?: { solids: number[][][][], foot: number[][] }[] }, tf: { a: number, t: number[] } }[]} items
+ * @param {{ part: { grab: number[][][], feet: number[][][], posts?: { solids: number[][][][], foot: number[][], link: number[][] }[] }, tf: { a: number, t: number[] } }[]} items
  *   grab: edges a runner may touch, the part on their left; feet: what the
  *   part covers near the bed
  * @param {{ w: number, h: number }} bed
@@ -104,12 +109,12 @@ const mitre = (cos) => (RUN.w / 2) * Math.sqrt((1 - cos) / (1 + cos));
  *   a part to draw with the rest; loose: groups that no runner could join
  */
 export function spruesFor(items, bed) {
-  const posts = items.flatMap(({ part, tf }, of) => (part.posts ?? []).map(({ solids, foot }) => ({
+  const posts = items.flatMap(({ part, tf }, of) => (part.posts ?? []).map(({ solids, foot, link }) => ({
     of,
-    foot: foot.map((p) => apply(tf, p)),
+    foot: foot.map((p) => apply(tf, p)), link: link.map((p) => apply(tf, p)),
     solids: solids.map((tris) => tris.map((tri) => tri.map(([x, y, z]) => [...apply(tf, [x, y]), z]))),
   })));
-  const inWay = [...items.flatMap(({ part, tf }) => part.feet.map((ring) => ring.map((p) => apply(tf, p)))), ...posts.map((x) => x.foot)]
+  const inWay = [...items.flatMap(({ part, tf }) => part.feet.map((ring) => ring.map((p) => apply(tf, p)))), ...posts.map((x) => x.link), ...posts.map((x) => x.foot)]
     .map((ring) => ({ ring, box: bbox(ring) }));
   const parts = items.map((_, i) => i);
   // What a runner can start from: the parts, their posts, the runners themselves.
@@ -140,7 +145,7 @@ export function spruesFor(items, bed) {
   /** The best of the ways between two nodes that nothing is in, but for the runners it joins. */
   const firstFree = (ways, a, b, tries) => {
     const whole = [a.whole, b.whole];
-    return ways.sort((x, y) => x.cost - y.cost).slice(0, tries).map(({ path }) => ({ path, whole }))
+    return ways.sort((x, y) => compareMm(x.cost, y.cost)).slice(0, tries).map(({ path }) => ({ path, whole }))
       .find((way) => !blocked(wayFor(way), a.self, b.self));
   };
   /** The shortest free runner between two nodes, straight and square to both if it can be. */
@@ -148,7 +153,7 @@ export function spruesFor(items, bed) {
     const ways = [];
     for (const p of open(a)) for (const q of open(b)) {
       const d = sub(q.at, p.at), l = len(d);
-      if (l < 2 || l > reach) continue;
+      if (l < 2 - SLACK || l > reach + SLACK) continue;
       const [x, y] = [dot(d, p.out) / l, -dot(d, q.out) / l];
       if (x > 0.7 && y > 0.7) ways.push({ path: [p.at, q.at], cost: l * (3 - x - y) });
     }
@@ -159,16 +164,16 @@ export function spruesFor(items, bed) {
     const ways = [], least = (n) => (n.whole ? NECK : NECK + TAPER);
     for (const p of open(a)) for (const q of open(b)) {
       const d = sub(q.at, p.at);
-      if (len(d) > REACH) continue;
+      if (len(d) > REACH + SLACK) continue;
       const cos = -dot(p.out, q.out), sin = p.out[0] * q.out[1] - p.out[1] * q.out[0];
-      if (Math.abs(sin) > 0.5 && cos > -0.3) {
+      if (Math.abs(sin) > 0.49 && cos > -0.3) {
         const k = (d[0] * q.out[1] - d[1] * q.out[0]) / sin, n = (d[0] * p.out[1] - d[1] * p.out[0]) / sin;
-        if (k >= least(a) + mitre(cos) && n >= least(b) + mitre(cos)) ways.push({ path: [p.at, add(p.at, mul(p.out, k)), q.at], cost: k + n });
+        if (k > least(a) + mitre(cos) - SLACK && n > least(b) + mitre(cos) - SLACK) ways.push({ path: [p.at, add(p.at, mul(p.out, k)), q.at], cost: k + n });
       }
       for (const k of OUT) for (const n of OUT) {
         const from = add(p.at, mul(p.out, k)), to = add(q.at, mul(q.out, n)), leg = sub(to, from), l = len(leg);
         const x = dot(leg, p.out) / l, y = -dot(leg, q.out) / l;
-        if (!(x > -0.3 && y > -0.3) || k < least(a) + mitre(x) || n < least(b) + mitre(y) || l < mitre(x) + mitre(y)) continue;
+        if (!(x > -0.3 && y > -0.3) || k < least(a) + mitre(x) - SLACK || n < least(b) + mitre(y) - SLACK || l < mitre(x) + mitre(y) - SLACK) continue;
         ways.push({ path: [p.at, from, to, q.at], cost: k + l + n });
       }
     }
@@ -188,7 +193,7 @@ export function spruesFor(items, bed) {
     nodes.push({ spots: spotsOn(run.sides), box: self.box, whole: true, held: [], self });
   };
   const pairs = (from, reach) => from.flatMap((i) => nodes.map((n, j) => ({ i, j, d: apart(nodes[i].box, n.box) })))
-    .filter(({ i, j, d }) => i < j && d < reach).sort((a, b) => a.d - b.d || a.i - b.i || a.j - b.j);
+    .filter(({ i, j, d }) => i < j && d < reach - SLACK).sort((a, b) => compareMm(a.d, b.d) || a.i - b.i || a.j - b.j);
   // Everything into one piece first: straight from part to part, then round
   // corners, then by way of the runners there are, for as long as that helps.
   for (const { i, j } of pairs(parts, REACH)) {
@@ -205,7 +210,7 @@ export function spruesFor(items, bed) {
     }
   }
   // Then a second hold for what has one, away from the first.
-  const fresh = (n) => (n.whole ? n : { ...n, spots: open(n).filter(({ at }) => n.held.every((p) => len(sub(p, at)) >= SPREAD)) });
+  const fresh = (n) => (n.whole ? n : { ...n, spots: open(n).filter(({ at }) => n.held.every((p) => len(sub(p, at)) > SPREAD - SLACK)) });
   for (const { i, j } of pairs(parts, SECOND)) {
     if (nodes[i].held.length > 1 && (nodes[j].whole || nodes[j].held.length > 1)) continue;
     const way = straight(fresh(nodes[i]), fresh(nodes[j]), SECOND);
@@ -228,6 +233,8 @@ export function spruesFor(items, bed) {
  * @param {number[]} tip  a point just inside the tab's underside
  * @param {number[]} out  away from the part, along the bed
  * @param {number[][]} base  what the part covers at the bed
+ * @returns {{ solids: number[][][][], foot: number[][], link: number[][] }}  the
+ *   post and what joins it to the base, and the outline of each from above
  */
 export function postTo(tip, out, base) {
   const across = leftNormal(out), at = tip.slice(0, 2);
@@ -241,11 +248,11 @@ export function postTo(tip, out, base) {
   let k = 0;
   while (k < 12 && polysOverlap(flat(rect(add(at, mul(out, k)), 3, 2.4, 0)), roomy)) k += 0.25;
   const c = add(at, mul(out, k)), neck = Math.max(1, tip[2] - Math.max(1.5, k));
-  const post = loft([rect(c, 3, 2.4, 0), rect(c, Math.min(3, 2.2), 1.8, neck), rect(at, GATE.w, 0.6, tip[2])]);
+  const post = loft([rect(c, 3, 2.4, 0), rect(c, 2.2, 1.8, neck), rect(at, GATE.w, 0.6, tip[2])]);
   // The nearest of the base, straight back.
   let back = 0;
   while (back < 20 && !polysOverlap(flat(rect(sub(c, mul(out, back)), 0.2, 0.2, 0)), base)) back += 0.1;
   const cross = (s, w, h) => [[w / 2, 0], [-w / 2, 0], [-w / 2, h], [w / 2, h]].map(([x, z]) => [...add(sub(c, mul(out, s)), mul(across, x)), z]);
-  const link = loft([cross(0, 2, RUN.h), cross(Math.max(0.6, back - NECK), GATE.w, GATE.h), cross(back + BITE, GATE.w, GATE.h)]);
-  return { solids: [post, link], foot: convexHull(flat([...rect(c, 3, 2.4, 0), ...rect(c, 2.2, 1.8, 0)])) };
+  const rings = [cross(0, 2, RUN.h), cross(Math.max(0.6, back - NECK), GATE.w, GATE.h), cross(back + BITE, GATE.w, GATE.h)];
+  return { solids: [post, loft(rings)], foot: flat(rect(c, 3, 2.4, 0)), link: convexHull(flat(rings.flat())) };
 }

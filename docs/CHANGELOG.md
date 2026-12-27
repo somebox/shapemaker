@@ -30,13 +30,14 @@ onward every release gets a full entry here, and breaking changes to the
   slight radius, 0.5 mm to start with, so pieces drop out and don't tear. The
   tabs of printed connectors are rounded to match, and connectors or a fit
   strip made before this don't match the new slots exactly. Slots for
-  laser-cut clips stay square, since the clips' tabs are. Saved designs get
-  the new corners too; 0 brings the old ones back.
+  laser-cut clips stay square, since the clips' tabs are. Openings with a
+  smaller Fillet are eased as well. Saved designs get the new corners too; 0
+  brings the old ones back.
 - **Cut: Sprues** for printed parts, off to start with. Runners on the bed join
   the parts of a plate, as on a model kit, by points that snap off, so none
   comes loose while it prints. Posts hold up the ends of tabs that lean over
-  50°. The parts themselves don't change. Checked in PrusaSlicer, not printed
-  yet.
+  50°. The status line counts parts that no runner can reach. The parts
+  themselves don't change. Checked in PrusaSlicer, not printed yet.
 - Cut says when a design can't be put together as it is: panels held in one
   place or none, panels that run into or lock out one another because the
   sheet is too thick for a deep dimple or spike, connectors too small for
@@ -47,8 +48,8 @@ onward every release gets a full entry here, and breaking changes to the
 - **Cut: clips go in the Middle, or connectors at Intersections.**
   Intersections replaces Corners and Weld: where edges meet, one 3D-printed
   connector holds every panel there by one tab each. It stands on a flat base
-  that faces the middle of the shape, out of sight, and prints in that pose
-  without supports. The base is thin, to bend a little during assembly, and
+  that faces the middle of the shape, out of sight, and prints in that pose,
+  without supports unless thin tabs lean far over. The base is thin, to bend a little during assembly, and
   carries a letter; with Labels on, each slot is marked with the letter of
   the connector that goes there, and a dot tells which way round it goes when
   that matters. Per edge and Made by apply to Middle only.
@@ -94,6 +95,14 @@ onward every release gets a full entry here, and breaking changes to the
   the first. Before, tall spikes couldn't be put together at all.
 - An opening stays clear of an edge that a valley cuts back, and a short side
   that the cut swallows no longer throws a panel's outline inside out.
+- Finger joints beside a valley: fingers keep to the wood the valley leaves,
+  and an edge with no room for one gets clips, which the status line counts.
+  Before, some outlines crossed themselves.
+- A panel with a dent, which Jitter and Truncate can leave between them, is
+  cut back at a valley like any other. Before, its outline could run for
+  kilometres.
+- "Raise Border to …" names a Border at which those faces do open. Often it
+  was one that left the openings too small to cut.
 - An edge folded nearly flat (under 30°) is glued: its clip came out as a
   broken solid.
 

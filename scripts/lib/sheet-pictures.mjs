@@ -70,7 +70,9 @@ export function sheetPictures(skeleton, sheet, opts = {}) {
   for (const jn of pickJoints(sheet)) {
     const j = jn.joint;
     const pa = plates.find((s) => s.panel === j.a), pb = plates.find((s) => s.panel === j.b);
-    const mine = fasteners.filter((s) => s.joint === j.id || (s.vertex != null && s.vertex === j.v0));
+    // Of the connectors at its ends, one is enough; some edges have only the second.
+    const at = [j.v0, j.v1].find((v) => fasteners.some((s) => s.vertex === v));
+    const mine = fasteners.filter((s) => s.joint === j.id || (s.vertex != null && s.vertex === at));
     const target = mine[0]?.anchor ?? midpoint(skeleton, j, jn.at?.[0]);
     const nA = sheet.extracted.panels[j.a].frame.normal, nB = sheet.extracted.panels[j.b].frame.normal;
     const inward = unit(mul(add(nA, nB), -1));
@@ -125,6 +127,8 @@ function inwardUp(inward, along) {
   return Math.hypot(...c) > 1e-6 ? c : [0, 0, 1];
 }
 
+const JOINT_TITLES = { ties: "Zip tie", fingers: "Finger joint", joined: "Connector", glue: "Glued edge" };
+
 /** One representative joint per joint kind, preferring mid-sized edges. */
 function pickJoints(sheet) {
   const groups = new Map();
@@ -132,7 +136,7 @@ function pickJoints(sheet) {
     let key, title;
     if (sheet.mode === "cut") {
       key = jn.kind === "clips" ? `clip ${Math.round(jn.joint.dihedralDeg * 2) / 2}` : jn.kind;
-      title = jn.kind === "clips" ? `Clip at ${jn.joint.dihedralDeg.toFixed(1)}°` : jn.kind === "ties" ? "Zip tie" : "Finger joint";
+      title = jn.kind === "clips" ? `Clip at ${jn.joint.dihedralDeg.toFixed(1)}°` : JOINT_TITLES[jn.kind];
     } else {
       if (jn.folded) continue;
       const join = sheet.dims.join;

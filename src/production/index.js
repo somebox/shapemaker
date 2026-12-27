@@ -20,7 +20,7 @@ import { buildConnectors, PRINT_BEDS } from "../sheet/printclips.js";
 import { MAX_BORDER } from "../sheet/cut.js";
 import { normalizeJob, boardOf, printsClips, usesConnectors } from "./job.js";
 
-export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf, printsClips, usesConnectors } from "./job.js";
+export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, mergeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf, printsClips, usesConnectors } from "./job.js";
 export { designStem, listArtifacts, pinnedArtifacts, sheetViews, exportNotes, LAYER_NAMES, PLATE_CLIP, SHEET_FILL } from "./artifacts.js";
 export { summarize, headline, settingNote, fmt, plural } from "./summary.js";
 export { BOARD_PROFILES } from "../sheet/layout.js";
@@ -60,7 +60,7 @@ export function assemblyOf(prod) {
 function shapeFixes(sheet) {
   const { filledPanels, minBorderFraction } = sheet.stats;
   if (!filledPanels) return [];
-  const need = Math.ceil(minBorderFraction * 100);
+  const need = Math.round(minBorderFraction * 100);
   return need <= MAX_BORDER * 100 ? [{ label: `Use ${need}% border`, patch: { borderFraction: need / 100 } }] : [];
 }
 

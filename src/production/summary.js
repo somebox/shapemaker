@@ -32,7 +32,7 @@ export function settingNote(prod, key) {
   if (key === "sprues") {
     const on = prod.sheet.plates.filter((p) => "sprue" in p && p.items.length > 1), sum = (of) => on.reduce((n, p) => n + of(p), 0);
     if (!on.length) return "";
-    const runners = sum((p) => p.sprue?.runners ?? 0), posts = sum((p) => p.sprue?.posts ?? 0), loose = sum((p) => p.sprue?.loose ?? p.items.length - 1);
+    const runners = sum((p) => p.sprue?.runners ?? 0), posts = sum((p) => p.sprue?.posts ?? 0), loose = prod.sheet.stats.looseParts;
     return [`${plural(runners, "runner")}${posts ? ` and ${plural(posts, "post")} under steep tabs` : ""}.`,
       loose && `${plural(loose, "part")} had no clear way to the rest.`].filter(Boolean).join(" ");
   }
@@ -51,7 +51,7 @@ function cutLines(prod) {
     .join(" + ");
   const types = Object.keys(st.clips ?? {}).length;
   const c = prod.connectors;
-  const making = c?.pending ? " · making connectors…" : c?.error ? " · connectors not made" : "";
+  const what = kinds ? "connectors" : "sprues", making = c?.pending ? ` · making ${what}…` : c?.error ? ` · ${what} not made` : "";
   const { sanding } = st;
   return [
     `cut   ${plural(st.panels, "panel")} · ${joins} · ${boardsText(prod)} · sheet ${fmt(m.sheetMm)} mm`,

@@ -20,7 +20,7 @@
  */
 
 import {
-  add, sub, mul, dot, unit, leftNormal, offsetEdges, insetEdges, offsetPolygon, area,
+  add, sub, mul, dot, unit, leftNormal, insetEdges, offsetPolygon, area,
   edgeRect, convexHull, convexOverlap, compareMm, bbox, polysOverlap, centroid, len, filletCorners, circle, pointInPoly,
   isConvex, cutBy, roundCorners, nearestIn, nearestOn,
 } from "./geom2.js";
@@ -145,7 +145,7 @@ export function buildCut(extracted, opts) {
     const smaller = want !== "auto" && clipSize !== "small" && best.stats.joints > best.stats.ties;
     best.warnings.unshift(
       need <= MAX_BORDER
-        ? `${n} faces are cut closed so their openings stay clear of the joints: raise Border to ${Math.ceil(need * 100)}% to open them`
+        ? `${n} faces are cut closed so their openings stay clear of the joints: raise Border to ${Math.round(need * 100)}% to open them`
         : `${n} faces are cut closed so their openings stay clear of the joints${smaller ? "; smaller clips may open some" : ""}`,
     );
   }
@@ -212,14 +212,36 @@ function cutWith(extracted, opts, size) {
     if (kind === "fingers") {
       // Finger tips reach the outer corner of the two plates.
       plan.s = t / Math.tan(th / 2);
-      const m0 = Math.max(2 * t, 1.5 * plan.s);
-      const span = L - 2 * m0;
-      let n = Math.max(1, Math.round(span / Math.max(3 * t, 8)));
-      if (n % 2 === 0) n++;
-      plan.fingers = Array.from({ length: n }, (_, i) => [m0 + (i * span) / n, m0 + ((i + 1) * span) / n]);
+      plan.fingers = fingersAlong(L, Math.max(2 * t, 1.5 * plan.s), t);
     }
     return plan;
   });
+
+  // A valley beside an edge can take the wood at its ends: its fingers move
+  // in, and where that leaves no room for one, it gets clips too.
+  let cutShort = 0;
+  if (plans.some((p) => p.kind === "fingers") && plans.some((p) => p.trim)) {
+    const trimAt = new Map(plans.flatMap((p) => [[`${p.joint.a}:${p.joint.ea}`, p.trim], [`${p.joint.b}:${p.joint.eb}`, p.trim]]));
+    const left = panels.map((panel) => insetEdges(panel.outline, panel.outline.map((_, k) => trimAt.get(`${panel.id}:${k}`) ?? 0)));
+    for (const p of plans.filter((x) => x.kind === "fingers")) {
+      const L = p.joint.lengthMm, first = p.fingers[0][0];
+      // How much of either end is gone, on either panel.
+      const gone = Math.max(...[[p.joint.a, p.joint.ea], [p.joint.b, p.joint.eb]].map(([id, k]) => {
+        const P = panels[id].outline, u = unit(sub(P[(k + 1) % P.length], P[k])), m = leftNormal(u);
+        const on = left[id].map((q) => sub(q, P[k])).filter((q) => Math.abs(dot(q, m)) < 1e-6).map((q) => dot(q, u));
+        return on.length > 1 ? Math.max(Math.min(...on), L - Math.max(...on)) : L;
+      }));
+      // Never right at the corner that's left.
+      const from = gone > 1e-6 ? gone + t / 2 : 0;
+      if (from <= first) continue;
+      if (L - 2 * from >= Math.max(3 * t, 8)) p.fingers = fingersAlong(L, from, t);
+      else {
+        p.kind = "clips";
+        delete p.fingers;
+        cutShort++;
+      }
+    }
+  }
 
   const planBySide = new Map();
   plans.forEach((p) => {
@@ -236,12 +258,13 @@ function cutWith(extracted, opts, size) {
   const sandedFrom = (panel, sides) =>
     (sides.some((s) => s.plan?.grow) ? grownOutline(panel, sides, sides.map((s) => s.plan?.trim ?? 0), around, t) : null);
 
+  // A Fillet smaller than the corners are eased by gives way to that. Nor can
+  // it be tighter than the beam, or the kerf would turn its arcs inside out.
+  const openingsIn = (panel, border) =>
+    dividedOpenings(panel, opts.openings.generator, border, opts.openings.filletMm, web, corner && Math.max(corner, kerf / 2 + 0.05));
   // Whether something on a panel would cross its openings, and so close it.
-  const crossesOpening = (panel, poly) => {
-    if (!opts.openings) return false;
-    const { generator, borderFraction, filletMm } = opts.openings;
-    return dividedOpenings(panel, generator, borderFraction, filletMm, web).some((o) => polysOverlap(o, offsetPolygon(poly, bridge)));
-  };
+  const crossesOpening = (panel, poly) =>
+    Boolean(opts.openings) && openingsIn(panel, opts.openings.borderFraction).some((o) => polysOverlap(o, offsetPolygon(poly, bridge)));
   // Clips and ties next: where they go depends on their neighbours.
   const { crowded, loose, short, weak, connectors } = placeClips(plans, panels, {
     joined, corner, lip: LIPS[size], per: joined ? 1 : opts.clipsPerEdge ?? "auto", t, c, w, web, reach, D, tw, tieD, cornerAngles, onFewer: () => fewer++, crossesOpening,
@@ -297,7 +320,7 @@ function cutWith(extracted, opts, size) {
     }
 
     // The panel as it is once sanded, at its inside face, and as it's cut.
-    let outline = tabs.length ? offsetEdges(M, d) : insetEdges(M, d);
+    let outline = insetEdges(M, d);
     const cutTo = sandedFrom(panel, sides);
     const gone = outline.length < 3 || area(outline) <= 0;
     const inner = cutTo ? cutTo.map((q) => nearestIn(outline, q)) : outline;
@@ -314,8 +337,7 @@ function cutWith(extracted, opts, size) {
 
     let openings = [];
     if (opts.openings) {
-      const { generator, borderFraction, filletMm } = opts.openings;
-      const cleared = clearOpenings((b) => dividedOpenings(panel, generator, b, filletMm, web).map(view.flipPoly), footprints, borderFraction);
+      const cleared = clearOpenings((b) => openingsIn(panel, b).map(view.flipPoly), footprints, opts.openings.borderFraction);
       openings = cleared.openings;
       if (cleared.closed) {
         filledPanels++;
@@ -406,6 +428,7 @@ function cutWith(extracted, opts, size) {
   }
 
   if (fingerFallbacks) warnings.push(`${fingerFallbacks} edges are too far from 90° for fingers and use clips`);
+  if (cutShort) warnings.push(`${cutShort} edges are cut short by a valley, with no room for fingers, and use clips`);
   const hingingTies = plans.filter((p) => p.kind === "ties" && (p.joint.dihedralDeg < 130 || p.joint.dihedralDeg > 230)).length;
   if (hingingTies) warnings.push(`${hingingTies} edges are sharper than 130° or deeper than 230°: ties will hinge there, add glue`);
   const tooShort = plans.filter((p) => p.kind === "glue").length - crowded;
@@ -498,11 +521,15 @@ function panelsAround(panels, joints, near) {
  * more than three panels meet, one across the vertex can come closer than
  * the two beside it, and cuts the corner. By a valley, or where the seam
  * runs on past the vertex, what lies behind it belongs to others: there a
- * sharp corner goes no further along.
+ * sharp corner goes no further along. Null when a dented panel has a side too
+ * short to move, or nothing is left of a sliver: it's cut to size.
  */
 function grownOutline(panel, sides, d, around, t) {
   const out = sides.map((s, k) => d[k] - (s.plan?.grow ?? 0)), M = sides.map((s) => s.p0);
-  if (!isConvex(M)) return offsetEdges(M, out);
+  if (!isConvex(M)) {
+    const all = insetEdges(M, out);
+    return all.length ? all : null;
+  }
   const b = bbox(M), far = 50 * t;
   let left = [[b.minX - far, b.minY - far], [b.maxX + far, b.minY - far], [b.maxX + far, b.maxY + far], [b.minX - far, b.maxY + far]];
   for (const [k, s] of sides.entries()) left = cutBy(left, add(s.p0, mul(s.m, out[k])), s.m);
@@ -528,7 +555,16 @@ function grownOutline(panel, sides, d, around, t) {
       cut(sub(corner, mul(slope, (under + t * (1 - dot3(n, f.normal))) / l2)), slope);
     }
   }
-  return left.filter((p, i) => len(sub(p, left[(i + 1) % left.length])) > 0.01);
+  left = left.filter((p, i) => len(sub(p, left[(i + 1) % left.length])) > 0.01);
+  return left.length < 3 ? null : left;
+}
+
+/** The fingers of an edge L long, from `first` in to as far from its other end: an odd number, each [from, to]. */
+function fingersAlong(L, first, t) {
+  const span = L - 2 * first;
+  let n = Math.max(1, Math.round(span / Math.max(3 * t, 8)));
+  if (n % 2 === 0) n++;
+  return Array.from({ length: n }, (_, i) => [first + (i * span) / n, first + ((i + 1) * span) / n]);
 }
 
 /** A polygon's edges as [from, to], the polygon on their left. */
@@ -668,9 +704,9 @@ function placeClips(plans, panels, { joined, corner, lip, per, t, c, w, web, rea
       for (;;) {
         con = connectorAt(v, corners, { w, tw, c, web, lip, wide, corner }, all);
         if (!con) break;
-        const good = new Set(con.arms.filter(fitsIn).map((x) => x.panel));
-        if (good.size === corners.length) break;
-        corners = corners.filter((q) => good.has(q.panel));
+        const good = con.arms.filter(fitsIn);
+        if (good.length === corners.length) break;
+        corners = corners.filter((q) => good.some((x) => x.panel === q.panel && x.k === q.k));
       }
       const parts = con && connectorBodies(con);
       if (!con || !sturdy(con) || parts.some((body) => own.hits(body) || walls.hits(body))) {
@@ -840,12 +876,15 @@ function sideFeatures(s, { t, c, w, web, reach, tw, tieD, slotCorner }) {
   return out;
 }
 
-/** Insert outward tabs into the offset outline, in order along each side. */
+/** Insert outward tabs into the offset outline, in order along each side; a side that has vanished has none. */
 function spliceTabs(outline, sides, d, tabs) {
   if (!tabs.length) return outline;
   const res = [];
-  outline.forEach((pt, k) => {
+  outline.forEach((pt, i) => {
     res.push(pt);
+    const next = outline[(i + 1) % outline.length];
+    const k = sides.findIndex((s, n) => [pt, next].every((q) => Math.abs(depthOf(s, q) - d[n]) < 1e-6) && dot(sub(next, pt), s.u) > 0);
+    if (k < 0) return;
     const s = sides[k];
     for (const tab of tabs.filter((x) => x.k === k).sort((x, y) => x.a0 - y.a0)) {
       const base = (a) => add(add(s.p0, mul(s.u, a)), mul(s.m, d[k]));

@@ -13,7 +13,7 @@
  */
 
 import {
-  produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, serializeJob,
+  produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, mergeJob, serializeJob,
   settingsOf, settingApplies, settingNote, boardOf, printsClips, usesConnectors, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
@@ -543,18 +543,9 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       const saved = serializeJob(S.job);
       return Object.keys(saved).length > 1 || saved.process !== "print" ? saved : null;
     },
-    /**
-     * A project's job; none means Print, as in a file without one. The
-     * file decides its own process and whatever it sets of the others; the
-     * browser keeps the rest.
-     */
+    /** A project's job, over the settings the browser keeps. */
     setJob(job) {
-      const { process } = normalizeJob(job);
-      const merged = { ...job, process };
-      for (const p of PROCESSES) if (p !== process && S.job[p]) merged[p] = { ...S.job[p], ...job?.[p] };
-      // A net centre belongs to the design that picked it: only the file's own.
-      if (merged.fold) merged.fold = { ...merged.fold, rootFace: job?.fold?.rootFace ?? -1 };
-      const next = normalizeJob(merged);
+      const next = mergeJob(job, S.job);
       switchOverlays(S.job.process, next.process);
       S.job = next;
       // Another design: its net centre is a face of its own shape.
