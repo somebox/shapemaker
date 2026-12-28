@@ -222,7 +222,11 @@ export function exportNotes(prod) {
   }
   const sanding = prod.process === "cut" && prod.sheet.stats.sanding;
   if (sanding && sanding.on && sanding.angles.length) {
-    notes.push(`Sand the panels' edges ${sandAngle(sanding)} from square${sanding.marked && prod.job.cut.labels ? ", each to the angle engraved beside it, and leave the ones without" : ""}: take the inside back until the slope just reaches the outside face, and no further. The engraved side is the inside. Try two scraps first, and check that they close.`);
+    notes.push(`Sand the panels' edges ${sandAngle(sanding)} from square${sanding.marked && prod.job.cut.labels ? ", each to the angle engraved beside it" : ""}: take the inside back until the slope just reaches the outside face, and no further. The engraved side is the inside. Try two scraps first, and check that they close.`);
+    // One of an edge's two panels carries the angle where the other has no room.
+    if (sanding.marked && prod.job.cut.labels) {
+      notes.push("The number in a box is the edge's: it matches the same number on the next panel. The one with a ° is the angle. An edge with only a number, boxed or not where there's little room, takes the angle beside the same number on the other panel. If neither has one, leave that edge square.");
+    }
   }
   if (prod.process === "cut" && prod.sheet.stats.connectors) {
     notes.push(`Connectors print standing on their flat side${prod.sheet.connectorKinds.some((k) => k.hangs) ? "" : ", without supports"}. ${prod.job.cut.labels ? `The letter there matches the ones by the slots${prod.sheet.connectorKinds.some((k) => !k.even) ? "; a dot marks the tab for the slot whose letter has one" : ""}.` : "The letter there tells the kinds apart; turn Labels on to mark the slots to match."} PETG bends further than PLA before it breaks.`);

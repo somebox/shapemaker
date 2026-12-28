@@ -29,6 +29,15 @@ onward every release gets a full entry here, and breaking changes to the
   button that downloads that group alone. They replace Download all, which
   fetched the test again with every change. `manifest.json` names the same
   groups, where it said Laser cut, 3D print and Drawing.
+- **Cut: edge numbers are boxed where sanding angles are engraved too**, so
+  "62 16°" can't be read as one. The angle stands outside the box, and connector
+  letters keep clear of it. A panel too narrow for the box has the plain number.
+  Shapes with one angle, or square edges, are engraved as before.
+
+### Fixed
+
+- The sanding instructions said to leave edges without an angle. Where a panel
+  has no room for it, the angle is only on the neighbour, and both need sanding.
 
 ## [0.18.0] — Unreleased
 

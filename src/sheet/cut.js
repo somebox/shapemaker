@@ -347,36 +347,16 @@ function cutWith(extracted, opts, size) {
 
     if (labels) {
       // Numbers stay clear of every tie's hole, not just their own edge's.
-      const numbers = [], letters = [], pads = [...tabsHere.map((x) => view.flipPoly(x.pad)), ...(opts.join === "ties" ? holes.map((h) => h.pts) : [])];
-      for (const s of sides) {
-        if (!s.plan) continue;
-        const text = String(s.plan.joint.id), clear = [...openings, ...pads];
-        // Which angle to sand, where they differ: after the number, or
-        // wherever there's room once everything else is on.
-        s.angle = sanding.marked && s.plan.grow ? `${inHalves(s.plan.bevel)}°` : null;
-        const both = s.angle && placeLabel(s, `${text} ${s.angle}`, clear), placed = both || placeLabel(s, text, clear);
-        if (both) s.angle = null;
-        if (placed) {
-          marks.push(...placed);
-          numbers.push(convexHull(placed.flat()));
-        } else labelsSkipped++;
-      }
-      for (const x of tabsHere) {
-        const mark = connectorMark(x, view, outline, [...openings, ...numbers, ...tabsHere.filter((y) => y !== x).map((y) => view.flipPoly(y.pad))]);
-        if (mark) {
-          marks.push(...mark);
-          letters.push(convexHull(mark.flat()));
-        } else marksSkipped++;
-      }
-      // One of an edge's two panels is enough: the other has the same number.
-      for (const s of sides) {
-        if (!s.angle) continue;
-        const clear = [...openings, ...pads], taken = [...numbers, ...letters].map((q) => offsetPolygon(q, 0.6));
-        // In line with the numbers, or in a row of its own behind them.
-        const placed = placeLabel(s, s.angle, clear, taken) ?? placeLabel(s, s.angle, clear, taken, 5);
-        if (placed) marks.push(...placed);
-        else unmarked.set(s.plan, (unmarked.get(s.plan) ?? 0) + 1);
-      }
+      const pads = [...tabsHere.map((x) => view.flipPoly(x.pad)), ...(opts.join === "ties" ? holes.map((h) => h.pts) : [])];
+      const lay = (boxed) => labelSides({ sides, tabs: tabsHere, view, outline, openings, pads, angles: sanding.marked, boxed, kinds: kinds.length });
+      // Where angles stand beside the numbers, a box keeps the two apart, but
+      // not at the cost of an angle or a letter there was room for without.
+      const plain = lay(false), tagged = sanding.marked ? lay(true) : null;
+      const laid = tagged && ["numbers", "angles", "letters"].every((k) => tagged.missing[k].every((x) => plain.missing[k].includes(x))) ? tagged : plain;
+      marks.push(...laid.marks);
+      labelsSkipped += laid.missing.numbers.length;
+      marksSkipped += laid.missing.letters.length;
+      for (const plan of laid.missing.angles) unmarked.set(plan, (unmarked.get(plan) ?? 0) + 1);
       if (!openings.length) {
         const id = panelIdLabel(`P${panel.id + 1}`, outline, sides);
         if (id) marks.push(...id);
@@ -895,14 +875,88 @@ function spliceTabs(outline, sides, d, tabs) {
   return res;
 }
 
+/** Room between a number and its box, and between the box and an angle or a letter, mm. */
+const BOX_PAD = 0.8, BOX_GAP = 2;
+
 /**
- * Engrave the joint number beside a side, away from its slots and clear of
- * openings; tries a few heights and positions, null when nothing fits.
+ * Everything engraved along a panel's sides: each joint's number, the
+ * connector letters by the slots, and with `angles` what to sand each edge
+ * to. `boxed` puts the numbers in boxes and the rest well clear of them.
+ * `missing` is what found no room: numbers by side, angles by the joint's
+ * plan, letters by tab.
+ */
+function labelSides({ sides, tabs, view, outline, openings, pads, angles, boxed, kinds }) {
+  const marks = [], taken = [], letters = [], late = [], missing = { numbers: [], angles: [], letters: [] }, clear = [...openings, ...pads];
+  for (const s of sides) {
+    if (!s.plan) continue;
+    const number = String(s.plan.joint.id);
+    // After the number, or wherever there's room once everything else is on.
+    const angle = angles && s.plan.grow ? `${inHalves(s.plan.bevel)}°` : "";
+    const both = angle && placeLabel(s, { number, angle, boxed }, clear);
+    const placed = both || placeLabel(s, { number, boxed }, clear) || (boxed && placeLabel(s, { number }, clear));
+    if (angle && !both) late.push([s, angle]);
+    if (placed) {
+      marks.push(...placed);
+      taken.push(convexHull(placed.flat()));
+    } else missing.numbers.push(s);
+  }
+  for (const x of tabs) {
+    const others = [...openings, ...tabs.filter((y) => y !== x).map((y) => view.flipPoly(y.pad))];
+    const among = (gap) => connectorMark(x, view, outline, [...others, ...taken.map((q) => (gap ? offsetPolygon(q, gap) : q))]);
+    // Close to an angle, "16° A" reads as one: only where the letter is needed,
+    // to tell connectors apart or for its dot.
+    const needed = kinds > 1 || x.text.endsWith(".");
+    let mark = null;
+    for (const gap of !boxed ? [0] : needed ? [BOX_GAP, 1.2, 0.6, 0] : [BOX_GAP]) mark ??= among(gap);
+    if (mark) {
+      marks.push(...mark);
+      letters.push(convexHull(mark.flat()));
+    } else if (!boxed || needed) missing.letters.push(x);
+  }
+  // One of an edge's two panels is enough: the other has the same number.
+  const near = [...taken, ...letters].map((q) => offsetPolygon(q, 0.6));
+  for (const [s, angle] of late) {
+    // In line with the numbers, or in a row of its own behind them.
+    let placed = null;
+    for (const behind of boxed ? [BOX_PAD, 0, 5 + 2 * BOX_PAD] : [0, 5]) placed ??= placeLabel(s, { angle }, clear, near, behind);
+    if (placed) marks.push(...placed);
+    else missing.angles.push(s.plan);
+  }
+  return { marks, missing };
+}
+
+/**
+ * A side's label at cap height h: its joint's number, its sanding angle or
+ * both; boxed, the number stands in a box and the angle outside it. The size
+ * it takes, and its strokes about a point.
+ */
+function edgeLabel({ number = "", angle = "", boxed = false }, h) {
+  if (!boxed) {
+    const text = [number, angle].filter(Boolean).join(" ");
+    return { wd: textWidth(text, h), ht: h, strokes: (at, u, up) => strokeText(text, h, at, u, up) };
+  }
+  const wn = textWidth(number, h) + 2 * BOX_PAD, wa = textWidth(angle, h), wd = wn + (angle ? BOX_GAP + wa : 0), ht = h + 2 * BOX_PAD;
+  return {
+    wd, ht,
+    strokes: (at, u, up) => {
+      const on = (x, y) => add(at, add(mul(u, x - wd / 2), mul(up, y)));
+      return [
+        ...strokeText(number, h, on(wn / 2, 0), u, up),
+        [[0, -1], [wn, -1], [wn, 1], [0, 1], [0, -1]].map(([x, y]) => on(x, (y * ht) / 2)),
+        ...strokeText(angle, h, on(wd - wa / 2, 0), u, up),
+      ];
+    },
+  };
+}
+
+/**
+ * Engrave a label beside a side, away from its slots and clear of openings;
+ * tries a few heights and positions, null when nothing fits.
  * `marks`: others to stay clear of; `behind`: that much further from the edge.
  */
-function placeLabel(s, text, openings, marks = [], behind = 0) {
-  for (const h of [4, 3, 2.5]) {
-    const wd = textWidth(text, h), depth = s.labelAt + behind + h / 2;
+function placeLabel(s, label, openings, marks = [], behind = 0) {
+  for (const cap of [4, 3, 2.5]) {
+    const { wd, ht: h, strokes } = edgeLabel(label, cap), depth = s.labelAt + behind + h / 2;
     for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
       const a = f * s.L;
       if (a - wd / 2 < depth || a + wd / 2 > s.L - depth) continue;
@@ -911,7 +965,7 @@ function placeLabel(s, text, openings, marks = [], behind = 0) {
         .map(([x, y]) => add(add(s.p0, mul(s.u, x)), mul(s.m, y)));
       if (openings.some((o) => box.some((q) => pointInPoly(q, o)) || o.some((q) => pointInPoly(q, box)))) continue;
       if (marks.some((o) => polysOverlap(o, box))) continue;
-      return strokeText(text, h, add(add(s.p0, mul(s.u, a)), mul(s.m, depth)), s.u, s.m);
+      return strokes(add(add(s.p0, mul(s.u, a)), mul(s.m, depth)), s.u, s.m);
     }
   }
   return null;

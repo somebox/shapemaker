@@ -849,6 +849,39 @@ describe("sheet cut mode", () => {
       assert.ok(marks({}) > square);
       assert.equal(marks({ labels: false }), 0);
     });
+
+    it("boxes the edge numbers when angles stand beside them, with the angles outside", () => {
+      const strokes = (p) => p.paths.filter((x) => x.layer === "mark").map((x) => x.pts);
+      const closed = (q) => q.length === 5 && Math.hypot(q[0][0] - q[4][0], q[0][1] - q[4][1]) < 1e-9;
+      /** Closed strokes with others well inside them, which no glyph has. */
+      const boxes = (p) => strokes(p).filter((b) => closed(b) && strokes(p).some((q) => q !== b && q.every((v) => pointInPoly(v, b)) && !q.some((v) => Math.min(...b.slice(1).map((e, i) => {
+        const o = b[i], l = Math.hypot(e[0] - o[0], e[1] - o[1]);
+        return Math.abs((e[0] - o[0]) * (v[1] - o[1]) - (e[1] - o[1]) * (v[0] - o[0])) / l;
+      })) < 0.5)));
+      const res = sanded({ base: "icosahedron", truncate: 25, circumdiameterMm: 270 }, {});
+      let degrees = 0;
+      for (const p of panelsIn(res)) {
+        const own = boxes(p);
+        assert.equal(own.length, res.extracted.panels[p.panel].outline.length, `${p.name}: a box for each edge`);
+        // The ° is the one glyph this small.
+        const rings = strokes(p).filter((q) => closed(q) && Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]) < 1);
+        degrees += rings.length;
+        for (const r of rings) assert.ok(!own.some((b) => pointInPoly(r[0], b)), `${p.name}: an angle in a box`);
+      }
+      assert.ok(degrees > 0);
+      const one = sanded({ base: "rhombictriaconta", circumdiameterMm: 200 }, {});
+      assert.equal(one.stats.sanding.marked, false);
+      assert.ok(panelsIn(one).every((p) => !boxes(p).length), "one angle for all: nothing to tell apart");
+    });
+
+    it("keeps the letters whose dot says which way round a connector goes", () => {
+      const openings = { generator: OPENING_GENERATORS.polygon, borderFraction: 0.34, filletMm: 5 };
+      const res = sanded({ base: "rhombicosidodeca", circumdiameterMm: 178.6 }, { sheetMm: 2, clipsBy: "print", clipSize: "small", clipWidthMm: 5, openings });
+      const five = panelsIn(res).filter((p) => res.extracted.panels[p.panel].outline.length === 5);
+      assert.equal(five.length, 12);
+      // An A's outer stroke is the only open one of five points.
+      for (const p of five) assert.equal(p.paths.filter(({ layer, pts: q }) => layer === "mark" && q.length === 5 && Math.hypot(q[0][0] - q[4][0], q[0][1] - q[4][1]) > 0.1).length, 5, p.name);
+    });
   });
 
   describe("sprues", () => {

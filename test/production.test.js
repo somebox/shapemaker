@@ -441,10 +441,13 @@ describe("produce", () => {
     assert.ok(summarize(sanded).some((line) => /^sand +18° from square/.test(line)));
     assert.equal(summarize(at({})).some((line) => /^sand/.test(line)), false);
     assert.ok(exportNotes(sanded).some((n) => /^Sand the panels' edges 18°/.test(n)));
+    assert.ok(!exportNotes(sanded).some((n) => /in a box/.test(n)), "one angle, so none are engraved");
     assert.equal(settingNote(at({}), "sheetMm"), "");
     assert.equal(settingNote(produce(shape, { process: "fold" }), "edges"), "");
     const many = produce(compileShape({ base: "icosidodeca", dual: true, truncate: 25, circumdiameterMm: 260, ...closed }), { process: "cut", cut: { edges: "sanded" } });
     assert.match(settingNote(many, "edges"), /^Sand [\d.]+–[\d.]+° from square, as marked by each edge\./);
+    // A panel too narrow for an angle still needs sanding: the note must not say to leave it.
+    assert.ok(exportNotes(many).some((n) => /only a number.*takes the angle beside the same number on the other panel/.test(n)));
   });
 
   it("keeps clips for the edges fingers can't take", () => {
