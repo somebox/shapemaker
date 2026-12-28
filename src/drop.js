@@ -5,6 +5,7 @@
  * leaving the page from there goes to no other element.
  */
 
+const isProject = (file) => /\.shapemaker\.json$/i.test(file.name);
 const isJson = (file) => /\.json$/i.test(file.name) || file.type === "application/json";
 
 /** Files from outside, not text or a link dragged within the page. */
@@ -35,7 +36,8 @@ export function acceptDrops(target, cover, { canOpen, onFile, onOther }) {
     e.preventDefault();
     cover.hidden = true;
     if (!canOpen()) return;
-    const file = [...e.dataTransfer.files].find(isJson);
+    // Other JSON may come along, such as a build's manifest.
+    const files = [...e.dataTransfer.files], file = files.find(isProject) ?? files.find(isJson);
     if (file) onFile(file);
     else onOther();
   });

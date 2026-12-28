@@ -57,6 +57,12 @@ describe("dropping a file on the page", () => {
     assert.deepEqual(p.opened, [json.name, "export"]);
   });
 
+  it("takes the project over other JSON, such as a build's manifest", () => {
+    const p = page();
+    p.send("drop", { files: [{ name: "manifest.json", type: "application/json" }, json] });
+    assert.deepEqual(p.opened, [json.name]);
+  });
+
   it("leaves text and links dragged within the page alone", () => {
     const p = page();
     for (const type of ["dragenter", "dragover", "drop"]) assert.equal(p.send(type, { types: ["text/plain"] }).defaultPrevented, false, type);
