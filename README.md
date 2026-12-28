@@ -26,8 +26,8 @@ required. On first visit, a short tip walks through the loop:
 
 The Files tab also has **Share**, which copies a link to the shape, its
 openings and its print settings, and **Save** / **Open** for a
-`.shapemaker.json` project on your machine. A link always opens in Print; to
-keep a design's Cut or Fold settings, save the project.
+`.shapemaker.json` project on your machine. In Cut or Fold the link has those
+settings too, and opens there; so does the page when you reload it.
 
 ## Print, Cut or Fold
 
@@ -35,7 +35,8 @@ The switch at the top of the Build tab picks how the shape gets made. Shape
 and Openings stay the same in every process, but Smooth's curved form is
 Print's alone: Cut and Fold are laid out from the shape's flat faces, so
 Smooth changes them only under Subdivide, where it moves the sub-faces'
-corners.
+corners. Cut also divides the opening rather than the face under Subdivide,
+which keeps a full border for the joints.
 
 - **Print** — a hollow or solid shell with walls in millimetres, oriented on
   its resting face, as an STL.
@@ -84,7 +85,7 @@ and a cut into two halves, exported as two STLs.
 | Shape: distort | Jitter (amount, direction, seed), dual, truncate, spike, smooth |
 | Openings | Open or closed faces, polygon or ellipse outline, border, fillet, subdivide (radial or grid split) |
 | Build: Print | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
-| Build: Cut | Sheet thickness, join (clips, ties, fingers), board, labels; clips: size, per edge, place, made by (laser or print), and for printed clips width and weld; advanced: kerf, fit, print bed |
+| Build: Cut | Sheet thickness, join (clips, ties, fingers), edges (square, or larger to sand to the angle shown), board, labels; clips: size, place (middle, or intersections: one printed connector where edges meet), and in the middle per edge and made by (laser or print); width and sprues (runners that join the parts on a plate) for printed ones, and grip (teeth on the tabs); advanced: ease corners, kerf, fit, print bed |
 | Build: Fold | Join (tape, flaps, sew, with seam allowance and holes), fold lines (score, perforate, mark), board, labels, the face the first net centres on |
 | Files | Every file the design makes, Download all, geometry detail, warnings, Save, Open, Share |
 

@@ -11,15 +11,16 @@ import { followFace } from "../src/orient.js";
 import { DEFAULT_STATE, PRINT_KEYS } from "../src/schema.js";
 import { parseProject, serializeProjectV1 } from "../src/project-format.js";
 import { boardSvg } from "../src/sheet/index.js";
-import { pointInPoly } from "../src/sheet/geom2.js";
+import { area, pointInPoly } from "../src/sheet/geom2.js";
 import {
   JOB_DEFS, PROCESSES, normalizeJob, serializeJob, settingApplies, produce, finishProduction, runJob,
-  listArtifacts, pinnedArtifacts, sheetViews, summarize, headline, exportNotes, designStem, sheetOptions, validSetting,
+  listArtifacts, pinnedArtifacts, sheetViews, summarize, headline, exportNotes, designStem, sheetOptions, assemblyOf, validSetting, settingNote, mergeJob,
 } from "../src/production/index.js";
 import { restoreSessionFromPopstate, sessionHistoryPayload } from "../src/session.js";
 import { boundingSphere } from "../scripts/lib/render3d.mjs";
-import { clipPlates, bedWarning, weldPlates } from "../src/sheet/printclips.js";
-import { loadCsg, weldTouching } from "../src/solid/csg.js";
+import { sheetPictures } from "../scripts/lib/sheet-pictures.mjs";
+import { clipPlates, bedWarning } from "../src/sheet/printclips.js";
+import { loadCsg } from "../src/solid/csg.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const closed = { openings: false };
@@ -200,8 +201,27 @@ describe("jobs", () => {
   });
 
   it("keeps a saved design's settings when a default later changes", () => {
-    const saved = serializeJob(normalizeJob({ process: "cut", cut: { clipsBy: "print", clipPlace: "corners" } }));
-    assert.equal(saved.cut.weld, false);
+    const saved = serializeJob(normalizeJob({ process: "cut", cut: { sheetMm: 3 } }));
+    assert.equal(saved.cut.clipPlace, "middle");
+  });
+
+  it("reads the corner clips of 0.17: printed ones join, laser ones stay laser", () => {
+    const old = (cut) => normalizeJob({ process: "cut", cut: { clipPlace: "corners", weld: false, clipsPerEdge: 1, ...cut } }).cut;
+    const printed = old({ clipsBy: "print" }), laser = old({ clipsBy: "cut" });
+    assert.equal(printed.clipPlace, "intersections");
+    assert.equal("weld" in printed, false);
+    assert.deepEqual([laser.clipPlace, laser.clipsBy, laser.clipsPerEdge], ["middle", "cut", 2]);
+  });
+
+  it("lays a project's job over the settings in use, reading old ones on their own terms", () => {
+    const own = normalizeJob({ process: "print", cut: { clipsBy: "print", kerfMm: 0.2 }, fold: { rootFace: 4, foldStyle: "mark" } });
+    // Fold's file leaves out Cut's defaults: with no Made by, its corner clips were laser-cut.
+    const { process, cut, fold } = mergeJob({ process: "fold", fold: { join: "tape" }, cut: { clipPlace: "corners" } }, own);
+    assert.deepEqual([process, cut.clipPlace, cut.clipsPerEdge, cut.kerfMm], ["fold", "middle", 2, 0.2]);
+    assert.deepEqual([fold.rootFace, fold.foldStyle], [-1, "score"], "its own process comes from the file alone");
+    assert.equal(mergeJob({ process: "fold", cut: { clipPlace: "corners", clipsBy: "print" } }, normalizeJob({})).cut.clipPlace, "intersections");
+    const none = mergeJob(null, own);
+    assert.deepEqual([none.process, none.cut, none.fold.rootFace], ["print", own.cut, -1]);
   });
 
   it("gives every setting with a panel row a group, and hides rows that don't apply", () => {
@@ -210,8 +230,12 @@ describe("jobs", () => {
     assert.equal(settingApplies(of("fold", "seamMm"), { join: "sew" }), true);
     assert.equal(settingApplies(of("fold", "foldStyle"), { join: "sew" }), false);
     assert.equal(settingApplies(of("cut", "clipSize"), { join: "ties" }), false);
-    assert.equal(settingApplies(of("cut", "weld"), { join: "clips", clipsBy: "print", clipPlace: "middle" }), false);
-    assert.equal(settingApplies(of("cut", "weld"), { join: "clips", clipsBy: "print", clipPlace: "corners" }), true);
+    // Connectors are always printed, one tab for each panel.
+    const at = (clipPlace) => ({ join: "clips", clipsBy: "cut", clipPlace });
+    for (const [key, middle, intersections] of [["clipsPerEdge", true, false], ["clipsBy", true, false], ["clipWidthMm", false, true], ["printBed", false, true]]) {
+      assert.equal(settingApplies(of("cut", key), at("middle")), middle, key);
+      assert.equal(settingApplies(of("cut", key), at("intersections")), intersections, key);
+    }
   });
 
   it("offers Fit in the fit strip's own numbers", () => {
@@ -335,47 +359,98 @@ describe("produce", () => {
     assert.deepEqual(prod.fixes, []);
   });
 
-  it("warns on the status when welding fails and the clips stay loose", async (t) => {
+  it("says so when connectors can't be made, and offers no file for them", async (t) => {
     t.mock.method(console, "error", () => {});
     const shape = compileShape({ base: "octahedron", spike: 1, circumdiameterMm: 200, ...closed });
-    const cut = { clipsBy: "print", clipPlace: "corners", clipSize: "large", clipWidthMm: 6, weld: true };
-    const prod = { ...produce(shape, { process: "cut", cut }), skeleton: null };
+    const good = produce(shape, { process: "cut", cut: { clipPlace: "intersections" } });
+    const prod = { ...good, sheet: { ...good.sheet, connectorKinds: good.sheet.connectorKinds.map((k) => ({ ...k, solids: [k.solids[0], k.solids[0].map((tri) => tri.map(([x, y, z]) => [x + 500, y, z]))] })) } };
     const done = await finishProduction(prod);
-    assert.ok(done.weld.error);
-    assert.match(done.warnings.at(-1), /loose clips/);
-    assert.equal(done.problems.at(-1).key, "sheet");
-    assert.equal(prod.warnings.some((w) => /loose clips/.test(w)), false);
+    assert.ok(done.connectors.error);
+    assert.match(done.warnings.at(-1), /^The connectors couldn't be made/);
+    assert.match(summarize(done)[1], /connectors not made$/);
+    assert.equal(listArtifacts(done).some((f) => f.name.endsWith("_connectors.stl")), false);
   });
 
-  it("says when a clip or corner piece is too big for the bed", async () => {
+  it("says when a printed part is too big for the bed", async () => {
     const clip = { name: "clip A", paths: [{ layer: "cut", closed: true, pts: [[0, 0], [300, 0], [300, 10], [0, 10]] }] };
     const plates = clipPlates([clip], { w: 100, h: 100 });
     assert.equal(plates[0].oversize, true);
     assert.match(bedWarning(plates), /1 printed part is larger than the print bed/);
     assert.equal(bedWarning(clipPlates([clip], { w: 400, h: 100 })), null);
-    const shape = compileShape({ base: "octahedron", spike: 1, circumdiameterMm: 200, ...closed });
-    const prod = produce(shape, { process: "cut", cut: { clipsBy: "print", clipPlace: "corners", clipSize: "large", clipWidthMm: 6 } });
-    await loadCsg();
-    const { plates: welded } = weldPlates(prod.sheet, prod.skeleton, weldTouching, { w: 20, h: 20 });
-    assert.ok(welded.some((p) => p.letter === "corners" && p.oversize));
   });
 
-  it("welds printed corner clips as a later step, on a new production", async () => {
+  it("makes connectors solid as a later step, on a new production", async () => {
     const shape = compileShape({ base: "octahedron", spike: 1, circumdiameterMm: 200, ...closed });
-    const cut = { clipsBy: "print", clipPlace: "corners", clipSize: "large", clipWidthMm: 6 };
-    assert.equal(produce(shape, { process: "cut", cut }).weld, null, "Weld is off until asked for");
-    const prod = produce(shape, { process: "cut", cut: { ...cut, weld: true } });
-    assert.equal(prod.weld.pending, true);
-    assert.match(summarize(prod)[1], /welding corners/);
-    assert.equal(listArtifacts(prod).some((f) => f.name.endsWith(".stl")), false);
+    assert.equal(produce(shape, { process: "cut", cut: { clipsBy: "print" } }).connectors, null);
+    const prod = produce(shape, { process: "cut", cut: { clipPlace: "intersections" } });
+    assert.equal(prod.connectors.pending, true);
+    assert.match(summarize(prod)[1], /making connectors/);
+    assert.match(headline(prod), /14 connectors/);
+    assert.equal(listArtifacts(prod).some((f) => f.name.endsWith("_connectors.stl")), false);
     const done = await finishProduction(prod);
     assert.notEqual(done, prod);
-    assert.ok(done.weld.pieces > 0);
-    assert.deepEqual(done.warnings, done.problems.map((w) => w.message));
-    assert.equal(prod.weld.pending, true);
-    assert.ok(sheetViews(done).some((v) => v.id === "corners"));
-    assert.ok(listArtifacts(done).some((f) => f.name.endsWith("_corners.stl")));
+    assert.equal(prod.connectors.pending, true);
+    assert.equal(done.connectors.error, undefined);
+    assert.ok(sheetViews(done).some((v) => v.id === "connectors"));
+    const file = listArtifacts(done).find((f) => f.name.endsWith("_connectors.stl"));
+    assert.match(file.detail, /^14 connectors \(A, B\), base down, no supports/);
+    assert.equal(assemblyOf(done).solids.filter((s) => s.vertex != null).length, 14);
     assert.equal(await finishProduction(done), done);
+  });
+
+  it("joins a plate's parts with sprues, once they've been made", async () => {
+    const shape = compileShape(dodeca), cut = { clipsBy: "print", gripMm: 0.35 };
+    const plate = (prod) => listArtifacts(prod).find((f) => f.id === "clipsA");
+    const plain = produce(shape, { process: "cut", cut });
+    assert.equal(plain.connectors, null);
+    assert.equal(settingNote(plain, "sprues"), "", "off unless asked for");
+    const prod = produce(shape, { process: "cut", cut: { ...cut, sprues: true } });
+    assert.equal(prod.connectors.pending, true);
+    assert.equal(plate(prod), undefined, "its file waits");
+    assert.match(settingNote(prod, "sprues"), /^\d+ runners\.$/);
+    assert.match(summarize(prod)[1], /making sprues…$/, "there are no connectors here");
+    const done = await finishProduction(prod);
+    assert.equal(done.connectors.error, undefined);
+    assert.match(plate(done).detail, /^30 clips A, flat, .* on a sprue/);
+    assert.ok(plate(done).bytes().byteLength > plate(plain).bytes().byteLength);
+    const view = sheetViews(done).find((v) => v.id === "clipsA");
+    assert.equal(view.items.length, 31);
+    assert.equal(view.items.at(-1).part.kind, "sprue");
+    assert.match(headline(done), /30 printed clips/, "a sprue is no part to count");
+    assert.ok(exportNotes(done).some((n) => /sprues/.test(n)));
+    assert.equal(exportNotes(plain).some((n) => /sprues/.test(n)), false);
+  });
+
+  it("says so when sprues can't be made, and offers no file for their plates", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const prod = produce(compileShape(dodeca), { process: "cut", cut: { clipsBy: "print", sprues: true } });
+    // One triangle is no solid.
+    prod.sheet.plates[0].sprue.solids.push([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]]);
+    const done = await finishProduction(prod);
+    assert.match(done.warnings.at(-1), /^The sprues couldn't be made/);
+    assert.match(summarize(done)[1], /sprues not made$/);
+    assert.equal(listArtifacts(done).some((f) => f.name.endsWith(".stl")), false);
+  });
+
+  it("says what sanding the edges comes to, before and after it's chosen", () => {
+    const shape = compileShape({ base: "rhombictriaconta", circumdiameterMm: 135, ...closed });
+    const at = (cut) => produce(shape, { process: "cut", cut: { sheetMm: 2, ...cut } });
+    assert.equal(settingNote(at({}), "edges"), "Seams open 1.2 mm on the outside. Sanded 18° from square, they close.");
+    const sanded = at({ edges: "sanded" });
+    assert.match(settingNote(sanded, "edges"), /^Sand 18° from square\. Panels are 0\.6 mm larger on each side/);
+    assert.ok(summarize(sanded).some((line) => /^sand +18° from square/.test(line)));
+    assert.equal(summarize(at({})).some((line) => /^sand/.test(line)), false);
+    assert.ok(exportNotes(sanded).some((n) => /^Sand the panels' edges 18°/.test(n)));
+    assert.equal(settingNote(at({}), "sheetMm"), "");
+    assert.equal(settingNote(produce(shape, { process: "fold" }), "edges"), "");
+    const many = produce(compileShape({ base: "icosidodeca", dual: true, truncate: 25, circumdiameterMm: 260, ...closed }), { process: "cut", cut: { edges: "sanded" } });
+    assert.match(settingNote(many, "edges"), /^Sand [\d.]+–[\d.]+° from square, as marked by each edge\./);
+  });
+
+  it("keeps clips for the edges fingers can't take", () => {
+    const prod = produce(compileShape({ base: "icosahedron", circumdiameterMm: 200, ...closed }), { process: "cut", cut: { join: "fingers", clipPlace: "intersections" } });
+    assert.equal(prod.sheet.stats.connectors, 0);
+    assert.ok(prod.sheet.parts.some((p) => p.kind === "clip" && !p.print));
   });
 });
 
@@ -414,9 +489,9 @@ describe("artifacts", () => {
 
   it("numbers plates apart from clip classes that end in a digit", () => {
     const plate = (letter) => ({ letter, items: [] });
-    const prod = { process: "cut", job: { cut: { printBed: "prusa-core-one" } }, board: { w: 300, h: 200 }, sheet: { boards: [], plates: [plate("A"), plate("A"), plate("A2"), plate("corners"), plate("corners")] } };
+    const prod = { process: "cut", job: { cut: { printBed: "prusa-core-one" } }, board: { w: 300, h: 200 }, sheet: { boards: [], plates: [plate("A"), plate("A"), plate("A2"), plate("connectors"), plate("connectors")] } };
     const views = sheetViews(prod);
-    assert.deepEqual(views.map((v) => v.id), ["clipsA", "clipsA-2", "clipsA2", "corners", "corners-2"]);
+    assert.deepEqual(views.map((v) => v.id), ["clipsA", "clipsA-2", "clipsA2", "connectors", "connectors-2"]);
     assert.equal(new Set(views.map((v) => v.label)).size, views.length);
   });
 
@@ -434,18 +509,37 @@ describe("artifacts", () => {
     const prod = await runJob(state, project.production, { applyFixes: true });
     const { w, c, tw } = prod.sheet.dims;
     const strip = prod.sheet.parts.find((p) => p.kind === "coupon");
-    const rects = strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === 4).slice(1);
-    assert.equal(rects.length, 5, "five slots, no key");
-    for (const r of rects) assert.ok(Math.abs(r.pts[2][1] - r.pts[0][1]) >= w + c - 1e-6);
-    assert.ok(Math.abs(rects[2].pts[1][0] - rects[2].pts[0][0] - tw) < 0.5);
-    assert.match(exportNotes(prod)[0], /printed clip's tab/);
-    assert.match(listArtifacts(prod)[0].detail, /printed clip's tab/);
+    const { ring } = prod.sheet.dims.tab, n = ring().length;
+    // Between the strip's outline and its round hole; the key would come after.
+    const slots = strip.paths.filter((p) => p.closed && p.layer === "cut").slice(1, -1).map((p) => p.pts);
+    assert.equal(slots.length, 5, "five slots, no key");
+    assert.ok(Math.abs(area(ring()) - w * tw) < 1e-6);
+    // Eased corners take a little off the outline's area, never as much as 1 %.
+    const off = slots.map((s) => 1 - area(s) / area(ring(-c / 2)));
+    assert.ok(off.some((x) => x > 0 && x < 0.01), `one is the slot the panels have: ${off}`);
+    assert.ok(slots.every((s) => s.length > n), "its corners are eased");
+    for (const [i, s] of slots.slice(1).entries()) assert.ok(area(s) > area(slots[i]), "each wider than the last");
+    assert.match(exportNotes(prod)[0], /connector's tab/);
+    assert.match(listArtifacts(prod)[0].detail, /printed tab/);
+  });
+
+  it("lists the grip test first among the prints, once its tabs are made solid", async () => {
+    const prod = produce(compileShape(dodeca), { process: "cut", cut: { clipPlace: "intersections", gripMm: 0.2 } });
+    const stls = (p) => listArtifacts(p).filter((f) => f.name.endsWith(".stl")).map((f) => f.id);
+    assert.deepEqual(stls(prod), []);
+    const clips = produce(compileShape(dodeca), { process: "cut", cut: { clipPlace: "middle", clipsBy: "print", gripMm: 0.2 } });
+    assert.equal(stls(clips)[0], "grip-test", "loose clips need no solids");
+    const done = await finishProduction(prod);
+    assert.equal(done.connectors.error, undefined);
+    assert.deepEqual(stls(done).slice(0, 2), ["grip-test", "connectors"]);
+    assert.match(exportNotes(done)[1], /notched handles/);
   });
 
   it("keeps the key for sheet clips", () => {
     const prod = produce(compileShape(dodeca), { process: "cut" });
     const strip = prod.sheet.parts.find((p) => p.kind === "coupon");
-    assert.equal(strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === 4).length, 7);
+    // Slots for tabs cut square stay square; the strip's own corners are eased.
+    assert.equal(strip.paths.filter((p) => p.closed && p.layer === "cut" && p.pts.length === 4).length, 6);
     assert.match(exportNotes(prod)[0], /push the key/);
   });
 
@@ -577,7 +671,7 @@ describe("examples", () => {
         sha.update(a.name).update(typeof data === "string" ? data : Buffer.from(data));
       }
     }
-    assert.equal(sha.digest("hex").slice(0, 16), "03009ec8495dd259");
+    assert.equal(sha.digest("hex").slice(0, 16), "c1f03078c4e25636");
   });
 
   it("felt examples have no whip stitches", async () => {
@@ -590,6 +684,17 @@ describe("examples", () => {
 });
 
 describe("pictures", () => {
+  it("name each joint by what holds it", () => {
+    const titles = (state, cut) => {
+      const prod = produce(compileShape({ ...closed, circumdiameterMm: 200, ...state }), { process: "cut", cut });
+      return [...new Set(sheetPictures(prod.skeleton, prod.sheet).slice(2).map((p) => p.label.split(",")[0]))];
+    };
+    assert.deepEqual(titles({ base: "dodecahedron" }, { clipPlace: "intersections" }), ["Connector"]);
+    assert.deepEqual(titles({ base: "cube" }, { join: "ties" }), ["Zip tie"]);
+    assert.deepEqual(titles({ base: "cube" }, { join: "fingers" }), ["Finger joint"]);
+    assert.deepEqual(titles({ base: "cube", circumdiameterMm: 25 }, {}), ["Glued edge"]);
+  });
+
   it("bound more points than a call can take as arguments", () => {
     const points = Array.from({ length: 300_000 }, (_, i) => [i % 2 ? 1 : -1, 0, 0]);
     assert.equal(boundingSphere(points).radius, 1);

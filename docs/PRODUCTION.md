@@ -18,7 +18,7 @@ A design has two halves, and each stage reads only its own:
 | | What it says | Where it lives | Read by |
 |---|---|---|---|
 | **State** | What the thing is | `state` in a project, the URL hash | `compile()`, `compileShape()` |
-| **Job** | How it gets made | `production` in a project | `produce()` |
+| **Job** | How it gets made | `production` in a project, the URL hash's second part | `produce()` |
 
 ```text
                   ┌ compileShape(state) ─ skeleton ──────────┐
@@ -162,7 +162,6 @@ and fixed by the release (§5):
   `compile()` in every mode. Every edit builds a shell, and a design only a
   print would refuse is refused here too, with the error on a row Cut hides.
 - **Job edits don't mark the project modified** yet.
-- **Nothing is in a link yet**, so sharing a Cut design shares only its shape.
 
 ## 3. Decisions for the first release
 
@@ -174,13 +173,18 @@ what's left.
 | # | Decision | Status |
 |---|---|---|
 | 1 | Three processes on one **Build** switch, at the top of the Build tab: Print, Cut, Fold. Print is the default, so every existing link and project opens as it does now. | Locked |
-| 2 | Every shape works in every process. Shape and Openings don't change with the process. | Locked |
+| 2 | Every shape works in every process. Shape and Openings don't change with the process, except how Cut divides an opening (8a). | Locked |
 | 3 | Cut joins: Clips, Ties, Fingers. One choice per design; edges it can't serve fall back and the status line counts them. | Locked |
 | 4 | Clip options stay, collapsed: Size (Auto, S, M, L), Per edge, Place. | Locked |
 | 5 | Printed clips ship in the first release, with Width and Print bed. Hybrid laser and print is the distinctive output, and the plates are checked as closed solids. | Locked |
-| 6 | Weld defaults to **off**, until a printed corner piece has been tried. The pieces may need supports, and none has been printed. | Locked, built |
+| 6 | Place offers **Middle** (loose clips) and **Intersections** (one printed connector at each vertex, a tab for every panel there). A connector prints on the flat side that faces the middle of the shape, so it needs no supports unless its tabs are thin and lean far over, which Cut warns about, and its letter goes there. There is no Weld setting. Middle is the default until a connector has been printed and tried. Changed 2026-12-26 from Corners with Weld off. Since 2026-12-27 a tab follows its panel's corner instead of being a rectangle, so the opening can come closer; wide corners get narrower or plain tabs where that holds more edges. The new shape hasn't been cut or printed. | Locked, built |
+| 6a | **Grip** puts teeth on clip tabs, named by the sheet they suit (Off, MDF, Ply, Card) but only a tooth height underneath, so there is still no material library (9). Off until tried: the heights are guesses, and the grip test is how to choose. For connectors the test's handles carry the design's commonest tab, standing as it prints on a connector. | Built |
+| 6b | **Sprues** join the printed parts on a plate; posts under steep tabs are part of them. Off until a plate has been printed. They only add to a plate: every part is the same with and without them. Runners go by the plate's rows since 2026-12-28, one in every gap and a tie at both ends of each row, instead of wherever two parts are closest. So a clip at the end of a row has one hold, where some had two. So a tab leaning over 50° is still cut back below, and its post holds the end; left whole on posts alone, the slicer still asked for supports. Added 2026-12-27. | Built |
+| 6c | **Edges** is Square or Sanded. Sanded adds sheet thickness × tan(half of what the dihedral lacks of 180°) to each side, to be taken off the inside, so the inside face and every joint stay where they were. Angles are given from square, as a sander's table is set. Past 45° an edge stays square. Added 2026-12-27. | Built |
+| 6d | **Ease corners** is on by default, at 0.5 mm. Slots for laser-cut clips stay square: the clips' tabs are, and there's no room beside them for a radius. Added 2026-12-27. | Built |
 | 7 | Fold joins: Tape, Flaps, Sew. Sew has Allowance and Holes. | Locked |
 | 8 | One openings rule everywhere: a joint's footprint closes the whole face, never part of it, and the status line offers the Border that opens it. | Locked |
+| 8a | In Cut, Subdivide divides the opening a face would have undivided, so the border the joints sit in stays the same width all round. Print and Fold divide the face itself. Decided 2026-12-27. | Built |
 | 9 | No material library. Sheet thickness, kerf and Fit are the whole model. No laser power or speed. | Locked |
 
 ### The panel
@@ -226,7 +230,7 @@ test. `src/panel-model.js` draws the tabs.
 |---|---|---|
 | 18 | One list of files, in the Files tab, in every process, replacing Export STL, Export SVG and the Export dialog. The Export button beside the status opens that tab. Print goes through `listArtifacts()` too. | Locked, built |
 | 19 | Sheet files are SVG in millimetres, one per board, one colour per operation: red cut, blue valley, light blue mountain, black engrave. No DXF. | Locked |
-| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _corners[-n]]`. | Locked |
+| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked |
 | 21 | Download all makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback. | Locked |
 
 ### Saving
@@ -234,7 +238,7 @@ test. `src/panel-model.js` draws the tabs.
 | # | Decision | Status |
 |---|---|---|
 | 22 | A project's job is an optional `production` block, kept even by a session that doesn't use it, across Undo too. `formatVersion` stays 1: the block never changes the shape, and older apps ignore it. A project without one opens in Print. | Locked, built |
-| 23 | Links carry the job as a second segment after the state, and only when it isn't Print. Today's links stay valid. | Locked |
+| 23 | Links carry the job as a second segment after the state, and only when it isn't Print. Today's links stay valid. The segment has the settings of the process in use alone, and follows them as they change, so a reload comes back to the same process; job edits are still no steps for Undo. A link without one opens in Print, or in the process in use when it's put in the address bar of an open app. Built 2026-12-28. | Locked, built |
 | 24 | Each process's last settings stay in the browser as a convenience only, like the panel's open groups. | Locked |
 
 ## 4. Acceptance for the release
@@ -281,7 +285,7 @@ Written to move into the spec:
    them, so `ui.js` keeps Print's. Left: the test cuts of step 1.
 4. **Give closed faces a way out.** When no Border opens them, offer the size
    that does, found the same way the Border fix is.
-5. **Links and the zip** (§3, 21 and 23).
+5. **The zip** (§3, 21). Links are done (23).
 6. **Promote.** Move §1 and §4 into the spec, cut the release, and update the
    README and changelog.
 

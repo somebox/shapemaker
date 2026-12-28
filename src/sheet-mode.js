@@ -8,13 +8,14 @@
  * This file is only the panel. The rows come from JOB_DEFS and everything
  * they make comes from src/production/, the same path the CLI runs. It
  * touches only the DOM the app already built, and keeps its settings in
- * localStorage. Each visit starts in Print; a project with a job opens into it. Design and
+ * localStorage. A visit starts in Print, unless its link has a job, as after a
+ * reload; a project with a job opens into it. Design and
  * what ships: docs/PRODUCTION.md.
  */
 
 import {
-  produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, serializeJob,
-  settingsOf, settingApplies, boardOf, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
+  produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, mergeJob, serializeJob,
+  settingsOf, settingApplies, settingNote, boardOf, printsClips, usesConnectors, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
@@ -47,8 +48,9 @@ function loadSettings() {
   } catch {
     /* private window, blocked storage or bad JSON: defaults */
   }
-  // Settings are remembered; the process isn't, so a visit starts in Print,
-  // and nor is Fold's net centre, a face of whatever shape was last open.
+  // Settings are remembered here; the process isn't (the link has it), so a
+  // new visit starts in Print, and nor is Fold's net centre, a face of
+  // whatever shape was last open.
   const job = normalizeJob({ ...saved?.job, process: "print" });
   job.fold.rootFace = -1;
   return { job, flat: false };
@@ -137,14 +139,15 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     const m = S.job.cut;
     return [
       m.clipSize === "auto" && prod?.sheet?.stats?.clipSize ? `auto (${prod.sheet.stats.clipSize})` : m.clipSize,
-      m.clipPlace,
-      m.clipsBy === "print" ? `printed ${fmt(Math.max(m.clipWidthMm, m.sheetMm))} mm` : "laser",
-    ].join(" · ");
+      m.join === "clips" ? m.clipPlace : "middle",
+      // Connectors are always printed, and the line has no room to say so.
+      !usesConnectors(m) && (m.clipsBy === "print" ? `printed ${fmt(Math.max(m.clipWidthMm, m.sheetMm))} mm` : "laser"),
+    ].filter(Boolean).join(" · ");
   });
   const cutAdvanced = cluster("Advanced", rowsIn("cut", "advanced"), () => {
     const m = S.job.cut, def = JOB_DEFS.cut.find((d) => d.key === "clearanceMm");
     const fit = def.options.find(([v]) => v === m.clearanceMm)[1];
-    return `kerf ${fmt(m.kerfMm, 2)} · fit ${fit}${m.clipsBy === "print" && m.join !== "ties" ? ` · ${PRINT_BEDS[m.printBed].label.split(" /")[0]}` : ""}`;
+    return `kerf ${fmt(m.kerfMm, 2)} · fit ${fit}${printsClips(m) ? ` · ${PRINT_BEDS[m.printBed].label.split(" /")[0]}` : ""}`;
   });
   // Sheet and Labels are half-width, so they share a row.
   const [cutSheet, ...cutMain] = rowsIn("cut", "main");
@@ -199,6 +202,8 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     for (const { process: p, def, control } of rows) {
       control.root.hidden = p !== process || !settingApplies(def, S.job[p]);
       control.sync();
+      control.note.textContent = p === process ? settingNote(prod, def.key) : "";
+      control.note.hidden = !control.note.textContent;
     }
     clipCluster.root.hidden = process !== "cut" || S.job.cut.join === "ties";
     cutAdvanced.root.hidden = process !== "cut";
@@ -234,9 +239,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     buildTimer = setTimeout(build, 60);
   }
 
-  function build() {
-    const last = getLast();
-    prod = produce(last ?? {}, S.job);
+  function showAssembly() {
     try {
       viewer.setAltModel(prod.ok ? assemblyModel(prod) : null);
     } catch (err) {
@@ -244,12 +247,19 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       prod = { ...prod, ok: false, error: `Couldn't put this shape together: ${err.message}` };
       viewer.setAltModel(null);
     }
-    if (prod.weld?.pending) {
+  }
+
+  function build() {
+    const last = getLast();
+    prod = produce(last ?? {}, S.job);
+    showAssembly();
+    if (prod.connectors?.pending) {
       // The mesh library loads on demand; a newer build wins.
       const pending = prod;
       finishProduction(pending).then((done) => {
         if (prod !== pending) return;
         prod = done;
+        showAssembly();
         render();
       });
     }
@@ -276,7 +286,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       part.kind === "panel" ? [`p${part.panel}`]
       : part.kind === "clip" ? [`j${part.joint}`]
       : part.kind === "net" ? part.panels.map((p) => `p${p}`)
-      : part.kind === "weld" ? part.clips.map((c) => `j${c.joint}`)
+      : part.kind === "connector" ? [`v${part.vertex}`]
       : [];
     if (!keys.length) return;
     S.flat = false;
@@ -306,7 +316,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
         positions,
         color: COLORS[s.tag] ?? COLORS.panel,
         opacity: s.tag === "tape" ? 0.8 : 1,
-        key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : null,
+        key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : s.vertex != null ? `v${s.vertex}` : null,
         faceId: s.panel != null ? panels.find((p) => p.id === s.panel)?.faces?.[0] ?? null : null,
       };
     });
@@ -328,7 +338,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     }
     const files = prod?.ok ? listArtifacts(prod).map((f) => ({ ...f, run: () => download(f.bytes(), f.name, f.mime) })) : [];
     const notes = prod?.ok ? exportNotes(prod) : [];
-    if (prod?.weld?.pending) notes.unshift("Welding corner pieces… the print files follow in a moment.");
+    if (prod?.connectors?.pending) notes.unshift(`Making the ${prod.sheet.connectorKinds.length ? "connectors" : "sprues"}… the print files follow in a moment.`);
     ui.setFiles({ intro: fileIntro(), files, notes });
   }
 
@@ -426,7 +436,10 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
     };
     const control = rowFor(def, m, set);
     if (isWideField(def)) control.root.dataset.wide = "1";
-    return control;
+    // What the setting comes to on this shape.
+    const note = el("p", { className: "hint sheet-note", hidden: true });
+    control.root.append(note);
+    return { ...control, note };
   }
 
   function rowFor(def, m, set) {
@@ -519,7 +532,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       S.job.fold.rootFace = faceIndex;
       changed();
     },
-    /** Called when a rebuild fails: the last layout's files go, and so does any build or weld still on its way. */
+    /** Called when a rebuild fails: the last layout's files go, and so does any build or connectors still on its way. */
     onInvalid() {
       clearTimeout(buildTimer);
       prod = { ok: false, error: "Fix the shape to lay it out" };
@@ -532,18 +545,9 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       const saved = serializeJob(S.job);
       return Object.keys(saved).length > 1 || saved.process !== "print" ? saved : null;
     },
-    /**
-     * A project's job; none means Print, as in a file without one. The
-     * file decides its own process and whatever it sets of the others; the
-     * browser keeps the rest.
-     */
+    /** A project's job, over the settings the browser keeps. */
     setJob(job) {
-      const { process } = normalizeJob(job);
-      const merged = { ...job, process };
-      for (const p of PROCESSES) if (p !== process && S.job[p]) merged[p] = { ...S.job[p], ...job?.[p] };
-      // A net centre belongs to the design that picked it: only the file's own.
-      if (merged.fold) merged.fold = { ...merged.fold, rootFace: job?.fold?.rootFace ?? -1 };
-      const next = normalizeJob(merged);
+      const next = mergeJob(job, S.job);
       switchOverlays(S.job.process, next.process);
       S.job = next;
       // Another design: its net centre is a face of its own shape.

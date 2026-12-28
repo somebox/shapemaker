@@ -9,7 +9,7 @@
  */
 
 import { toFaceFrame, projectToFrame } from "../faceframe.js";
-import { sub, dot, cross, area, centroid, polysOverlap } from "./geom2.js";
+import { add, sub, mul, dot, cross, len, area, centroid, insetEdges, filletCorners, isConvex, polysOverlap } from "./geom2.js";
 
 /** The widest Border the app offers. */
 export const MAX_BORDER = 0.9;
@@ -152,6 +152,54 @@ export function panelOpenings(panel, generator, borderFraction, filletMm, segmen
   });
 }
 
+/** A sub-face with less than this from its middle to a bar gets no opening, mm. */
+const LEAST_CELL = 0.75;
+
+/**
+ * Openings for a panel that is cut from a sheet: as panelOpenings, but a
+ * subdivided face keeps the border it has undivided, and it is the opening
+ * inside it that gets divided. Each sub-face shrinks toward the panel's
+ * middle with the opening, and only the sides it shares with other sub-faces
+ * draw in further, to leave a bar between them: Border of the sub-face, as
+ * on any face, but never under `minBar` across. Joints sit in the border, so
+ * they clear a divided face just as they clear a whole one.
+ * @param {{ outline: number[][], faceRings2d: number[][][] }} panel
+ * @param {{ generate: Function, cornered?: boolean }} generator
+ * @param {number} minBar  mm
+ * @param {number} [ease]  a fillet is no smaller than this, mm; one of 0 stays 0
+ * @returns {number[][][]}  fewer than the panel has faces where some are too
+ *   small to open
+ */
+export function dividedOpenings(panel, generator, borderFraction, filletMm, minBar, ease = 0, segments = 48) {
+  const { outline: O, faceRings2d } = panel, eased = (r) => (r > 0 ? Math.max(r, ease) : r);
+  if (faceRings2d.length < 2 || !isConvex(O)) return panelOpenings(panel, generator, borderFraction, eased(filletMm), segments);
+  const middle = centroid(O), k = 1 - borderFraction, whole = k * nearestSide(O, middle);
+  const onOutline = (p, q) => O.some((a, i) => {
+    const e = sub(O[(i + 1) % O.length], a), l = len(e);
+    return [p, q].every((r) => Math.abs(cross(e, sub(r, a))) < 1e-6 * l * l);
+  });
+  return faceRings2d.flatMap((face) => {
+    const ring = area(face) < 0 ? face.slice().reverse() : face;
+    const small = ring.map((p) => add(middle, mul(sub(p, middle), k)));
+    const bar = Math.max(minBar / 2, borderFraction * nearestSide(small, centroid(small)));
+    const shared = ring.map((p, i) => !onOutline(p, ring[(i + 1) % ring.length]));
+    const cell = insetEdges(small, shared.map((x) => (x ? bar : 0)));
+    if (cell.length < 3 || area(cell) <= 0) return [];
+    const c = centroid(cell), room = nearestSide(cell, c);
+    if (room < LEAST_CELL) return [];
+    // A curved opening is the largest the cell holds.
+    if (!generator.cornered) return panelOpenings({ faceRings2d: [cell] }, generator, 0, filletMm, segments);
+    // The opening's own corners keep their fillet; the bars' get one to
+    // suit the smaller hole.
+    const own = cell.map((q) => O.some((p) => len(sub(add(middle, mul(sub(p, middle), k)), q)) < 1e-6));
+    return [filletCorners(cell, own.map((x) => eased(x ? filletMm : filletMm * Math.min(1, room / whole))))];
+  });
+}
+
+/** Distance from a point in a convex polygon to its nearest side. */
+const nearestSide = (poly, c) =>
+  Math.min(...poly.map((p, i) => { const e = sub(poly[(i + 1) % poly.length], p); return cross(e, sub(c, p)) / len(e); }));
+
 /**
  * A face's openings, if they stay clear of what it must carry. One rule
  * everywhere: an opening that crosses a footprint closes the whole face,
@@ -160,21 +208,27 @@ export function panelOpenings(panel, generator, borderFraction, filletMm, segmen
  * @param {number[][][]} footprints
  * @param {number} borderFraction
  * @returns {{ openings: number[][][], closed: boolean, needBorder: number }}
- *   needBorder: what would open a closed face; past the app's widest, Infinity
+ *   needBorder: what would open a closed face, in whole percent; Infinity
+ *   when nothing does. A wide Border can leave a face no opening at all,
+ *   which clears everything and opens nothing.
  */
 export function clearOpenings(openingsAt, footprints, borderFraction) {
   const clashes = (ops) => ops.some((o) => footprints.some((f) => polysOverlap(o, f)));
   const openings = openingsAt(borderFraction);
   if (!clashes(openings)) return { openings, closed: false, needBorder: 0 };
-  if (clashes(openingsAt(MAX_BORDER))) return { openings: [], closed: true, needBorder: Infinity };
-  // By the same test, to 1%.
-  let lo = borderFraction, hi = MAX_BORDER;
-  while (hi - lo > 0.01) {
-    const mid = (lo + hi) / 2;
-    if (clashes(openingsAt(mid))) lo = mid;
-    else hi = mid;
-  }
-  return { openings: [], closed: true, needBorder: hi };
+  /** The last percent that `holds` and the first that doesn't, given one of each. */
+  const turn = (holds, lo, hi) => {
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (holds(openingsAt(mid / 100))) lo = mid;
+      else hi = mid;
+    }
+    return [lo, hi];
+  };
+  const now = Math.floor(borderFraction * 100 + 1e-6), most = Math.round(MAX_BORDER * 100), opens = (ops) => ops.length > 0;
+  const widest = opens(openingsAt(MAX_BORDER)) ? most : turn(opens, now, most)[0];
+  if (widest <= now || clashes(openingsAt(widest / 100))) return { openings: [], closed: true, needBorder: Infinity };
+  return { openings: [], closed: true, needBorder: turn(clashes, now, widest)[1] / 100 };
 }
 
 /**

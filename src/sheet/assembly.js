@@ -16,7 +16,8 @@
 import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 import { fromFaceFrame } from "../faceframe.js";
 import { panelOpenings } from "./panels.js";
-import { chamferedPrism, chamferOf } from "./prism.js";
+import { clipPrism } from "./prism.js";
+import { standing } from "./connectors.js";
 
 const v = {
   add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
@@ -35,7 +36,7 @@ const FELT_MM = 1.5;
  * @param {{ positions: Float64Array }} skeleton
  * @param {ReturnType<import('./index.js').buildSheet>} sheet
  * @param {{ sheetMm?: number, openings?: object|null }} [opts]
- * @returns {{ solids: { tag: string, tris: number[][][], lines: number[][][], panel?: number, joint?: number, anchor: number[] }[] }}
+ * @returns {{ solids: { tag: string, tris: number[][][], lines: number[][][], panel?: number, joint?: number, vertex?: number, anchor: number[] }[] }}
  */
 export function buildAssembly(skeleton, sheet, opts = {}) {
   const { panels, joints } = sheet.extracted;
@@ -47,12 +48,20 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
 
   if (sheet.mode === "cut") {
     const t = sheet.dims.t;
+    for (const kind of sheet.connectorKinds ?? []) {
+      // The finished piece, or the solids it will be made of.
+      const local = kind.mesh ? meshTris(kind.mesh) : kind.solids.flat();
+      for (const use of kind.uses) {
+        const to3 = standing(kind, use);
+        solids.push({ tag: "pclip", tris: local.map((tri) => tri.map(to3)), lines: [], vertex: use.con.vertex, anchor: use.con.world(use.con.arms[0].c3) });
+      }
+    }
     for (const part of sheet.parts) {
       if (part.kind === "panel") {
         const f = panels[part.panel].frame;
         const to3 = ([x, y]) => fromFaceFrame(f, -x, y);
         const cut = part.paths.filter((p) => p.layer === "cut").map((p) => p.pts);
-        const solid = extrude(cut[0], cut.slice(1), to3, f.normal, t, "panel");
+        const solid = extrude(cut[0], cut.slice(1), to3, f.normal, t, "panel", part.sanded);
         // Engraved numbers on the inside face.
         const lift = v.mul(f.normal, -0.05);
         for (const p of part.paths.filter((x) => x.layer === "mark")) {
@@ -182,26 +191,28 @@ export function printedClipSolid(skeleton, extracted, part, t) {
   // keep the triangles facing outward by flipping them when it does.
   const o = to3([0, 0]), X = v.sub(to3([1, 0]), o), Y = v.sub(to3([0, 1]), o);
   const mirrored = v.dot(v.cross(X, Y), e) < 0;
-  const outline = part.paths.find((p) => p.layer === "cut" && p.closed).pts;
-  return chamferedPrism(outline, tw, chamferOf(tw)).map((tri) => (mirrored ? [tri[0], tri[2], tri[1]] : tri).map(at3));
+  return clipPrism(part, tw).map((tri) => (mirrored ? [tri[0], tri[2], tri[1]] : tri).map(at3));
 }
 
-/** Prism over a 2D outline with holes, placed by to3 and pushed along n by t. */
-function extrude(outline, holes, to3, n, t, tag) {
+/** An indexed mesh as triangles. */
+function meshTris({ positions: P, indices: I }) {
+  const at = (k) => [P[3 * k], P[3 * k + 1], P[3 * k + 2]];
+  return Array.from({ length: I.length / 3 }, (_, i) => [at(I[3 * i]), at(I[3 * i + 1]), at(I[3 * i + 2])]);
+}
+
+/**
+ * Prism over a 2D outline with holes, placed by to3 and pushed along n by t.
+ * `foot`: the outline at the bottom, point for point, where its sides slope.
+ */
+function extrude(outline, holes, to3, n, t, tag, foot = outline) {
   const loops = [outline, ...holes];
-  const flat2 = [], starts = [];
-  for (const [i, loop] of loops.entries()) {
-    if (i) starts.push(flat2.length / 2);
-    for (const p of loop) flat2.push(p[0], p[1]);
-  }
-  const all = loops.flat();
-  const bot = all.map(to3), top = bot.map((p) => v.add(p, v.mul(n, t)));
-  const idx = earcut(flat2, starts.length ? starts : undefined);
+  const starts = holes.map((_, i) => loops.slice(0, i + 1).reduce((k, loop) => k + loop.length, 0));
+  const cap = (first) => earcut([first, ...holes].flat(2), starts.length ? starts : undefined);
+  const bot = [foot, ...holes].flat().map(to3), top = loops.flat().map((p) => v.add(to3(p), v.mul(n, t)));
   const tris = [], lines = [];
-  for (let i = 0; i < idx.length; i += 3) {
-    tris.push([bot[idx[i]], bot[idx[i + 1]], bot[idx[i + 2]]]);
-    tris.push([top[idx[i]], top[idx[i + 2]], top[idx[i + 1]]]);
-  }
+  const up = cap(outline), down = foot === outline ? up : cap(foot);
+  for (let i = 0; i < down.length; i += 3) tris.push([bot[down[i]], bot[down[i + 1]], bot[down[i + 2]]]);
+  for (let i = 0; i < up.length; i += 3) tris.push([top[up[i]], top[up[i + 2]], top[up[i + 1]]]);
   let o = 0;
   for (const loop of loops) {
     const m = loop.length;

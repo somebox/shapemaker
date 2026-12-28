@@ -7,6 +7,112 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.18.0] — Unreleased
+
+### Added
+
+- **Cut: Grip.** Small teeth on the clips' tabs, ramped so a tab slides into
+  its slot and resists coming out. Off, MDF, Ply or Card sets how far they
+  stand out (0.2, 0.35 or 0.45 mm); leave it off for acrylic, which teeth can
+  crack. Works for printed and laser-cut clips, and brings a grip test: three
+  notched handles, one per height, each with its own row of slots on the fit
+  strip, since a slot wears with every try. Ply's height is from a test in
+  2 mm plywood; the other two are guesses either side of it.
+
+- **Cut: Edges, Square or Sanded.** Square panels meet on the inside and leave
+  the seams open on the outside. The panel now says by how much, and the angle
+  that closes them: 18° from square on a rhombic triacontahedron. Sanded cuts
+  each panel that much larger, 0.65 mm a side in 2 mm sheet there, for you to
+  take off the inside on a tilted sander. When a shape needs several angles,
+  each is engraved beside its edge. Edges that would need more than 45° stay
+  square. Not tried in wood yet.
+- **Cut: Ease corners.** Sharp corners of panels, slots and openings get a
+  slight radius, 0.5 mm to start with, so pieces drop out and don't tear. The
+  tabs of printed connectors are rounded to match, and connectors or a fit
+  strip made before this don't match the new slots exactly. Slots for
+  laser-cut clips stay square, since the clips' tabs are. Openings with a
+  smaller Fillet are eased as well. Saved designs get the new corners too; 0
+  brings the old ones back.
+- **Cut: Sprues** for printed parts, off to start with. Runners on the bed join
+  the parts of a plate, as on a model kit, by points that snap off, so none
+  comes loose while it prints. They follow the plate's rows: one from each
+  part to the next, and the rows tied to each other at both ends. Clips lie
+  the same way round for this, which now and then takes one more plate. Posts
+  hold up the ends of tabs that lean over 50°. The status line counts parts
+  that no runner can reach. The parts themselves don't change. Checked in
+  PrusaSlicer, not printed yet.
+- Cut says when a design can't be put together as it is: panels held in one
+  place or none, panels that run into or lock out one another because the
+  sheet is too thick for a deep dimple or spike, connectors too small for
+  their letter, and thin steep tabs that need supports.
+
+### Changed
+
+- **Cut: clips go in the Middle, or connectors at Intersections.**
+  Intersections replaces Corners and Weld: where edges meet, one 3D-printed
+  connector holds every panel there by one tab each. It stands on a flat base
+  that faces the middle of the shape, out of sight, and prints in that pose,
+  without supports unless thin tabs lean far over. The base is thin, to bend a little during assembly, and
+  carries a letter; with Labels on, each slot is marked with the letter of
+  the connector that goes there, and a dot tells which way round it goes when
+  that matters. Per edge and Made by apply to Middle only.
+- A panel has one slot by each corner instead of two by each edge, close to
+  the vertex, so short edges, thick sheet and wide openings all fit better.
+  An edge over 100 mm also gets a clip in the middle where one fits.
+- A connector's tab is shaped to its corner, with a flank along each of the
+  panel's two sides, instead of a rectangle. It is as large as the rectangle
+  was and leaves the opening more room: a rhombic triacontahedron 135 mm
+  across in 2 mm sheet opens at 36% Border, not 47%. The fit strip's slots and
+  the grip test's handles have the same outline. Not cut or printed yet.
+- **Cut: Subdivide divides the opening, not the face.** The border stays as
+  wide as on an undivided face, so joints clear it just as well; before, most
+  divided faces closed. The bars between the openings follow Border too, and
+  are never narrower than the wood left beside a slot. Sub-faces too small for
+  that stay closed, and the status line counts them. Print and Fold divide the
+  face as before.
+- Designs saved with Corners still open: printed clips become connectors,
+  laser-cut ones stay laser-cut at two per edge.
+- Printed tabs are 0.2 mm longer than the sheet is thick (less in sheet under
+  2 mm), so they come out level with it.
+- Fit sets only how tightly a slot takes a clip tab's thickness; its length
+  stays the same. A connector's slot widens all round, and the tab stays as it
+  is, so connectors needn't be printed again for a new Fit. A Fit read off the fit strip now cuts panels with exactly the slot
+  that was tried.
+
+### Fixed
+
+- Reloading in Cut or Fold no longer goes back to Print. The address now has
+  the process and its settings after the shape, so a link from **Share** opens
+  in Cut or Fold as well. Print's links are the same as before, and older
+  links still open; versions before this one can't read a Cut or Fold link.
+- Clips no longer run into each other or into a neighbouring panel at sharp
+  or dimpled vertices. They move along the edge, or there are fewer; an edge
+  with no room for one is glued, and the status line says so.
+- Zip-tie holes no longer run past a panel's edge near a sharp corner, or into
+  the next edge's holes. A tie moves along its edge to where both its holes
+  have wood all round, or there are fewer; an edge with no room for one is
+  glued, and the status line counts it. Edge numbers keep clear of the holes.
+- Small printed clips lost the square shoulder beside some of their tabs, on
+  most shapes in 3 mm sheet, and wouldn't have sat flat against the panel.
+
+- Printed clips much wider than a thin sheet (3 mm on 1 mm) lost their tabs
+  altogether; the chamfer now shrinks to suit the sheet.
+- Panels on either side of a valley narrower than a right angle are cut back
+  a little further, so the second one can still be pushed onto its tabs past
+  the first. Before, tall spikes couldn't be put together at all.
+- An opening stays clear of an edge that a valley cuts back, and a short side
+  that the cut swallows no longer throws a panel's outline inside out.
+- Finger joints beside a valley: fingers keep to the wood the valley leaves,
+  and an edge with no room for one gets clips, which the status line counts.
+  Before, some outlines crossed themselves.
+- A panel with a dent, which Jitter and Truncate can leave between them, is
+  cut back at a valley like any other. Before, its outline could run for
+  kilometres.
+- "Raise Border to …" names a Border at which those faces do open. Often it
+  was one that left the openings too small to cut.
+- An edge folded nearly flat (under 30°) is glued: its clip came out as a
+  broken solid.
+
 ## [0.17.0] — 2026-12-11
 
 ### Added

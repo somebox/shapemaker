@@ -9,6 +9,7 @@
  */
 
 import { BOARD_PROFILES } from "../sheet/layout.js";
+import { GRIPS, MIN_TAB } from "../sheet/cut.js";
 import { PRINT_BEDS } from "../sheet/printclips.js";
 
 export const PROCESSES = Object.freeze(["print", "cut", "fold"]);
@@ -23,7 +24,11 @@ const range = (key, label, min, max, step, unit, dflt, more = {}) => ({ key, kin
 const choice = (key, label, dflt, options, more = {}) => ({ key, kind: "choice", label, default: dflt, options, ...more });
 
 const hasClips = (m) => m.join !== "ties";
-const printsClips = (m) => hasClips(m) && m.clipsBy === "print";
+/** Connectors take the place of clips, not of the few that fingers fall back to. */
+export const usesConnectors = (m) => m.join === "clips" && m.clipPlace === "intersections";
+const spreads = (m) => hasClips(m) && !usesConnectors(m);
+/** Connectors can only be printed; clips can be cut from the sheet too. */
+export const printsClips = (m) => hasClips(m) && (m.clipsBy === "print" || usesConnectors(m));
 const sews = (m) => m.join === "sew";
 
 /** Where a process's stock goes; both sheet processes share these. */
@@ -49,6 +54,10 @@ export const JOB_DEFS = Object.freeze({
       ["ties", "Ties", "Pairs of holes along each edge for zip ties or wire"],
       ["fingers", "Fingers", "Finger joints: the two edges interlock, flush, glued; near-90° edges only, others get clips"],
     ], { group: "main" }),
+    choice("edges", "Edges", "square", [
+      ["square", "Square", "As cut: seams stay open on the outside"],
+      ["sanded", "Sanded", "Panels are cut larger, to sand their edges to the angle that closes the seams"],
+    ], { group: "main", when: (m) => m.join !== "fingers", wide: true }),
     choice("clipSize", "Size", "auto", [
       ["auto", "Auto", "The largest clip whose arms stay clear of the openings"],
       ["small", "S"], ["medium", "M"], ["large", "L"],
@@ -56,22 +65,29 @@ export const JOB_DEFS = Object.freeze({
     choice("clipsPerEdge", "Per edge", "auto", [
       ["auto", "Auto", "One, or two on edges of 70 mm and more"],
       [1, "1"], [2, "2"], [3, "3"],
-    ], { group: "clips", when: hasClips }),
+    ], { group: "clips", when: spreads }),
     choice("clipPlace", "Place", "middle", [
-      ["middle", "Middle", "Spread along each edge"],
-      ["corners", "Corners", "Near each end of the edge, just clear of the next side's clips"],
-    ], { group: "clips", when: hasClips }),
+      ["middle", "Middle", "Loose clips, spread along each edge"],
+      ["intersections", "Intersections", "One 3D-printed connector where edges meet, with a tab for every panel there. Prints without supports, unless thin tabs lean far over"],
+    ], { group: "clips", when: (m) => m.join === "clips" }),
     choice("clipsBy", "Made by", "cut", [
       ["cut", "Laser", "Cut from the sheet with the panels"],
       ["print", "Print", "3D-printed with chamfered edges, one STL per clip shape"],
+    ], { group: "clips", when: spreads }),
+    // A clip is never thinner than the sheet; a connector's tab may be.
+    range("clipWidthMm", "Width", 1, 12, 0.5, "mm", 3, { group: "clips", when: printsClips, floor: (m) => (usesConnectors(m) ? MIN_TAB : m.sheetMm) }),
+    // How far the teeth stand out, by the sheet they suit (GRIPS in cut.js).
+    choice("gripMm", "Grip", 0, [
+      [0, "Off", "Smooth tabs. Use this for acrylic (plexi): teeth can crack it"],
+      ...GRIPS.map(([name, mm]) => [mm, name, `Teeth ${mm} mm high: the tab slides in and resists coming out`]),
     ], { group: "clips", when: hasClips }),
-    // Never thinner than the sheet: its slots have to take the sheet.
-    range("clipWidthMm", "Width", 1, 12, 0.5, "mm", 3, { group: "clips", when: printsClips, floor: (m) => m.sheetMm }),
-    choice("weld", "Weld", false, [
-      [false, "Off"],
-      [true, "On", "Printed corner clips that touch become one piece"],
-    ], { group: "clips", when: (m) => printsClips(m) && m.clipPlace === "corners" }),
+    choice("sprues", "Sprues", false, [
+      [false, "Off", "Every printed part stands by itself"],
+      [true, "On", "Runners join the parts on a plate by points that snap off, so none comes loose; posts hold up steep tabs"],
+    ], { group: "clips", when: printsClips, wide: true }),
     range("kerfMm", "Kerf", 0, 0.4, 0.01, "mm", 0, { group: "advanced" }),
+    // Square slots grip their offcuts, and sharp corners tear.
+    range("cornerMm", "Ease corners", 0, 2, 0.1, "mm", 0.5, { group: "advanced" }),
     // Tenths of a millimetre, as the fit strip's slots are labelled.
     choice("clearanceMm", "Fit", 0.1, [
       [-0.2, "−2", "The slot marked −2 on the fit strip"],
@@ -122,6 +138,22 @@ export function validSetting(def, v) {
 }
 
 /**
+ * Cut settings from an older version, in today's terms. Up to 0.17 a clip
+ * could sit by the corners without joining its neighbours (Place: Corners,
+ * Weld off). Printed ones become intersections; laser-cut ones stay
+ * laser-cut, two to an edge.
+ *
+ * Settings saved for later leave out what's at its default, so this has to
+ * see them before any others are mixed in: without a Made by they were
+ * laser-cut, whatever the browser last used.
+ * @param {object} [cut]
+ */
+export function upgradeCut(cut) {
+  if (cut?.clipPlace !== "corners") return cut;
+  return { ...cut, ...(cut.clipsBy === "print" ? { clipPlace: "intersections" } : { clipPlace: "middle", clipsPerEdge: 2 }) };
+}
+
+/**
  * A complete job from anything: missing or invalid settings take their
  * defaults, so an old or hand-edited file still opens.
  * @param {object} [raw]
@@ -129,12 +161,27 @@ export function validSetting(def, v) {
 export function normalizeJob(raw) {
   const job = { process: PROCESSES.includes(raw?.process) ? raw.process : "print" };
   for (const process of SETTLED) {
-    const from = raw?.[process] ?? {};
+    const from = (process === "cut" ? upgradeCut(raw?.cut) : raw?.[process]) ?? {};
     job[process] = Object.fromEntries(
       JOB_DEFS[process].map((def) => [def.key, validSetting(def, from[def.key]) ? structuredClone(from[def.key]) : structuredClone(def.default)]),
     );
   }
   return job;
+}
+
+/**
+ * A project's job over the settings in use here. The file decides its own
+ * process and whatever it sets of the others; the rest stay as they are.
+ * @param {object} [job]  as saved; none means Print, as in a file without one
+ * @param {object} own  a complete job
+ */
+export function mergeJob(job, own) {
+  const { process } = normalizeJob(job), theirs = { ...job, cut: upgradeCut(job?.cut) };
+  const merged = { ...theirs, process };
+  for (const p of PROCESSES) if (p !== process && own[p]) merged[p] = { ...own[p], ...theirs[p] };
+  // A net centre belongs to the design that picked it: only the file's own.
+  if (merged.fold) merged.fold = { ...merged.fold, rootFace: job?.fold?.rootFace ?? -1 };
+  return normalizeJob(merged);
 }
 
 /**

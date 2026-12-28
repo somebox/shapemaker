@@ -9,13 +9,19 @@ import { exportSvg } from "../export/svg.js";
 import { halfExportMatrices } from "../split.js";
 import { apply } from "../sheet/geom2.js";
 import { boardSvg, LAYERS } from "../sheet/svg.js";
-import { plateMesh, PRINT_BEDS } from "../sheet/printclips.js";
+import { plateMesh, PRINT_BEDS, CONNECTORS } from "../sheet/printclips.js";
 import { foldTestStrip, FOLD_STRIP_MM } from "../sheet/fold.js";
+import { GRIPS } from "../sheet/cut.js";
 import { packParts } from "../sheet/layout.js";
 import { designStem } from "./names.js";
-import { fmt, plural } from "./summary.js";
+import { fmt, plural, sandAngle } from "./summary.js";
 
 export { designStem };
+
+/** What lies on a plate, its sprue last. */
+const onPlate = (plate) => (plate.sprue ? [...plate.items, plate.sprue] : plate.items);
+/** Does this plate wait for something to be made solid: its sprue, a connector, or a handle with a connector's tab? */
+const waits = (plate) => (plate.sprue ? !plate.mesh : plate.items.some(({ part }) => (part.solids || part.kind === "connector") && !part.mesh));
 
 /** What each cut-file layer does, in words. */
 export const LAYER_NAMES = Object.freeze({ cut: "cut", mark: "engrave", valley: "valley fold", mountain: "mountain fold", score: "score" });
@@ -40,14 +46,16 @@ export function sheetViews(prod) {
   const plates = prod.sheet.plates.map((plate) => {
     const k = (seen.get(plate.letter) ?? 0) + 1;
     seen.set(plate.letter, k);
-    const corners = plate.letter === "corners";
+    const joined = plate.letter === CONNECTORS;
     const nth = count.get(plate.letter) > 1 ? k : "";
     return {
-      kind: "plate", plate, id: `${corners ? "corners" : `clips${plate.letter}`}${k > 1 ? `-${k}` : ""}`,
-      label: `Print ${corners ? "corners" : plate.letter}${nth && `-${nth}`}`, items: plate.items, size: bed,
+      kind: "plate", plate, id: `${joined ? CONNECTORS : `clips${plate.letter}`}${k > 1 ? `-${k}` : ""}`,
+      label: `Print ${joined ? CONNECTORS : plate.letter}${nth && `-${nth}`}`, items: onPlate(plate), size: bed,
     };
   });
-  return [...boards, ...plates];
+  const { gripTest } = prod.sheet;
+  const grip = gripTest ? [{ kind: "grip", plate: gripTest, id: "grip-test", label: "Print grip test", items: onPlate(gripTest), size: bed }] : [];
+  return [...boards, ...grip, ...plates];
 }
 
 /** A small SVG of parts on a board or bed, for the export list. */
@@ -81,7 +89,7 @@ function sheetArtifacts(prod, stem0) {
   // The fit strip keeps its place in the layout but is its own file, cut
   // first; the model files leave its spot empty, so the sheet needn't move.
   const strip = boards.flatMap((b) => b.items).filter(isCoupon);
-  const files = strip.length ? [file("fit-strip", `${stem}_fit-strip`, strip, `Cut this first · ${prod.sheet.plates.length ? "slots for a printed clip's tab" : "slots and a key"}, on ${fmt(size.w)} × ${fmt(size.h)} mm`)] : [];
+  const files = strip.length ? [file("fit-strip", `${stem}_fit-strip`, strip, `Cut this first · ${prod.sheet.plates.length ? "slots for a printed tab" : "slots and a key"}, on ${fmt(size.w)} × ${fmt(size.h)} mm`)] : [];
   // Scoring power varies by machine and stock, so Score gets a test strip.
   if (!cutting && m.foldStyle === "score" && m.join !== "sew") {
     const pack = (sheet) => packParts([foldTestStrip()], sheet, { marginMm: m.marginMm, gapMm: m.gapMm });
@@ -99,20 +107,31 @@ function sheetArtifacts(prod, stem0) {
     const layers = Object.keys(LAYERS).filter((k) => used.has(k)).reverse().map((k) => LAYER_NAMES[k]);
     files.push(file(view.id, name, items, `${plural(items.length, "part")} on ${fmt(size.w)} × ${fmt(size.h)} mm · ${layers.join(", ")}`));
   });
-  // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_corners.stl.
+  // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_connectors.stl.
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
-  // Not while welding, which will change them.
   const bed = cutting ? PRINT_BEDS[m.printBed] : null;
-  for (const view of prod.weld?.pending ? [] : views.filter((v) => v.kind === "plate")) {
+  const grip = views.find((v) => v.kind === "grip");
+  if (grip && !waits(grip.plate)) {
+    const name = `${stem}_grip-test`;
+    files.push({
+      id: grip.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
+      detail: `Print this first · notches: ${GRIPS.map(([g], i) => `${i + 1} ${g}`).join(", ")} · ${bed.label}`,
+      thumb: () => thumbSvg(grip.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
+      bytes: () => writeBinaryStl(plateMesh(grip.plate, prod.sheet.dims.t), { header: name }),
+    });
+  }
+  for (const view of views.filter((v) => v.kind === "plate")) {
     const { plate } = view;
+    if (waits(plate)) continue;
     const name = `${stem}_${view.id}`;
-    const n = plate.items.reduce((a, it) => a + (it.part.clips?.length ?? 1), 0);
+    const n = plate.items.length;
+    const letters = [...new Set(plate.items.map((it) => it.part.name.replace(/^connector /, "")))];
     files.push({
       id: view.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
-      detail: plate.letter === "corners"
-        ? `${plural(plate.items.length, "welded corner piece")} (${n} clips) · may need supports · ${bed.label}`
-        : `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick ?? prod.sheet.dims.t)} mm thick · ${bed.label}`,
-      thumb: () => thumbSvg(plate.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
+      detail: plate.letter === CONNECTORS
+        ? `${plural(n, "connector")}${letters.length <= 6 ? ` (${letters.join(", ")})` : ""}, base down, ${prod.sheet.connectorKinds.some((k) => k.hangs) ? "supports under steep tabs" : "no supports"}${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`
+        : `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick ?? prod.sheet.dims.t)} mm thick${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`,
+      thumb: () => thumbSvg(view.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
       bytes: () => writeBinaryStl(plateMesh(plate, prod.sheet.dims.t), { header: name }),
     });
   }
@@ -168,8 +187,25 @@ export function exportNotes(prod) {
   if (!prod.ok) return [];
   const notes = [];
   if (prod.process === "cut") {
-    const gauge = prod.sheet.plates.length ? "a printed clip's tab" : "the key";
-    notes.push(`Cut the fit strip first and push ${gauge} into its slots; set Fit under Advanced to the slot that takes it snugly.`);
+    const gauge = prod.sheet.stats.connectors ? "a connector's tab" : prod.sheet.plates.length ? "a printed clip's tab" : "the key";
+    notes.push(`Cut the fit strip first and push ${gauge} into its slots; set Fit under Advanced to the slot that takes it snugly. Rub the char off the slots first: it wears away and leaves them loose.`);
+    if (prod.sheet.dims.grip > 0 && (prod.sheet.stats.connectors || Object.keys(prod.sheet.stats.clips).length)) {
+      const from = prod.sheet.gripTest ? "on the grip test print" : "cut beside the strip";
+      notes.push(`Then try the notched handles ${from} in fresh slots of that width (${GRIPS.map(([g], i) => `${i + 1} notch${i ? "es" : ""} ${g}`).join(", ")}), and set Grip to the highest that still goes in by hand. A panel pushes onto all its tabs at once, so go lower if in doubt.`);
+      notes.push("Teeth mark the slots when a tab is pulled out: check the order of assembly before pushing them home.");
+    }
+  }
+  const sanding = prod.process === "cut" && prod.sheet.stats.sanding;
+  if (sanding && sanding.on && sanding.angles.length) {
+    notes.push(`Sand the panels' edges ${sandAngle(sanding)} from square${sanding.marked && prod.job.cut.labels ? ", each to the angle engraved beside it, and leave the ones without" : ""}: take the inside back until the slope just reaches the outside face, and no further. The engraved side is the inside. Try two scraps first, and check that they close.`);
+  }
+  if (prod.process === "cut" && prod.sheet.stats.connectors) {
+    notes.push(`Connectors print standing on their flat side${prod.sheet.connectorKinds.some((k) => k.hangs) ? "" : ", without supports"}. ${prod.job.cut.labels ? `The letter there matches the ones by the slots${prod.sheet.connectorKinds.some((k) => !k.even) ? "; a dot marks the tab for the slot whose letter has one" : ""}.` : "The letter there tells the kinds apart; turn Labels on to mark the slots to match."} PETG bends further than PLA before it breaks.`);
+    notes.push("Put each connector on with the first panel that reaches it, from the inside. Once two of its panels are in place it can't go in any more. Then push every further panel straight onto its tabs.");
+  }
+  if (prod.process === "cut" && prod.sheet.plates.some((p) => p.sprue)) {
+    const posts = prod.sheet.plates.some((p) => p.sprue?.posts);
+    notes.push(`Leave the printed parts on their sprues until you need them, then snip or twist each off at the points and trim what stays behind.${posts ? " Trim the posts' points off the tabs especially: a tab with a burr won't go into its slot." : ""}`);
   }
   if (prod.process === "fold" && prod.job.fold.foldStyle === "score" && prod.job.fold.join !== "sew") {
     notes.push("Cut the fold strip on a scrap first: V and M should fold cleanly without cutting through; P is a perforated line for comparison.");

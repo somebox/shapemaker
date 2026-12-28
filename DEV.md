@@ -114,7 +114,8 @@ when the flags ask for Through.
 
 Authoring state lives in [`src/schema.js`](src/schema.js) (`DEFAULT_STATE`,
 `STATE_KEYS`, control definitions). The same codec round-trips through project
-files, the URL hash, and dirty tracking.
+files, the URL hash, and dirty tracking. In Cut and Fold the hash has a second
+part, the job: `#v1.<state>.<job>` (`src/hashcodec.js`).
 
 | key | default | meaning |
 |---|---|---|

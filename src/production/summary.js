@@ -7,23 +7,56 @@ import { settingsOf } from "./job.js";
 export const fmt = (n, d = 1) => (Math.round(n * 10 ** d) / 10 ** d).toString();
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** [least, most] as "18" or "18–26.5". */
+const span = ([a, b], d = 1) => (fmt(a, d) === fmt(b, d) ? fmt(a, d) : `${fmt(a, d)}–${fmt(b, d)}`);
+
+/** The angle to sand edges to, from square, as a sander's table is set: "18°". */
+export const sandAngle = ({ angles }) => `${span([angles[0], angles.at(-1)])}°`;
+
+/**
+ * What a setting comes to on this shape, to show beside it; "" when there's
+ * nothing to say.
+ * @param {ReturnType<import('./index.js').produce> | null} prod
+ * @param {string} key  a setting's key in JOB_DEFS
+ */
+export function settingNote(prod, key) {
+  if (!prod?.ok || prod.process !== "cut") return "";
+  if (key === "edges") {
+    const { on, angles, addMm, gapMm, marked } = prod.sheet.stats.sanding;
+    if (!gapMm) return "";
+    const gap = `Seams open ${span(gapMm)} mm on the outside.`;
+    if (!angles.length) return `${gap} They are too sharp to sand closed.`;
+    if (!on) return `${gap} Sanded ${sandAngle({ angles })} from square, they close.`;
+    return `Sand ${sandAngle({ angles })} from square${marked && prod.job.cut.labels ? ", as marked by each edge" : ""}. Panels are ${span(addMm)} mm larger on each side, which comes off the inside.`;
+  }
+  if (key === "sprues") {
+    const on = prod.sheet.plates.filter((p) => "sprue" in p && p.items.length > 1), sum = (of) => on.reduce((n, p) => n + of(p), 0);
+    if (!on.length) return "";
+    const runners = sum((p) => p.sprue?.runners ?? 0), posts = sum((p) => p.sprue?.posts ?? 0), loose = prod.sheet.stats.looseParts;
+    return [`${plural(runners, "runner")}${posts ? ` and ${plural(posts, "post")} under steep tabs` : ""}.`,
+      loose && `${plural(loose, "part")} had no clear way to the rest.`].filter(Boolean).join(" ");
+  }
+  return "";
+}
+
 function cutLines(prod) {
   const m = prod.job.cut, st = prod.sheet.stats;
   const clips = Object.values(st.clips ?? {}).reduce((a, n) => a + n, 0);
   const size = m.clipSize === "auto" ? `${st.clipSize}, auto` : st.clipSize;
   const clipText = clips && (st.plates ? `${clips} printed clips (${size}, ${plural(st.plates, "plate")})` : `${plural(clips, "clip")} (${size})`);
-  const joins = [clipText, st.ties && plural(st.ties, "tie"), st.fingers && plural(st.fingers, "finger joint"), st.glued && `${st.glued} glued`]
+  const kinds = prod.sheet.connectorKinds.length;
+  const joinText = kinds && `${plural(st.connectors, "printed connector")} (${kinds > 1 ? `${kinds} kinds, ` : ""}${size})`;
+  const joins = [joinText, clipText, st.ties && plural(st.ties, "tie"), st.fingers && plural(st.fingers, "finger joint"), st.glued && `${st.glued} glued`]
     .filter(Boolean)
     .join(" + ");
   const types = Object.keys(st.clips ?? {}).length;
-  const w = prod.weld;
-  const weld = w?.pending ? " · welding corners…"
-    : w?.error ? " · weld failed"
-    : w ? (w.pieces ? ` · ${w.clips} clips weld into ${plural(w.pieces, "corner piece")}` : " · no corner clips touch (try L or wider clips)")
-    : "";
+  const c = prod.connectors;
+  const what = kinds ? "connectors" : "sprues", making = c?.pending ? ` · making ${what}…` : c?.error ? ` · ${what} not made` : "";
+  const { sanding } = st;
   return [
     `cut   ${plural(st.panels, "panel")} · ${joins} · ${boardsText(prod)} · sheet ${fmt(m.sheetMm)} mm`,
-    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm${types ? ` · ${plural(types, "clip shape")}` : ""}${weld}`,
+    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm${types ? ` · ${plural(types, "clip shape")}` : ""}${making}`,
+    ...(sanding.on && sanding.angles.length ? [`sand  ${sandAngle(sanding)} from square · ${span(sanding.addMm)} mm off the inside of each edge`] : []),
   ];
 }
 
@@ -48,6 +81,7 @@ function cutHeadline(prod) {
   const st = prod.sheet.stats;
   const clips = Object.values(st.clips ?? {}).reduce((a, n) => a + n, 0);
   const joins = [
+    st.connectors && plural(st.connectors, "connector"),
     clips && plural(clips, st.plates ? "printed clip" : "clip"),
     st.ties && plural(st.ties, "tie"),
     st.fingers && plural(st.fingers, "finger joint"),

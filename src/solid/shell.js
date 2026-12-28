@@ -43,7 +43,9 @@ import {
  * (v1.1) means adding one of these — the solidifier does not change.
  * `minWidth` is the opening's narrowest width in mm, given where it is not
  * the inset polygon's: the floor on openings is checked against it too.
+ * `cornered` marks one whose opening keeps the face's corners, rounded.
  * @typedef {{
+ *   cornered?: boolean,
  *   generate: (faceCorners2d: Float64Array, borderFraction: number, filletMm: number, filletSegments?: number) =>
  *     { opening: Float64Array, radiusUsed: number, minWidth?: number }
  * }} OpeningGenerator
@@ -273,6 +275,7 @@ export function lipArc(p, a, b, r, segments) {
 
 /** @type {OpeningGenerator} */
 export const insetFillet = {
+  cornered: true,
   generate(faceCorners2d, borderFraction, filletMm, filletSegments = 64) {
     const inset = insetScale(faceCorners2d, borderFraction);
     const pairs = [];

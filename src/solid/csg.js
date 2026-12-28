@@ -435,44 +435,59 @@ function fixFlat(P, nV, tris, faces, tol) {
 }
 
 /**
- * Weld solids that touch: pairs that overlap join one group, and each group
- * of two or more is unioned into one closed mesh. Solids are triangle soups
- * ([[x, y, z] × 3] per triangle) that are closed once equal corners merge.
+ * One closed mesh from overlapping solids, less some cuts. Solids are
+ * triangle soups ([[x, y, z] × 3] per triangle) that are closed once equal
+ * corners merge.
  *
  * @param {number[][][][]} solids
- * @returns {{ members: number[], positions: Float64Array, indices: Uint32Array }[]}
+ * @param {number[][][][]} [cuts]
+ * @returns {{ positions: Float64Array, indices: Uint32Array }}
  */
-export function weldTouching(solids) {
+export function buildSolid(solids, cuts = []) {
   if (!wasm) throw new Error("mesh boolean library not loaded — await loadCsg() first");
   const { Manifold } = wasm;
-  const owned = [];
+  const owned = [], own = (m) => { owned.push(m); return m; };
   try {
-    const ms = solids.map((tris) => {
-      const m = toManifold(indexSoup(tris));
-      owned.push(m);
-      return m;
-    });
-    const parent = ms.map((_, i) => i);
-    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-    for (let i = 0; i < ms.length; i++) {
-      for (let j = i + 1; j < ms.length; j++) {
-        const x = ms[i].intersect(ms[j]);
-        owned.push(x);
-        if (x.volume() > 1e-3) parent[find(i)] = find(j);
-      }
-    }
-    const groups = new Map();
-    ms.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
-    const out = [];
-    for (const members of groups.values()) {
-      if (members.length < 2) continue;
-      const u = Manifold.union(members.map((i) => ms[i]));
-      owned.push(u);
-      if (u.status() !== "NoError") throw new Error(`weld failed: ${u.status()}`);
-      const { positions, indices } = meshOf(u, owned);
-      out.push({ members, positions, indices });
-    }
-    return out;
+    const of = (tris) => own(toManifold(indexSoup(tris)));
+    let m = own(Manifold.union(solids.map(of)));
+    if (cuts.length) m = own(m.subtract(own(Manifold.union(cuts.map(of)))));
+    if (m.status() !== "NoError") throw new Error(`the solids don't join: ${m.status()}`);
+    // Faces that meet exactly can leave a speck with no volume behind, and
+    // ones that nearly do a sealed pocket (less than nothing), which is filled.
+    const pieces = m.decompose();
+    owned.push(...pieces);
+    const real = pieces.filter((x) => x.volume() > 1e-3);
+    if (real.length !== 1) throw new Error(`the solids come out as ${real.length} pieces`);
+    if (pieces.length > 1) [m] = real;
+    const { positions, indices } = meshOf(m, owned);
+    return { positions, indices };
+  } finally {
+    for (const m of owned) m.delete();
+  }
+}
+
+/**
+ * Meshes and closed triangle soups that overlap, as one mesh. Pieces that
+ * touch nothing stay as they are.
+ * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number> }[]} meshes
+ * @param {number[][][][]} solids
+ * @returns {{ positions: Float64Array, indices: Uint32Array }}
+ */
+export function joinSolids(meshes, solids) {
+  if (!wasm) throw new Error("mesh boolean library not loaded — await loadCsg() first");
+  const { Manifold } = wasm;
+  const owned = [], own = (m) => { owned.push(m); return m; };
+  try {
+    const all = [...meshes.map((m) => ({ ...m, faceIds: new Uint32Array(m.indices.length / 3) })), ...solids.map(indexSoup)];
+    let out = own(Manifold.union(all.map((m) => own(toManifold(m)))));
+    if (out.status() !== "NoError") throw new Error(`the parts don't join: ${out.status()}`);
+    // Without the specks and sealed pockets this can leave, as in buildSolid.
+    const pieces = out.decompose();
+    owned.push(...pieces);
+    const real = pieces.filter((x) => x.volume() > 1e-3);
+    if (real.length < pieces.length) out = own(Manifold.union(real));
+    const { positions, indices } = meshOf(out, owned);
+    return { positions, indices };
   } finally {
     for (const m of owned) m.delete();
   }

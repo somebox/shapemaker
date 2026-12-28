@@ -8,9 +8,12 @@
  */
 
 import { packParts } from "./layout.js";
-import { apply, convexHull, compareMm } from "./geom2.js";
-import { printedClipSolid } from "./assembly.js";
-import { chamferedPrism, chamferOf } from "./prism.js";
+import { apply } from "./geom2.js";
+import { clipPrism } from "./prism.js";
+import { spruesFor, SPRUE_GAP, SPRUE_MARGIN } from "./sprues.js";
+
+/** The `letter` of a plate of connectors. */
+export const CONNECTORS = "connectors";
 
 /** Print areas in mm, with room left for the skirt and purge line. */
 export const PRINT_BEDS = Object.freeze({
@@ -21,22 +24,38 @@ export const PRINT_BEDS = Object.freeze({
 });
 
 /**
- * Lay printed clips out on beds, one set of plates per clip shape.
+ * Lay printed parts out on beds: one set of plates per clip shape, and the
+ * connectors of every kind together, since each carries its letter.
  * @param {{ name: string, paths: object[] }[]} clips
  * @param {{ w: number, h: number }} bed
- * @returns {{ letter: string, items: { part: object, tf: object }[], oversize: boolean }[]}
+ * @param {boolean} [sprues]  join what's on a plate
+ * @returns {{ letter: string, items: { part: object, tf: object }[], oversize: boolean, sprue?: object | null }[]}
  */
-export function clipPlates(clips, bed) {
+export function clipPlates(clips, bed, sprues = false) {
   const byLetter = new Map();
   for (const c of clips) {
-    const letter = c.name.replace(/^clip /, "");
+    const letter = c.kind === "connector" ? CONNECTORS : c.name.replace(/^clip /, "");
     byLetter.set(letter, [...(byLetter.get(letter) ?? []), c]);
   }
   const plates = [];
   for (const [letter, set] of [...byLetter].sort(([a], [b]) => a.length - b.length || a.localeCompare(b))) {
-    for (const board of packParts(set, bed, { marginMm: 5, gapMm: 3 }).boards) plates.push({ letter, items: board.items, oversize: !!board.oversize });
+    for (const board of onBed(set, bed, sprues)) plates.push({ letter, ...board, oversize: !!board.oversize });
   }
   return plates;
+}
+
+/**
+ * Parts laid out on as many beds as they take, with sprues if asked. Clips are
+ * held by their backs only, so on a sprue they don't turn to nest: one's back
+ * would face away from the next one's. Unless that leaves fewer of them loose.
+ */
+export function onBed(parts, bed, sprues = false) {
+  if (!sprues) return packParts(parts, bed, { marginMm: 5, gapMm: 3 }).boards;
+  const laid = (turn) => packParts(parts, bed, { marginMm: SPRUE_MARGIN, gapMm: SPRUE_GAP, turn }).boards.map((board) => ({ ...board, sprue: spruesFor(board.items, bed) }));
+  if (parts.every((p) => p.kind !== "clip")) return laid(true);
+  const plates = laid(false), loose = looseParts(plates);
+  const nested = loose ? laid(true) : plates;
+  return looseParts(nested) < loose ? nested : plates;
 }
 
 /**
@@ -44,26 +63,24 @@ export function clipPlates(clips, bed) {
  * as thick as its part says (a printed clip's width), else t. Triangles
  * share a point where they meet, and every point is on one surface (a
  * clip is solid), so the writer can repair an edge float32 cannot hold.
+ * A plate with sprues comes ready made, as one solid (buildConnectors).
  * @returns {{ positions: Float32Array, indices: Uint32Array, surface: Uint8Array }}
  */
 export function plateMesh(plate, t) {
-  const tris = [];
+  if (plate.mesh) return { positions: new Float32Array(plate.mesh.positions), indices: plate.mesh.indices, surface: new Uint8Array(plate.mesh.positions.length / 3) };
+  const tris = [], meshes = [];
   for (const { part, tf } of plate.items) {
     if (part.mesh) {
-      // A welded corner piece: already lying in its print pose.
-      const { positions: P, indices: I } = part.mesh;
-      const at = (k) => [...apply(tf, [P[3 * k], P[3 * k + 1]]), P[3 * k + 2]];
-      for (let i = 0; i < I.length; i += 3) tris.push([at(I[i]), at(I[i + 1]), at(I[i + 2])]);
+      // A connector, or a handle with its tab: already standing on its base.
+      meshes.push({ mesh: part.mesh, tf });
       continue;
     }
-    const outline = part.paths.find((p) => p.layer === "cut" && p.closed).pts.map((q) => apply(tf, q));
-    const thick = part.thick ?? t;
-    tris.push(...chamferedPrism(outline, thick, chamferOf(thick)));
+    tris.push(...clipPrism(part, t, tf));
   }
   // One point per place, as computed (before float32 rounds it).
   const seen = new Map();
   const points = [];
-  const indices = new Uint32Array(tris.length * 3);
+  const indices = new Uint32Array(tris.length * 3 + meshes.reduce((n, { mesh }) => n + mesh.indices.length, 0));
   let o = 0;
   for (const tri of tris) {
     for (const p of tri) {
@@ -75,9 +92,26 @@ export function plateMesh(plate, t) {
       indices[o++] = seen.get(key);
     }
   }
+  // A connector keeps its own points: where two of its faces touch along a
+  // line, points at one place are not one point.
+  for (const { mesh: { positions: P, indices: I }, tf } of meshes) {
+    const base = points.length / 3;
+    for (let k = 0; k < P.length; k += 3) points.push(...apply(tf, [P[k], P[k + 1]]), P[k + 2]);
+    for (const i of I) indices[o++] = base + i;
+  }
   const positions = new Float32Array(points);
   return { positions, indices, surface: new Uint8Array(positions.length / 3) };
 }
+
+/** How many pieces of a plate with sprues no runner joins to the rest. */
+const looseOn = (plate) => ("sprue" in plate ? plate.sprue?.loose ?? plate.items.length - 1 : 0);
+
+/** How many printed parts sprues leave loose, on all of these plates. */
+export const looseParts = (plates) => plates.reduce((n, p) => n + looseOn(p), 0);
+
+/** What to say about them; null when there are none. */
+export const looseWarning = (n) =>
+  (n ? `${n} printed ${n === 1 ? "part has" : "parts have"} no clear way for a runner to the rest of the plate and will print loose: give ${n === 1 ? "it" : "them"} a brim` : null);
 
 /** What to say about parts too big for the bed; null when they all fit. */
 export function bedWarning(plates) {
@@ -86,119 +120,30 @@ export function bedWarning(plates) {
 }
 
 /**
- * Weld printed clips that meet at a corner into one piece, and lay out
- * every printed part: welded corners on their own plates, the clips that
- * stayed apart on plates by letter. A corner piece is a small hub; each of
- * its tabs points along its own panel's normal, so a panel still drops
- * straight onto its tabs.
- *
- * @param {ReturnType<import('./index.js').buildSheet>} sheet  with printed clips
- * @param {{ positions: Float64Array }} skeleton
- * @param {(solids: number[][][][]) => { members: number[], positions: Float64Array, indices: Uint32Array }[]} weldTouching
+ * Build each kind of connector's mesh, once, and hand it to every part of
+ * that kind; and the grip test's, where its handles carry a connector's tab.
+ * Then join every plate that has sprues to them.
+ * @param {ReturnType<import('./index.js').buildSheet>} sheet
+ * @param {(solids: number[][][][], cuts: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} buildSolid
  *   from solid/csg.js, loaded
- * @param {{ w: number, h: number }} bed
- * @returns {{ plates: { letter: string, items: object[], oversize: boolean }[], welded: number, weldedClips: number }}
+ * @param {(meshes: object[], solids: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} [joinSolids]
+ *   from there too
  */
-export function weldPlates(sheet, skeleton, weldTouching, bed) {
-  const { joints } = sheet.extracted;
-  const t = sheet.dims.t;
-  const printed = sheet.parts.filter((p) => p.print);
-  // Clips near an end of their edge belong to that corner.
-  const byCorner = new Map();
-  for (const c of printed) {
-    const j = joints[c.joint - 1], mid = j.lengthMm / 2;
-    if (Math.abs(c.at - mid) < 1e-6) continue;
-    const v = c.at < mid ? j.v0 : j.v1;
-    byCorner.set(v, [...(byCorner.get(v) ?? []), c]);
-  }
-  const used = new Set(), pieces = [];
-  for (const [v, clips] of byCorner) {
-    if (clips.length < 2) continue;
-    for (const weld of weldTouching(clips.map((c) => printedClipSolid(skeleton, sheet.extracted, c, t)))) {
-      for (const i of weld.members) used.add(clips[i]);
-      const mesh = printPose(weld.positions, weld.indices);
-      const hull = convexHull(Array.from({ length: mesh.positions.length / 3 }, (_, k) => [mesh.positions[3 * k], mesh.positions[3 * k + 1]]));
-      pieces.push({
-        name: `corner ${v + 1}`,
-        kind: "weld",
-        clips: weld.members.map((i) => clips[i]),
-        mesh,
-        paths: [{ layer: "cut", closed: true, pts: hull }],
-      });
-    }
-  }
-  const plates = clipPlates(printed.filter((c) => !used.has(c)), bed);
-  for (const board of pieces.length ? packParts(pieces, bed, { marginMm: 5, gapMm: 4 }).boards : []) {
-    plates.push({ letter: "corners", items: board.items, oversize: !!board.oversize });
-  }
-  return { plates, welded: pieces.length, weldedClips: used.size };
-}
-
-/**
- * Turn a closed mesh so it prints with the least overhang: try resting it
- * on each of its larger flat faces, and keep the pose whose downward-facing
- * area steeper than 45° (off the bed) is smallest. Returns it lying on z = 0.
- */
-function printPose(P, I) {
-  const n = I.length / 3;
-  const tri = (i) => [0, 1, 2].map((k) => [P[3 * I[3 * i + k]], P[3 * I[3 * i + k] + 1], P[3 * I[3 * i + k] + 2]]);
-  const normals = [], areas = [];
-  for (let i = 0; i < n; i++) {
-    const [a, b, c] = tri(i);
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-    const l = Math.hypot(...x);
-    normals.push(l ? x.map((q) => q / l) : [0, 0, 1]);
-    areas.push(l / 2);
-  }
-  // Candidate rest faces: the largest groups of equal normals.
-  const groups = new Map();
-  normals.forEach((nm, i) => {
-    const key = nm.map((q) => Math.round(q * 50)).join(",");
-    const g = groups.get(key) ?? { nm, area: 0 };
-    g.area += areas[i];
-    groups.set(key, g);
-  });
-  const candidates = [...groups.values()].sort((a, b) => compareMm(b.area, a.area)).slice(0, 12);
-  let best = null;
-  for (const { nm: down } of candidates) {
-    const h = (p) => -(p[0] * down[0] + p[1] * down[1] + p[2] * down[2]);
-    let minH = Infinity;
-    for (let k = 0; k < P.length / 3; k++) minH = Math.min(minH, h([P[3 * k], P[3 * k + 1], P[3 * k + 2]]));
-    let overhang = 0;
-    for (let i = 0; i < n; i++) {
-      const facing = normals[i][0] * down[0] + normals[i][1] * down[1] + normals[i][2] * down[2];
-      if (facing <= Math.SQRT1_2) continue;
-      const onBed = tri(i).every((p) => h(p) - minH < 0.05);
-      if (!onBed) overhang += areas[i];
-    }
-    if (!best || overhang < best.overhang - 1e-6) best = { down, overhang };
-  }
-  const R = rotationTo(best.down, [0, 0, -1]);
-  const out = new Float64Array(P.length);
-  let minZ = Infinity;
-  for (let k = 0; k < P.length; k += 3) {
-    for (let r = 0; r < 3; r++) out[k + r] = R[r][0] * P[k] + R[r][1] * P[k + 1] + R[r][2] * P[k + 2];
-    minZ = Math.min(minZ, out[k + 2]);
-  }
-  for (let k = 2; k < out.length; k += 3) out[k] -= minZ;
-  return { positions: out, indices: I, overhangMm2: best.overhang };
-}
-
-/** Rotation matrix taking unit vector a onto unit vector b. */
-function rotationTo(a, b) {
-  const c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  if (c > 1 - 1e-9) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  if (c < -1 + 1e-9) {
-    // Half turn about any axis square to a.
-    const ax = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    const k = [a[1] * ax[2] - a[2] * ax[1], a[2] * ax[0] - a[0] * ax[2], a[0] * ax[1] - a[1] * ax[0]];
-    const l = Math.hypot(...k), [x, y, z] = k.map((q) => q / l);
-    return [[2 * x * x - 1, 2 * x * y, 2 * x * z], [2 * x * y, 2 * y * y - 1, 2 * y * z], [2 * x * z, 2 * y * z, 2 * z * z - 1]];
-  }
-  const v = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
-  const K2 = K.map((row, i) => row.map((_, j) => K[i][0] * K[0][j] + K[i][1] * K[1][j] + K[i][2] * K[2][j]));
-  const f = 1 / (1 + c);
-  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + K[i][j] + K2[i][j] * f));
+export function buildConnectors(sheet, buildSolid, joinSolids) {
+  const connectorKinds = sheet.connectorKinds.map((kind) => ({ ...kind, mesh: buildSolid(kind.solids, kind.cuts) }));
+  const withMesh = (it) => (it.part.kind === "connector" ? { ...it, part: { ...it.part, mesh: connectorKinds[it.part.connector].mesh } } : it);
+  const solid = (it) => (it.part.solids ? { ...it, part: { ...it.part, mesh: buildSolid(it.part.solids, it.part.cuts) } } : it);
+  const placed = ({ mesh: { positions: P, indices }, tf }) => {
+    const positions = new Float64Array(P.length);
+    for (let k = 0; k < P.length; k += 3) positions.set([...apply(tf, [P[k], P[k + 1]]), P[k + 2]], k);
+    return { positions, indices };
+  };
+  const onSprue = (plate) => {
+    if (!plate?.sprue) return plate;
+    const made = plate.items.filter(({ part }) => part.mesh).map(({ part, tf }) => placed({ mesh: part.mesh, tf }));
+    const flat = plate.items.filter(({ part }) => !part.mesh).map(({ part, tf }) => clipPrism(part, sheet.dims.t, tf));
+    return { ...plate, mesh: joinSolids(made, [...flat, ...plate.sprue.solids]) };
+  };
+  const gripTest = sheet.gripTest && onSprue({ ...sheet.gripTest, items: sheet.gripTest.items.map(solid) });
+  return { ...sheet, connectorKinds, gripTest, plates: sheet.plates.map((p) => onSprue({ ...p, items: p.items.map(withMesh) })) };
 }
