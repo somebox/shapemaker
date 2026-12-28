@@ -44,10 +44,18 @@ export function clipPlates(clips, bed, sprues = false) {
   return plates;
 }
 
-/** Parts laid out on as many beds as they take, with sprues if asked. */
+/**
+ * Parts laid out on as many beds as they take, with sprues if asked. Clips are
+ * held by their backs only, so on a sprue they don't turn to nest: one's back
+ * would face away from the next one's. Unless that leaves fewer of them loose.
+ */
 export function onBed(parts, bed, sprues = false) {
-  const { boards } = packParts(parts, bed, sprues ? { marginMm: SPRUE_MARGIN, gapMm: SPRUE_GAP } : { marginMm: 5, gapMm: 3 });
-  return sprues ? boards.map((board) => ({ ...board, sprue: spruesFor(board.items, bed) })) : boards;
+  if (!sprues) return packParts(parts, bed, { marginMm: 5, gapMm: 3 }).boards;
+  const laid = (turn) => packParts(parts, bed, { marginMm: SPRUE_MARGIN, gapMm: SPRUE_GAP, turn }).boards.map((board) => ({ ...board, sprue: spruesFor(board.items, bed) }));
+  if (parts.every((p) => p.kind !== "clip")) return laid(true);
+  const plates = laid(false), loose = looseParts(plates);
+  const nested = loose ? laid(true) : plates;
+  return looseParts(nested) < loose ? nested : plates;
 }
 
 /**

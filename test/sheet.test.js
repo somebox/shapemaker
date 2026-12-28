@@ -893,6 +893,70 @@ describe("sheet cut mode", () => {
       }
     });
 
+    it("make a pattern: one in the same place in every gap of a row, and the rows tied at both ends", () => {
+      const at = ({ part, tf }) => part.feet.map((ring) => ring.map((p) => apply(tf, p)));
+      const mid = (pts) => { const b = bbox(pts); return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]; };
+      for (const [state, opts] of [
+        // The plate of five rows of 11 and one of 5 that had its row ends joined twice.
+        [{ base: "dodecahedron", truncate: 100 / 3, circumdiameterMm: 200 }, { ...connectors, clipSize: "small", clipWidthMm: 5 }],
+        [{ base: "icosahedron", truncate: 100 / 3, circumdiameterMm: 200 }, connectors],
+        [{ base: "icosidodeca", circumdiameterMm: 200 }, clips],
+        [{ base: "icosahedron", truncate: 20, circumdiameterMm: 300 }, { ...clips, clipSize: "large" }],
+      ]) {
+        for (const { letter, items, sprue } of cut(state, { ...opts, sprues: true }).plates) {
+          const name = `${state.base} ${letter}`, covers = items.map(at), runs = sprue.part.paths.slice(0, sprue.runners).map((x) => x.pts);
+          const holds = runs.map((pts) => covers.flatMap((rings, i) => (rings.some((r) => polysOverlap(pts, r)) ? [i] : [])));
+          const rows = [];
+          items.forEach(({ row }, i) => (rows[row] ??= []).push(i));
+          assert.ok(rows.length > 2, name);
+          const seen = new Map();
+          for (const row of rows) for (const [k, j] of row.slice(1).entries()) {
+            const i = row[k], both = runs.filter((_, n) => holds[n].includes(i) && holds[n].includes(j));
+            assert.equal(both.length, 1, `${name}: gap ${i}-${j}`);
+            const [here, next, run] = [mid(covers[i].flat()), mid(covers[j].flat()), mid(both[0])];
+            const gap = [items[i].tf.a, items[j].tf.a, items[i].part.name, items[j].part.name, ...next.map((x, d) => (x - here[d]).toFixed(1))].join(" ");
+            const place = run.map((x, d) => x - here[d]), was = seen.get(gap) ?? place;
+            seen.set(gap, was);
+            assert.ok(Math.hypot(place[0] - was[0], place[1] - was[1]) < 0.02, `${name}: gap ${i}-${j} is like another, its runner isn't`);
+          }
+          // Part to part at the ends of the rows, or upright from runner to runner in their end gaps.
+          const spans = rows.slice(1).flatMap((row, r) => (opts === clips || opts.clipPlace === "middle"
+            ? [[row[0], row[1]], [row.at(-2), row.at(-1)]].map(([i, j]) => runs.some((pts, n) => {
+              const b = bbox(pts), [x, y] = mid(pts), [a, c] = [i, j].map((k) => bbox(covers[k].flat()));
+              return !holds[n].length && b.maxX - b.minX < 3.01 && x > a.maxX - 1 && x < c.minX + 1 && y < a.minY + 3 && y > bbox(covers[rows[r][0]].flat()).minY;
+            }))
+            : [row[0], row.at(-1)].map((i) => holds.some((h) => h.includes(i) && h.some((j) => items[j].row === r)))));
+          assert.ok(spans.every(Boolean), `${name}: ${spans}`);
+          assert.equal(sprue.runners, items.length - rows.length + spans.length, `${name}: and no more`);
+        }
+      }
+    });
+
+    it("start from the middle of what two facing sides have in common", () => {
+      const beside = block(35);
+      beside.tf.t[1] = 54;
+      const { part, runners } = spruesFor([block(20), beside], bed);
+      assert.equal(runners, 1, "there's no room for a second hold away from the first");
+      const b = bbox(part.paths[0].pts);
+      assert.ok(Math.abs((b.minY + b.maxY) / 2 - 57) < 1e-6 && Math.abs((b.minX + b.maxX) / 2 - 32.5) < 1e-6);
+    });
+
+    it("tie two rows once where there is one gap to do it in", () => {
+      // Held by their undersides only, like clips.
+      const under = (x, y, row) => ({ part: { feet: [[[0, 0], [10, 0], [10, 10], [0, 10]]], grab: [[[0, 0], [10, 0]]] }, tf: { a: 0, t: [x, y] }, row });
+      const { runners, loose } = spruesFor([under(20, 20, 0), under(36, 20, 0), under(20, 40, 1), under(36, 40, 1)], bed);
+      assert.deepEqual([runners, loose], [3, 0]);
+    });
+
+    it("have clips lie the same way up, unless turning some leaves fewer loose", () => {
+      const angles = (plate) => new Set(plate.items.map(({ tf }) => tf.a.toFixed(6))).size;
+      const regular = [{ base: "octahedron", circumdiameterMm: 200 }, { ...clips, sheetMm: 5, clipWidthMm: 5 }];
+      for (const plate of cut(regular[0], { ...regular[1], sprues: true }).plates) assert.deepEqual([angles(plate), plate.sprue.loose], [1, 0]);
+      assert.ok(cut(...regular).plates.some((p) => angles(p) > 1), "they nest without sprues");
+      const [, spiky] = cut({ base: "icosahedron", spike: 1.5, circumdiameterMm: 200 }, { ...clips, clipSize: "large", sprues: true }).plates;
+      assert.ok(angles(spiky) > 1 && spiky.sprue.loose <= 10, `${spiky.sprue.loose} loose`);
+    });
+
     it("come out in as many pieces as they say", async () => {
       for (const [state, opts] of [
         // Clips whose back is a little behind the outline, where the chamfer swallows a short edge.
@@ -965,10 +1029,10 @@ describe("sheet cut mode", () => {
       const plate = (xs) => { const items = xs.map((x) => block(x)); return { items, sprue: spruesFor(items, bed) }; };
       assert.equal(looseParts([plate([20, 35]), plate([20, 35, 150]), plate([20, 150]), plate([20]), { items: [block(20), block(150)] }]), 2);
       assert.equal(looseWarning(0), null);
-      const res = cut({ base: "cube", circumdiameterMm: 135 }, { join: "clips", clipsBy: "print", sprues: true });
+      const spiky = { base: "octahedron", spike: 1.5, circumdiameterMm: 200 }, res = cut(spiky, { ...clips, sprues: true });
       assert.ok(res.stats.looseParts > 0);
       assert.ok(res.warnings.includes(looseWarning(res.stats.looseParts)), res.warnings.join(" | "));
-      assert.doesNotMatch(cut({ base: "cube", circumdiameterMm: 135 }, { join: "clips", clipsBy: "print" }).warnings.join(" "), /loose/, "only with sprues");
+      assert.doesNotMatch(cut(spiky, clips).warnings.join(" "), /loose/, "only with sprues");
     });
 
     it("keep off the bar that joins a post to its part", () => {
@@ -985,7 +1049,8 @@ describe("sheet cut mode", () => {
       const drawn = (sprue) => sprue.part.paths.map(({ pts }) => pts.map((p) => p.map((x) => Math.round(x * 100) / 100 + 0)));
       for (const [state, opts] of [[{ base: "cube", truncate: 20, circumdiameterMm: 200 }, clips], [{ base: "octahedron", circumdiameterMm: 200 }, connectors], [{ base: "icosidodeca", circumdiameterMm: 200 }, clips]]) {
         for (const { items, sprue } of cut(state, { ...opts, sprues: true }).plates) {
-          const moved = items.map(({ part, tf }) => ({
+          const moved = items.map(({ part, tf, row }) => ({
+            row,
             part: { ...part, grab: part.grab.map((e) => e.map(jog)), feet: part.feet.map((r) => r.map(jog)), posts: part.posts?.map((x) => ({ ...x, foot: x.foot.map(jog), link: x.link.map(jog) })) },
             tf: { a: jog([tf.a])[0], t: jog(tf.t) },
           }));

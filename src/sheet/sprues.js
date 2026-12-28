@@ -2,8 +2,9 @@
  * Sprues for a print plate, as on a model kit: runners on the bed from part
  * to part or to each other, wide in the middle and drawn to a point where they
  * touch a part, so the plate prints as one piece and none of it comes loose.
- * Each part gets two points where it can. Posts under steep tabs
- * (connectors.js) are part of them.
+ * They follow the plate's rows, so alike parts are held alike: one from each
+ * part to the next, and the rows tied to each other at both ends. Posts under
+ * steep tabs (connectors.js) are part of them.
  */
 
 import { add, sub, mul, dot, unit, len, leftNormal, bbox, apply, convexHull, polysOverlap, compareMm } from "./geom2.js";
@@ -21,6 +22,8 @@ const REACH = 60;
 const SECOND = 20, SPREAD = 3;
 /** How far a runner may go straight out from a part before it bends. */
 const OUT = [3, 5, 8, 12];
+/** Facing sides with this much in common, mm, are joined in the middle, unless a runner elsewhere is shorter by more than this. */
+const WIDE = 2, MIDDLE = 1;
 /**
  * Slack for comparing lengths that come out equal on regular shapes, mm. As
  * with compareMm, rounding noise must not decide which runners a plate gets.
@@ -115,13 +118,31 @@ function settle({ at, out }, rings) {
   return Math.abs(off) < SLACK ? { at, out } : { at: add(at, mul(out, off)), out };
 }
 
+/** The middle of what two edges have in common, seen square across the gap between them; null when they don't face each other. */
+function facing([p, q], [r, s]) {
+  const l = len(sub(q, p)), u = unit(sub(q, p)), v = unit(sub(s, r));
+  if (dot(u, v) > -0.99) return null;
+  const [from, to] = [Math.max(0, dot(sub(s, p), u)), Math.min(l, dot(sub(r, p), u))];
+  if (to - from < WIDE - SLACK) return null;
+  const at = add(p, mul(u, (from + to) / 2)), k = dot(sub(at, r), v) / len(sub(s, r));
+  return [{ at, out: [u[1], -u[0]] }, { at: add(r, mul(sub(s, r), k)), out: [v[1], -v[0]] }];
+}
+
+/** Halfway along a path. */
+function middle(path) {
+  const legs = path.slice(1).map((q, i) => len(sub(q, path[i])));
+  let k = 0, s = legs.reduce((n, l) => n + l, 0) / 2;
+  while (k < legs.length - 1 && s > legs[k]) s -= legs[k++];
+  return add(path[k], mul(unit(sub(path[k + 1], path[k])), s));
+}
+
 /** What a leg needs at a bend with this cosine: the mitre's length along it. */
 const mitre = (cos) => (RUN.w / 2) * Math.sqrt((1 - cos) / (1 + cos));
 
 /**
- * @param {{ part: { grab: number[][][], feet: number[][][], posts?: { solids: number[][][][], foot: number[][], link: number[][] }[] }, tf: { a: number, t: number[] } }[]} items
+ * @param {{ part: { grab: number[][][], feet: number[][][], posts?: { solids: number[][][][], foot: number[][], link: number[][] }[] }, tf: { a: number, t: number[] }, row?: number }[]} items
  *   grab: edges a runner may touch, the part on their left; feet: what the
- *   part covers near the bed
+ *   part covers near the bed; row: which of the plate's rows it's in
  * @param {{ w: number, h: number }} bed
  * @returns {null | { part: object, tf: object, solids: number[][][][], runners: number, posts: number, loose: number }}
  *   a part to draw with the rest; loose: groups that no runner could join
@@ -137,11 +158,12 @@ export function spruesFor(items, bed) {
     .map((ring) => ({ ring, box: bbox(ring) }));
   const parts = items.map((_, i) => i);
   // What a runner can start from: the parts, their posts, the runners themselves.
-  const nodes = [...items.map(({ part, tf }, i) => ({
-    spots: spotsOn(part.grab.map((e) => e.map((p) => apply(tf, p)))).map((x) => settle(x, covers[i])).filter(Boolean), box: bbox(covers[i].flat()), whole: false, held: [],
-  })), ...posts.map(({ foot }, k) => {
-    const self = inWay[inWay.length - posts.length + k];
-    return { spots: spotsOn(foot.map((p, i) => [p, foot[(i + 1) % foot.length]])), box: self.box, whole: true, held: [], self };
+  const nodes = [...items.map(({ part, tf }, i) => {
+    const edges = part.grab.map((e) => e.map((p) => apply(tf, p))), onto = (x) => settle(x, covers[i]);
+    return { edges, onto, spots: spotsOn(edges).map(onto).filter(Boolean), box: bbox(covers[i].flat()), whole: false, held: [] };
+  }), ...posts.map(({ foot }, k) => {
+    const self = inWay[inWay.length - posts.length + k], edges = foot.map((p, i) => [p, foot[(i + 1) % foot.length]]);
+    return { edges, onto: (x) => x, spots: spotsOn(edges), box: self.box, whole: true, held: [], self };
   })];
   const apart = (a, b) => Math.hypot(Math.max(0, a.minX - b.maxX, b.minX - a.maxX), Math.max(0, a.minY - b.maxY, b.minY - a.maxY));
 
@@ -167,15 +189,22 @@ export function spruesFor(items, bed) {
     return ways.sort((x, y) => compareMm(x.cost, y.cost)).slice(0, tries).map(({ path }) => ({ path, whole }))
       .find((way) => !blocked(wayFor(way), a.self, b.self));
   };
-  /** The shortest free runner between two nodes, straight and square to both if it can be. */
-  const straight = (a, b, reach = REACH) => {
+  /** Is this place away from the runners that hold a part already? */
+  const away = (n, { at }) => n.whole || n.held.every((p) => len(sub(p, at)) > SPREAD - SLACK);
+  /** The shortest free runner between two nodes, straight and square to both if it can be, from the middle of sides that face each other. */
+  const straight = (a, b, { reach = REACH, fresh = false } = {}) => {
     const ways = [];
-    for (const p of open(a)) for (const q of open(b)) {
+    const add = (p, q, less = 0) => {
       const d = sub(q.at, p.at), l = len(d);
-      if (l < 2 - SLACK || l > reach + SLACK) continue;
+      if (l < 2 - SLACK || l > reach + SLACK || (fresh && !(away(a, p) && away(b, q)))) return;
       const [x, y] = [dot(d, p.out) / l, -dot(d, q.out) / l];
-      if (x > 0.7 && y > 0.7) ways.push({ path: [p.at, q.at], cost: l * (3 - x - y) });
+      if (x > 0.7 && y > 0.7) ways.push({ path: [p.at, q.at], cost: l * (3 - x - y) - less });
+    };
+    for (const e of a.edges) for (const f of b.edges) {
+      const mid = facing(e, f), p = mid && a.onto(mid[0]), q = mid && b.onto(mid[1]);
+      if (p && q) add(p, q, MIDDLE);
     }
+    for (const p of open(a)) for (const q of open(b)) add(p, q);
     return firstFree(ways, a, b, 40);
   };
   /** One that leaves both square and bends on the way, once or twice. */
@@ -199,6 +228,14 @@ export function spruesFor(items, bed) {
     return firstFree(ways, a, b, 40);
   };
 
+  /** Straight from the middle of one runner to the middle of another, where others may meet too. */
+  const trunk = (a, b) => {
+    const l = a.mid && b.mid ? len(sub(b.mid, a.mid)) : 0;
+    if (l < 2 || l > REACH + SLACK) return undefined;
+    const way = { path: [a.mid, b.mid], whole: [true, true], mids: true };
+    return blocked(wayFor(way), a.self, b.self, ...a.met, ...b.met) ? undefined : way;
+  };
+
   const runners = [], group = [...parts, ...posts.map((x) => x.of)], tried = new Set();
   const root = (i) => (group[i] === i ? i : root(group[i]));
   const join = (i, j, way) => {
@@ -207,32 +244,59 @@ export function spruesFor(items, bed) {
     inWay.push(self);
     a.held.push(way.path[0]);
     b.held.push(way.path[way.path.length - 1]);
+    if (way.mids) for (const n of [a, b]) n.met.push(self);
     group[root(i)] = root(j);
     group.push(root(j));
-    nodes.push({ spots: spotsOn(run.sides), box: self.box, whole: true, held: [], self });
+    nodes.push({ edges: run.sides, onto: (x) => x, spots: spotsOn(run.sides), box: self.box, whole: true, held: [], self, mid: middle(way.path), met: [] });
+    return nodes.length - 1;
   };
   const pairs = (from, reach) => from.flatMap((i) => nodes.map((n, j) => ({ i, j, d: apart(nodes[i].box, n.box) })))
     .filter(({ i, j, d }) => i < j && d < reach - SLACK).sort((a, b) => compareMm(a.d, b.d) || a.i - b.i || a.j - b.j);
-  // Everything into one piece first: straight from part to part, then round
-  // corners, then by way of the runners there are, for as long as that helps.
-  for (const { i, j } of pairs(parts, REACH)) {
-    const way = root(i) !== root(j) && straight(nodes[i], nodes[j]);
-    if (way) join(i, j, way);
+  const link = (i, j, ...how) => {
+    for (const by of how) {
+      const way = by(nodes[i], nodes[j]);
+      if (way) return join(i, j, way);
+    }
+    return null;
+  };
+  const fresh = (a, b) => straight(a, b, { fresh: true });
+  // By rows first, so that a plate's runners make a pattern: each part to the
+  // next in its row, then each row to the one before it at both ends, from
+  // part to part or, where parts can't be touched there, runner to runner.
+  const rows = [];
+  for (const i of parts) (rows[items[i].row ?? 0] ??= []).push(i);
+  const across = ({ box }) => (box.minX + box.maxX) / 2;
+  const nearest = (i, list) => [...list].sort((j, k) => compareMm(apart(nodes[i].box, nodes[j].box), apart(nodes[i].box, nodes[k].box))
+    || compareMm(Math.abs(across(nodes[i]) - across(nodes[j])), Math.abs(across(nodes[i]) - across(nodes[k]))) || j - k)[0];
+  const between = rows.map((row) => {
+    row.sort((i, j) => compareMm(nodes[i].box.minX, nodes[j].box.minX) || i - j);
+    return row.slice(1).map((j, k) => link(row[k], j, fresh, bent)).filter((k) => k !== null);
+  });
+  for (let r = 1; r < rows.length; r++) {
+    const tied = new Set();
+    for (const end of rows[r].length > 1 ? [0, -1] : [0]) {
+      const i = rows[r].at(end), run = between[r].at(end);
+      if (link(nearest(i, rows[r - 1]), i, fresh) !== null || run === undefined || tied.has(run)) continue;
+      const to = nearest(run, between[r - 1]);
+      if (to !== undefined && link(to, run, trunk) !== null) tied.add(run);
+    }
   }
+  // Then what is still on its own: straight or round corners, also by way of
+  // the runners there are, for as long as that helps.
   for (let had = -1; had < runners.length;) {
     had = runners.length;
     for (const { i, j } of pairs(nodes.map((_, k) => k), REACH)) {
       if (root(i) === root(j) || tried.has(`${i} ${j}`)) continue;
       tried.add(`${i} ${j}`);
-      const way = straight(nodes[i], nodes[j]) ?? bent(nodes[i], nodes[j]);
-      if (way) join(i, j, way);
+      link(i, j, straight, trunk, bent);
     }
   }
-  // Then a second hold for what has one, away from the first.
-  const fresh = (n) => (n.whole ? n : { ...n, spots: open(n).filter(({ at }) => n.held.every((p) => len(sub(p, at)) > SPREAD - SLACK)) });
+  // Then a second hold for what has one, away from the first. Not to a
+  // runner: only some parts would find one near, here and there on the plate.
   for (const { i, j } of pairs(parts, SECOND)) {
+    if (nodes[j].mid) continue;
     if (nodes[i].held.length > 1 && (nodes[j].whole || nodes[j].held.length > 1)) continue;
-    const way = straight(fresh(nodes[i]), fresh(nodes[j]), SECOND);
+    const way = straight(nodes[i], nodes[j], { reach: SECOND, fresh: true });
     if (way) join(i, j, way);
   }
 

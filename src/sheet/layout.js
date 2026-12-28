@@ -27,9 +27,11 @@ export const BOARD_PROFILES = Object.freeze({
 /**
  * @param {{ name: string, paths: { pts: number[][] }[] }[]} parts
  * @param {{ w: number, h: number }} board
- * @returns {{ boards: { items: { part: object, tf: { a: number, t: number[] } }[] }[], oversize: string[] }}
+ * @param {{ marginMm?: number, gapMm?: number, turn?: boolean }} [opts]
+ *   turn: parts may lie turned 180° where that nests better
+ * @returns {{ boards: { items: { part: object, tf: { a: number, t: number[] }, row: number }[] }[], oversize: string[] }}
  */
-export function packParts(parts, board, { marginMm = 5, gapMm = 2 } = {}) {
+export function packParts(parts, board, { marginMm = 5, gapMm = 2, turn = true } = {}) {
   const W = board.w - 2 * marginMm, H = board.h - 2 * marginMm;
   const sized = parts.map((part) => {
     const hull = convexHull(part.paths.flatMap((p) => p.pts));
@@ -41,11 +43,12 @@ export function packParts(parts, board, { marginMm = 5, gapMm = 2 } = {}) {
   sized.sort((x, y) => compareMm(y.h, x.h) || compareMm(y.w, x.w));
 
   const boards = [], oversize = [];
-  let cur = null, row = [], rowRight = 0, y = 0, rowH = 0;
+  let cur = null, row = [], rows = 0, rowRight = 0, y = 0, rowH = 0;
   const newBoard = () => {
     cur = { items: [] };
     boards.push(cur);
     row = [];
+    rows = 0;
     rowRight = 0;
     y = 0;
     rowH = 0;
@@ -53,23 +56,24 @@ export function packParts(parts, board, { marginMm = 5, gapMm = 2 } = {}) {
   for (const s of sized) {
     if (s.w > W + 1e-6 || s.h > H + 1e-6) {
       oversize.push(s.part.name);
-      boards.push({ items: [{ part: s.part, tf: place(s, marginMm, marginMm) }], oversize: true });
+      boards.push({ items: [{ part: s.part, tf: place(s, marginMm, marginMm), row: 0 }], oversize: true });
       continue;
     }
     if (!cur) newBoard();
-    let best = nestInRow(s, row, rowRight, gapMm, marginMm, marginMm + y);
+    let best = nestInRow(s, row, rowRight, gapMm, marginMm, marginMm + y, turn);
     if (best.right > marginMm + W + 1e-6) {
       y += rowH + gapMm;
       row = [];
+      rows++;
       rowRight = 0;
       rowH = 0;
-      best = nestInRow(s, row, rowRight, gapMm, marginMm, marginMm + y);
+      best = nestInRow(s, row, rowRight, gapMm, marginMm, marginMm + y, turn);
     }
     if (y + s.h > H + 1e-6) {
       newBoard();
-      best = nestInRow(s, row, rowRight, gapMm, marginMm, marginMm);
+      best = nestInRow(s, row, rowRight, gapMm, marginMm, marginMm, turn);
     }
-    cur.items.push({ part: s.part, tf: best.tf });
+    cur.items.push({ part: s.part, tf: best.tf, row: rows });
     row.push(best.hull);
     rowRight = Math.max(rowRight, best.right - marginMm);
     rowH = Math.max(rowH, s.h);
@@ -91,11 +95,12 @@ function place(s, x, y) {
 /**
  * Place a part at the right end of the row, then slide it left until it
  * would come closer than the gap to a hull already in the row. Tries the
- * part as oriented and turned 180°; keeps the one ending furthest left.
+ * part as oriented and, if it may turn, turned 180°; keeps the one ending
+ * furthest left.
  */
-function nestInRow(s, row, rowRight, gap, x0, y0) {
+function nestInRow(s, row, rowRight, gap, x0, y0, turn) {
   let best = null;
-  for (const flip of [0, Math.PI]) {
+  for (const flip of turn ? [0, Math.PI] : [0]) {
     const o = { ...s, ...orient(s.hull, s.a + flip) };
     const at = (x) => {
       const tf = place(o, x, y0);
