@@ -1,6 +1,7 @@
 /**
- * Versioned URL hash codec — encodes canonical authoring state only.
- * Equal serializeState(state) ⇒ equal hash.
+ * Versioned URL hash codec: the canonical authoring state, then the job if
+ * the shape isn't for Print: v1.<state>[.<job>]. Equal serializeState(state)
+ * and equal job ⇒ equal hash.
  */
 
 import { normalizeSavedState, serializeState } from "./schema.js";
@@ -10,17 +11,34 @@ const PREFIX = `v${HASH_VERSION}.`;
 
 /**
  * @param {object} state
+ * @param {object | null} [job]  as serializeJob() gives it; none for Print
  * @returns {string} hash body without leading '#'
  */
-export function encodeHash(state) {
+export function encodeHash(state, job = null) {
   const canonical = serializeState(state);
   const json = JSON.stringify(canonical);
-  return PREFIX + base64UrlEncode(json);
+  return withJob(PREFIX + base64UrlEncode(json), job);
+}
+
+/**
+ * The same shape's hash with this job instead of its own. Only the process in
+ * use goes in: its settings are complete, and the others are the reader's.
+ * @param {string} hash  with or without leading '#'
+ * @param {object | null} [job]
+ * @returns {string} hash body without leading '#'
+ */
+export function withJob(hash, job = null) {
+  const shape = hash.replace(/^#/, "").split(".").slice(0, 2).join(".");
+  const settings = job?.[job.process];
+  if (!settings) return shape;
+  return `${shape}.${base64UrlEncode(JSON.stringify({ process: job.process, [job.process]: settings }))}`;
 }
 
 /**
  * @param {string} hash  with or without leading '#'
- * @returns {{ ok: true, state: object } | { ok: false, error: string }}
+ * @returns {{ ok: true, state: object, job: object | null } | { ok: false, error: string }}
+ *   job: unchecked, for mergeJob(); null when there is none or it can't be
+ *   read, since the shape still opens
  */
 export function decodeHash(hash) {
   let h = hash.startsWith("#") ? hash.slice(1) : hash;
@@ -28,7 +46,7 @@ export function decodeHash(hash) {
   if (!h.startsWith(PREFIX)) {
     return { ok: false, error: `unsupported hash version` };
   }
-  const payload = h.slice(PREFIX.length);
+  const [payload, jobPart] = h.slice(PREFIX.length).split(".");
   let json;
   try {
     json = base64UrlDecode(payload);
@@ -44,7 +62,17 @@ export function decodeHash(hash) {
   if (!obj || typeof obj !== "object") {
     return { ok: false, error: "hash payload must be an object" };
   }
-  return { ok: true, state: normalizeSavedState(obj) };
+  return { ok: true, state: normalizeSavedState(obj), job: decodeJob(jobPart) };
+}
+
+function decodeJob(part) {
+  if (!part) return null;
+  try {
+    const job = JSON.parse(base64UrlDecode(part));
+    return job && typeof job === "object" && !Array.isArray(job) ? job : null;
+  } catch {
+    return null;
+  }
 }
 
 function base64UrlEncode(str) {

@@ -109,6 +109,17 @@ describe("sessionHistoryPayload / restoreSessionFromPopstate", () => {
     assert.equal(restored.projectName, undefined);
   });
 
+  it("takes the job from a link only when the entry isn't the app's own", () => {
+    const linked = { process: "cut", cut: { sheetMm: 2 } }, kept = { process: "fold", fold: { join: "sew" } };
+    const decoded = { ok: true, state: draft, job: linked };
+    const pasted = restoreSessionFromPopstate({ decoded, historyState: null });
+    assert.deepEqual(pasted.job, linked);
+    assert.equal(pasted.projectName, undefined);
+    assert.equal("job" in restoreSessionFromPopstate({ decoded: { ok: true, state: draft, job: null }, historyState: null }), false);
+    const own = sessionHistoryPayload({ projectName: "Die", cleanName: "Die", cleanState: clean, depth: 1, job: kept });
+    assert.deepEqual(restoreSessionFromPopstate({ decoded, historyState: own }).job, kept);
+  });
+
   it("rejects a bad hash decode", () => {
     assert.deepEqual(
       restoreSessionFromPopstate({

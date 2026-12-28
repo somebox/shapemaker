@@ -26,8 +26,8 @@ required. On first visit, a short tip walks through the loop:
 
 The Files tab also has **Share**, which copies a link to the shape, its
 openings and its print settings, and **Save** / **Open** for a
-`.shapemaker.json` project on your machine. A link always opens in Print; to
-keep a design's Cut or Fold settings, save the project.
+`.shapemaker.json` project on your machine. In Cut or Fold the link has those
+settings too, and opens there; so does the page when you reload it.
 
 ## Print, Cut or Fold
 

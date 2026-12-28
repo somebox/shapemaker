@@ -18,7 +18,7 @@ A design has two halves, and each stage reads only its own:
 | | What it says | Where it lives | Read by |
 |---|---|---|---|
 | **State** | What the thing is | `state` in a project, the URL hash | `compile()`, `compileShape()` |
-| **Job** | How it gets made | `production` in a project | `produce()` |
+| **Job** | How it gets made | `production` in a project, the URL hash's second part | `produce()` |
 
 ```text
                   ┌ compileShape(state) ─ skeleton ──────────┐
@@ -162,7 +162,6 @@ and fixed by the release (§5):
   `compile()` in every mode. Every edit builds a shell, and a design only a
   print would refuse is refused here too, with the error on a row Cut hides.
 - **Job edits don't mark the project modified** yet.
-- **Nothing is in a link yet**, so sharing a Cut design shares only its shape.
 
 ## 3. Decisions for the first release
 
@@ -239,7 +238,7 @@ test. `src/panel-model.js` draws the tabs.
 | # | Decision | Status |
 |---|---|---|
 | 22 | A project's job is an optional `production` block, kept even by a session that doesn't use it, across Undo too. `formatVersion` stays 1: the block never changes the shape, and older apps ignore it. A project without one opens in Print. | Locked, built |
-| 23 | Links carry the job as a second segment after the state, and only when it isn't Print. Today's links stay valid. | Locked |
+| 23 | Links carry the job as a second segment after the state, and only when it isn't Print. Today's links stay valid. The segment has the settings of the process in use alone, and follows them as they change, so a reload comes back to the same process; job edits are still no steps for Undo. A link without one opens in Print, or in the process in use when it's put in the address bar of an open app. Built 2026-12-28. | Locked, built |
 | 24 | Each process's last settings stay in the browser as a convenience only, like the panel's open groups. | Locked |
 
 ## 4. Acceptance for the release
@@ -286,7 +285,7 @@ Written to move into the spec:
    them, so `ui.js` keeps Print's. Left: the test cuts of step 1.
 4. **Give closed faces a way out.** When no Border opens them, offer the size
    that does, found the same way the Border fix is.
-5. **Links and the zip** (§3, 21 and 23).
+5. **The zip** (§3, 21). Links are done (23).
 6. **Promote.** Move §1 and §4 into the spec, cut the release, and update the
    README and changelog.
 

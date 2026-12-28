@@ -10,7 +10,7 @@ import { produce, pinnedArtifacts } from "./production/index.js";
 import { createPanel, normalizePatch } from "./ui.js";
 import { serializeProjectV1, parseProject } from "./project-format.js";
 import { normalizeState, statesEqual } from "./schema.js";
-import { encodeHash, decodeHash } from "./hashcodec.js";
+import { encodeHash, decodeHash, withJob } from "./hashcodec.js";
 import { nextHistoryAction } from "./history.js";
 import {
   canSaveProject,
@@ -530,8 +530,10 @@ window.addEventListener("popstate", () => {
     historyState: history.state,
   });
   if (!restored.ok) return;
-  // Across an Open the entry's own job decides what gets built.
-  const process = restored.openId !== undefined && restored.openId !== openId
+  // Across an Open the entry's own job decides what gets built, and so does a
+  // new link's.
+  const linked = restored.projectName == null && restored.job != null;
+  const process = linked || (restored.openId !== undefined && restored.openId !== openId)
     ? restored.job?.process ?? "print"
     : currentProcess();
   // An edit still waiting belongs to the entry being left.
@@ -560,9 +562,17 @@ window.addEventListener("popstate", () => {
       }
       openedProduction = production;
       if (restored.openId !== undefined) openId = restored.openId;
+    } else if (linked) {
+      // As with an Open, going back from here brings back the job before it.
+      openId = ++openCount;
+      swappingJob = true;
+      sheetMode?.setJob(restored.job);
+      swappingJob = false;
     }
     regenerate({ forceFrame: false, fromHistory: true });
     updateProjectStatus();
+    // The job may have changed since this entry was left; its link has to say so.
+    refreshHistoryPayload();
   }, process);
 });
 
@@ -974,9 +984,18 @@ function syncHistory(commit) {
   else lastWrittenHash = hash;
 }
 
-/** @param {string} hash @param {'push'|'replace'} action */
+/** The address of a shape with the job in hand. @param {string} hash */
+function urlFor(hash) {
+  return `${location.pathname}${location.search}#${withJob(hash, sheetMode?.job())}`;
+}
+
+/**
+ * @param {string} hash  the shape's, without a job: job edits are no steps
+ *   for Undo, so they don't count as a change of address
+ * @param {'push'|'replace'} action
+ */
 function writeUrl(hash, action) {
-  const url = `${location.pathname}${location.search}#${hash}`;
+  const url = urlFor(hash);
   if (action === "push") sessionPushDepth += 1;
   const payload = sessionHistoryPayload({
     projectName,
@@ -996,9 +1015,10 @@ function writeUrl(hash, action) {
 }
 
 /**
- * Rewrite the current entry's payload after name or baseline changes
+ * Rewrite the current entry's payload after name, baseline or job changes
  * (Save, rename, Open) — otherwise Undo/Redo re-entering this entry
- * restores the stale values captured when it was pushed.
+ * restores the stale values captured when it was pushed. The job goes into
+ * its address too, so a reload comes back to it.
  */
 function refreshHistoryPayload() {
   applyingHistory = true;
@@ -1014,7 +1034,7 @@ function refreshHistoryPayload() {
       openId,
     }),
     "",
-    location.href,
+    decodeHash(location.hash).ok ? urlFor(location.hash) : location.href,
   );
   applyingHistory = false;
 }
@@ -1086,9 +1106,16 @@ function fallbackCopy(url) {
 // Guarded: a non-validation throw out of the boot compile (an internal
 // invariant bug) must degrade to a readable error, not a dead interface.
 const boot = decodeHash(location.hash);
+// The link's own process decides what gets built. Without one it's Print.
+if (boot.ok && boot.job) {
+  swappingJob = true;
+  sheetMode.setJob(boot.job);
+  swappingJob = false;
+  cleanJob = sheetMode.savedJob();
+}
 // A link to a Through design waits for the mesh library; a failed load falls
 // through to compile(), which reports it against Sides.
-if (boot.ok && needsCsg(boot.state)) {
+if (boot.ok && needsCsgFor(boot.state)) {
   setBusy(true);
   await loadCsg().catch((err) => console.error("csg:", err));
   setBusy(false);

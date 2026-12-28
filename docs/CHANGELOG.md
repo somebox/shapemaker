@@ -81,6 +81,10 @@ onward every release gets a full entry here, and breaking changes to the
 
 ### Fixed
 
+- Reloading in Cut or Fold no longer goes back to Print. The address now has
+  the process and its settings after the shape, so a link from **Share** opens
+  in Cut or Fold as well. Print's links are the same as before, and older
+  links still open; versions before this one can't read a Cut or Fold link.
 - Clips no longer run into each other or into a neighbouring panel at sharp
   or dimpled vertices. They move along the edge, or there are fewer; an edge
   with no room for one is glued, and the status line says so.

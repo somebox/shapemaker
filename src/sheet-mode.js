@@ -8,7 +8,8 @@
  * This file is only the panel. The rows come from JOB_DEFS and everything
  * they make comes from src/production/, the same path the CLI runs. It
  * touches only the DOM the app already built, and keeps its settings in
- * localStorage. Each visit starts in Print; a project with a job opens into it. Design and
+ * localStorage. A visit starts in Print, unless its link has a job, as after a
+ * reload; a project with a job opens into it. Design and
  * what ships: docs/PRODUCTION.md.
  */
 
@@ -47,8 +48,9 @@ function loadSettings() {
   } catch {
     /* private window, blocked storage or bad JSON: defaults */
   }
-  // Settings are remembered; the process isn't, so a visit starts in Print,
-  // and nor is Fold's net centre, a face of whatever shape was last open.
+  // Settings are remembered here; the process isn't (the link has it), so a
+  // new visit starts in Print, and nor is Fold's net centre, a face of
+  // whatever shape was last open.
   const job = normalizeJob({ ...saved?.job, process: "print" });
   job.fold.rootFace = -1;
   return { job, flat: false };

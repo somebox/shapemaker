@@ -47,7 +47,7 @@ export function depthAfterPopstate({ historyState, previousDepth }) {
 /**
  * Decide what a popstate should restore from the hash decode + history.state.
  * @param {{
- *   decoded: { ok: boolean, state?: object },
+ *   decoded: { ok: boolean, state?: object, job?: object | null },
  *   historyState: object | null | undefined,
  * }} args
  * @returns {{ ok: false } | {
@@ -57,6 +57,7 @@ export function depthAfterPopstate({ historyState, previousDepth }) {
  *   cleanName?: string,
  *   cleanState?: object,
  *   production?: object | null,
+ *   job?: object | null,
  * }}
  */
 export function restoreSessionFromPopstate({ decoded, historyState }) {
@@ -80,6 +81,9 @@ export function restoreSessionFromPopstate({ decoded, historyState }) {
     out.job = "job" in historyState ? historyState.job : out.production;
     out.cleanJob = "cleanJob" in historyState ? historyState.cleanJob : undefined;
     out.openId = Number.isInteger(historyState.openId) ? historyState.openId : undefined;
+  } else if (decoded.job) {
+    // A link put in the address bar of an open app.
+    out.job = decoded.job;
   }
   return out;
 }
