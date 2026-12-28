@@ -13,8 +13,12 @@ import { plateMesh, PRINT_BEDS, CONNECTORS } from "../sheet/printclips.js";
 import { foldTestStrip, FOLD_STRIP_MM } from "../sheet/fold.js";
 import { GRIPS } from "../sheet/cut.js";
 import { packParts } from "../sheet/layout.js";
+import { BASES } from "../bases.js";
+import { serializeProjectV1 } from "../project-format.js";
+import { VERSION } from "../version.js";
+import { serializeJob } from "./job.js";
 import { designStem } from "./names.js";
-import { fmt, plural, sandAngle } from "./summary.js";
+import { fmt, plural, sandAngle, summarize } from "./summary.js";
 
 export { designStem };
 
@@ -25,6 +29,10 @@ const waits = (plate) => (plate.sprue ? !plate.mesh : plate.items.some(({ part }
 
 /** What each cut-file layer does, in words. */
 export const LAYER_NAMES = Object.freeze({ cut: "cut", mark: "engrave", valley: "valley fold", mountain: "mountain fold", score: "score" });
+
+/** The list's groups: what to try first, on scraps, then the model itself. */
+const TESTS = Object.freeze({ cut: "Fit test", fold: "Score test" });
+const MODEL = "Model files";
 
 /** Thumbnail colours: a board's stock by process, then print beds. */
 export const SHEET_FILL = Object.freeze({ cut: "#d8b98c", fold: "#f3f0e8", plate: "#2b2b31" });
@@ -72,15 +80,21 @@ function thumbSvg(items, size, fill, stroke, solid = false) {
 
 const isCoupon = (it) => it.part.kind === "coupon";
 
-function sheetArtifacts(prod, stem0) {
+/** The design itself, to open again. The app's row saves the open project under this name. */
+const projectFile = (prod, stem, name) => ({
+  id: "project", group: MODEL, name: `${stem}.shapemaker.json`, mime: "application/json", detail: "The design and its settings, to open in Shapemaker",
+  bytes: () => serializeProjectV1({ name: name || designStem(prod.state), state: prod.state, production: serializeJob(prod.job) }),
+});
+
+function sheetArtifacts(prod, stem0, name0) {
   const m = prod.job[prod.process], cutting = prod.process === "cut";
   const stem = `${stem0}_${prod.process}_${m.join}${cutting ? `_${fmt(m.sheetMm)}mm` : ""}`;
   const views = sheetViews(prod);
   const boards = views.filter((v) => v.kind === "board");
   const size = prod.board;
-  const group = cutting ? "Laser cut" : "Laser or cutter";
+  const tests = TESTS[prod.process];
   const fill = SHEET_FILL[prod.process];
-  const file = (id, name, items, detail, sheet = size) => ({
+  const file = (group, id, name, items, detail, sheet = size) => ({
     id, group, name: `${name}.svg`, mime: "image/svg+xml", detail,
     thumb: () => thumbSvg(items, sheet, fill, CUT_STROKE),
     bytes: () => boardSvg({ items }, sheet, { title: name }),
@@ -89,7 +103,7 @@ function sheetArtifacts(prod, stem0) {
   // The fit strip keeps its place in the layout but is its own file, cut
   // first; the model files leave its spot empty, so the sheet needn't move.
   const strip = boards.flatMap((b) => b.items).filter(isCoupon);
-  const files = strip.length ? [file("fit-strip", `${stem}_fit-strip`, strip, `Cut this first · ${prod.sheet.plates.length ? "slots for a printed tab" : "slots and a key"}, on ${fmt(size.w)} × ${fmt(size.h)} mm`)] : [];
+  const files = strip.length ? [file(tests, "fit-strip", `${stem}_fit-strip`, strip, `Cut this first · ${prod.sheet.plates.length ? "slots for a printed tab" : "slots and a key"}, on ${fmt(size.w)} × ${fmt(size.h)} mm`)] : [];
   // Scoring power varies by machine and stock, so Score gets a test strip.
   if (!cutting && m.foldStyle === "score" && m.join !== "sew") {
     const pack = (sheet) => packParts([foldTestStrip()], sheet, { marginMm: m.marginMm, gapMm: m.gapMm });
@@ -97,7 +111,18 @@ function sheetArtifacts(prod, stem0) {
     const scrap = pack(size).oversize.length
       ? { w: Math.max(size.w, FOLD_STRIP_MM.w + 2 * m.marginMm), h: Math.max(size.h, FOLD_STRIP_MM.h + 2 * m.marginMm) }
       : size;
-    files.push(file("fold-strip", `${stem}_fold-strip`, pack(scrap).boards[0].items, "Cut this first, on a scrap, to tune the score power", scrap));
+    files.push(file(tests, "fold-strip", `${stem}_fold-strip`, pack(scrap).boards[0].items, "Cut this first, on a scrap, to tune the score power", scrap));
+  }
+  const bed = cutting ? PRINT_BEDS[m.printBed] : null;
+  const grip = views.find((v) => v.kind === "grip");
+  if (grip && !waits(grip.plate)) {
+    const name = `${stem}_grip-test`;
+    files.push({
+      id: grip.id, group: tests, name: `${name}.stl`, mime: "model/stl",
+      detail: `Print this first · notches: ${GRIPS.map(([g], i) => `${i + 1} ${g}`).join(", ")} · ${bed.label}`,
+      thumb: () => thumbSvg(grip.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
+      bytes: () => writeBinaryStl(plateMesh(grip.plate, prod.sheet.dims.t), { header: name }),
+    });
   }
   boards.forEach((view, i) => {
     const items = view.items.filter((it) => !isCoupon(it));
@@ -105,21 +130,10 @@ function sheetArtifacts(prod, stem0) {
     const name = boards.length > 1 ? `${stem}_board${i + 1}` : stem;
     const used = new Set(items.flatMap((it) => it.part.paths.map((p) => p.layer)));
     const layers = Object.keys(LAYERS).filter((k) => used.has(k)).reverse().map((k) => LAYER_NAMES[k]);
-    files.push(file(view.id, name, items, `${plural(items.length, "part")} on ${fmt(size.w)} × ${fmt(size.h)} mm · ${layers.join(", ")}`));
+    files.push(file(MODEL, view.id, name, items, `${plural(items.length, "part")} on ${fmt(size.w)} × ${fmt(size.h)} mm · ${layers.join(", ")}`));
   });
   // One STL per print plate: …_clipsA.stl, …_clipsA-2.stl, …_connectors.stl.
   // The hyphen numbers a plate; a clip class may end in a digit of its own.
-  const bed = cutting ? PRINT_BEDS[m.printBed] : null;
-  const grip = views.find((v) => v.kind === "grip");
-  if (grip && !waits(grip.plate)) {
-    const name = `${stem}_grip-test`;
-    files.push({
-      id: grip.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
-      detail: `Print this first · notches: ${GRIPS.map(([g], i) => `${i + 1} ${g}`).join(", ")} · ${bed.label}`,
-      thumb: () => thumbSvg(grip.items, bed, SHEET_FILL.plate, PLATE_CLIP, true),
-      bytes: () => writeBinaryStl(plateMesh(grip.plate, prod.sheet.dims.t), { header: name }),
-    });
-  }
   for (const view of views.filter((v) => v.kind === "plate")) {
     const { plate } = view;
     if (waits(plate)) continue;
@@ -127,7 +141,7 @@ function sheetArtifacts(prod, stem0) {
     const n = plate.items.length;
     const letters = [...new Set(plate.items.map((it) => it.part.name.replace(/^connector /, "")))];
     files.push({
-      id: view.id, group: "3D print", name: `${name}.stl`, mime: "model/stl",
+      id: view.id, group: MODEL, name: `${name}.stl`, mime: "model/stl",
       detail: plate.letter === CONNECTORS
         ? `${plural(n, "connector")}${letters.length <= 6 ? ` (${letters.join(", ")})` : ""}, base down, ${prod.sheet.connectorKinds.some((k) => k.hangs) ? "supports under steep tabs" : "no supports"}${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`
         : `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick ?? prod.sheet.dims.t)} mm thick${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`,
@@ -135,13 +149,22 @@ function sheetArtifacts(prod, stem0) {
       bytes: () => writeBinaryStl(plateMesh(plate, prod.sheet.dims.t), { header: name }),
     });
   }
+  files.push(projectFile(prod, stem, name0));
+  // Print files still being made would be missing from it, and follow shortly.
+  if (exportNotes(prod).length && !prod.connectors?.pending) {
+    const listed = [...files];
+    files.push({
+      id: "instructions", group: MODEL, name: `${stem}_instructions.md`, mime: "text/markdown", detail: "What to do with these files, step by step",
+      bytes: () => instructions(prod, listed),
+    });
+  }
   return files;
 }
 
-function printArtifacts(prod, stem, { split, camera }) {
+function printArtifacts(prod, stem, { split, camera, name: name0 }) {
   const { mesh, orientation } = prod.compiled;
   const stl = (id, name, source, matrix, detail) => ({
-    id, group: "3D print", name: `${name}.stl`, mime: "model/stl", detail,
+    id, group: MODEL, name: `${name}.stl`, mime: "model/stl", detail,
     bytes: () => writeBinaryStl(source, { header: `shapemaker_${name}`, matrix }),
   });
   const matrices = split && halfExportMatrices(split.planeZ);
@@ -153,22 +176,24 @@ function printArtifacts(prod, stem, { split, camera }) {
         ]
       : [stl("shell", stem, mesh, orientation.matrix, "The shell as shown")]),
     {
-      id: "drawing", group: "Drawing", name: `${stem}.svg`, mime: "image/svg+xml", detail: "Line drawing of the model from the current view",
+      id: "drawing", group: MODEL, name: `${stem}.svg`, mime: "image/svg+xml", detail: "Line drawing of the model from the current view",
       bytes: () => exportSvg({ mesh, orientation, camera, label: stem }),
     },
+    projectFile(prod, stem, name0),
   ];
 }
 
 /**
  * @param {ReturnType<import('./index.js').produce>} prod
- * @param {{ split?: { a: object, b: object, planeZ: number } | null, camera?: object | null }} [opts]
- *   print only: a chosen split, and the view for the drawing
+ * @param {{ split?: { a: object, b: object, planeZ: number } | null, camera?: object | null, name?: string | null }} [opts]
+ *   print only: a chosen split, and the view for the drawing. The name goes
+ *   in the project file
  * @returns {{ id: string, group: string, name: string, mime: string, detail: string, thumb?: () => string, preview?: () => string, bytes: () => string | ArrayBuffer }[]}
  */
-export function listArtifacts(prod, { split = null, camera = null } = {}) {
+export function listArtifacts(prod, { split = null, camera = null, name = null } = {}) {
   if (!prod.ok) return [];
   const stem = designStem(prod.state);
-  return prod.process === "print" ? printArtifacts(prod, stem, { split, camera }) : sheetArtifacts(prod, stem);
+  return prod.process === "print" ? printArtifacts(prod, stem, { split, camera, name }) : sheetArtifacts(prod, stem, name);
 }
 
 /**
@@ -182,7 +207,7 @@ export function pinnedArtifacts(prod, { split = null, view = () => null } = {}) 
   return list(null).map((f) => ({ ...f, atDownload: () => list(view()).find((x) => x.id === f.id) }));
 }
 
-/** What to do with the files, in order; shown with the export list. */
+/** What to do with the files, in order: the instructions file and the CLI's report. */
 export function exportNotes(prod) {
   if (!prod.ok) return [];
   const notes = [];
@@ -214,4 +239,23 @@ export function exportNotes(prod) {
     notes.push("Sew each seam face to face from the inside, leaving the last one or two open. Turn it right side out, then close the gap with a ladder stitch.");
   }
   return notes;
+}
+
+/** The instructions that come with the files, as Markdown. */
+function instructions(prod, files) {
+  const { base, circumdiameterMm } = prod.state;
+  const list = (items) => items.map((x) => `- ${x}`).join("\n");
+  const project = files.find((f) => f.id === "project").name;
+  const groups = [...new Set(files.map((f) => f.group))];
+  return `${[
+    `# ${BASES[base].label}, ${fmt(circumdiameterMm)} mm`,
+    `\`\`\`text\n${summarize(prod).join("\n")}\n\`\`\``,
+    ...(prod.warnings.length ? ["## Warnings", list(prod.warnings)] : []),
+    "## Steps",
+    exportNotes(prod).map((n, i) => `${i + 1}. ${n}`).join("\n"),
+    `To change a setting, open \`${project}\` in Shapemaker, set it in the Build tab and download the model files again.`,
+    "## Files",
+    ...groups.flatMap((g) => [`### ${g}`, list(files.filter((f) => f.group === g).map((f) => `\`${f.name}\`: ${f.detail}`))]),
+    `Made with Shapemaker ${VERSION}.`,
+  ].join("\n\n")}\n`;
 }

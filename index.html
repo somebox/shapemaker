@@ -441,6 +441,21 @@
       white-space: pre-line;
     }
     .empty-note[hidden] { display: none; }
+    /* Over everything while a file is dragged across the page (src/drop.js). */
+    #drop-cover {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      display: grid;
+      place-items: center;
+      background: color-mix(in srgb, var(--panel) 80%, transparent);
+      outline: 2px dashed var(--accent);
+      outline-offset: -14px;
+      font: 14px/1.45 var(--font-mono);
+      color: var(--text);
+    }
+    #drop-cover[hidden] { display: none; }
+    #drop-cover span { pointer-events: none; }
     .empty-note p { margin: 0; }
     .empty-note .empty-note-title { color: var(--text); margin-bottom: 6px; }
     .empty-note .control-fix { margin: 10px 0 0; padding: 2px 8px; }
@@ -1257,7 +1272,6 @@
     .status-problem .control-fix { flex-shrink: 0; color: var(--warn); }
 
     .file-list,
-    .file-notes,
     .file-geometry {
       display: flex;
       flex-direction: column;
@@ -1510,6 +1524,7 @@
       </div>
     </footer>
   </div>
+  <div id="drop-cover" hidden><span>Drop a project file to open it</span></div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

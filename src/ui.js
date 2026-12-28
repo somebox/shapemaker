@@ -434,17 +434,28 @@ export function createPanel(panelEl, handlers) {
   // Files: what this design makes, then the geometry, then the project.
   const fileIntro = el("p", { className: "hint", hidden: true });
   const fileList = el("div", { className: "file-list" });
-  const downloadAll = el("button", { type: "button", className: "btn btn-accent", hidden: true });
-  const fileNotes = el("div", { className: "file-notes" });
+  const fileNote = el("p", { className: "hint", hidden: true });
   const geometry = el("div", { className: "file-geometry" });
   const project = buildProjectFile();
-  tabs.get("files").body.append(fileIntro, fileList, downloadAll, fileNotes, geometry, project);
+  tabs.get("files").body.append(fileIntro, fileList, fileNote, geometry, project);
   /** @type {{ run: () => void }[]} */
   let files = [];
-  downloadAll.addEventListener("click", () => {
-    // Staggered: browsers coalesce or block clicks in the same tick.
-    files.forEach((f, i) => setTimeout(() => f.run(), i * 200));
-  });
+
+  /** @param {{ group: string, name: string, detail: string, thumb?: () => string, run: () => void }} f */
+  function fileRow(f) {
+    const row = el("div", { className: "file-row" });
+    const text = el("div", { className: "file-text" });
+    text.append(el("div", { className: "file-name", textContent: f.name }), el("div", { className: "file-detail", textContent: f.detail }));
+    const get = el("button", { type: "button", className: "btn", textContent: "↓", title: "Download", "aria-label": `Download ${f.name}` });
+    get.addEventListener("click", () => f.run());
+    if (f.thumb) {
+      const thumb = el("div", { className: "file-thumb" });
+      thumb.innerHTML = f.thumb();
+      row.append(thumb);
+    }
+    row.append(text, get);
+    return row;
+  }
 
   const strip = document.getElementById("status-line");
   const stripHead = el("div", { className: "status-head", textContent: "compiling…" });
@@ -1000,37 +1011,28 @@ export function createPanel(panelEl, handlers) {
     },
 
     /**
-     * What this design makes, for the Files tab.
-     * @param {{ intro?: string, files: { group: string, name: string, detail: string, thumb?: () => string, run: () => void }[], notes?: string[] }} view
+     * What this design makes, for the Files tab: each group's rows, then a
+     * button for all of them. The last group is the model.
+     * @param {{ intro?: string, files: { group: string, name: string, detail: string, thumb?: () => string, run: () => void }[], note?: string }} view
      */
-    setFiles({ intro = "", files: next, notes = [] }) {
+    setFiles({ intro = "", files: next, note = "" }) {
       files = next;
       fileIntro.textContent = intro;
       fileIntro.hidden = !intro;
       fileList.replaceChildren();
       if (!files.length) fileList.append(el("p", { className: "hint", textContent: "Nothing to export until the design builds." }));
-      let group = null;
-      for (const f of files) {
-        if (f.group !== group) {
-          group = f.group;
-          fileList.append(el("div", { className: "group-subheader", textContent: group }));
-        }
-        const row = el("div", { className: "file-row" });
-        const text = el("div", { className: "file-text" });
-        text.append(el("div", { className: "file-name", textContent: f.name }), el("div", { className: "file-detail", textContent: f.detail }));
-        const get = el("button", { type: "button", className: "btn", textContent: "↓", title: "Download", "aria-label": `Download ${f.name}` });
-        get.addEventListener("click", () => f.run());
-        if (f.thumb) {
-          const thumb = el("div", { className: "file-thumb" });
-          thumb.innerHTML = f.thumb();
-          row.append(thumb);
-        }
-        row.append(text, get);
-        fileList.append(row);
-      }
-      downloadAll.hidden = files.length < 2;
-      downloadAll.textContent = `Download all (${files.length})`;
-      fileNotes.replaceChildren(...notes.map((n) => el("p", { className: "hint", textContent: n })));
+      const groups = [...new Set(files.map((f) => f.group))];
+      groups.forEach((group, k) => {
+        const batch = files.filter((f) => f.group === group);
+        fileList.append(el("div", { className: "group-subheader", textContent: group }), ...batch.map(fileRow));
+        if (batch.length < 2) return;
+        const all = el("button", { type: "button", className: `btn${k === groups.length - 1 ? " btn-accent" : ""}`, textContent: `Download ${group.toLowerCase()} (${batch.length})` });
+        // Staggered: browsers coalesce or block clicks in the same tick.
+        all.addEventListener("click", () => batch.forEach((f, i) => setTimeout(() => f.run(), i * 200)));
+        fileList.append(all);
+      });
+      fileNote.textContent = note;
+      fileNote.hidden = !note;
       paintCaptions();
     },
 
@@ -1239,6 +1241,7 @@ function buildProjectFile() {
     type: "button",
     className: "btn",
     id: "btn-open",
+    title: "Open a project file, or drop one anywhere on the page",
     textContent: "Open",
     hidden: true,
   });

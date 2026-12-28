@@ -91,7 +91,8 @@ node scripts/shapemaker.mjs settings --process=cut      # every setting and its 
 node scripts/build-examples.mjs                         # docs/examples → test/out/examples/index.html
 ```
 
-`plan` writes nothing and takes `--json`. `build` also writes `manifest.json`.
+`plan` writes nothing and takes `--json`. `build` writes the files the Files tab
+lists, the project and the instructions among them, and `manifest.json`.
 Exit codes: 0 done, 1 the design doesn't build, 2 usage.
 
 ### Production and the sheet engine

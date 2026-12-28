@@ -200,7 +200,7 @@ test. `src/panel-model.js` draws the tabs.
 | **Shape** | Start, Size, Dual, Truncate, Spike, Subdivide, Jitter. |
 | **Openings** | Faces, Outline, Border, Fillet. |
 | **Build** | The Build switch, then that process's rows only. |
-| **Files** | The file list, Download all, the geometry detail, Save, Open, Share. |
+| **Files** | The file list in its groups, each with its download, the geometry detail, Save, Open, Share. |
 
 | # | Decision | Status |
 |---|---|---|
@@ -230,8 +230,12 @@ test. `src/panel-model.js` draws the tabs.
 |---|---|---|
 | 18 | One list of files, in the Files tab, in every process, replacing Export STL, Export SVG and the Export dialog. The Export button beside the status opens that tab. Print goes through `listArtifacts()` too. | Locked, built |
 | 19 | Sheet files are SVG in millimetres, one per board, one colour per operation: red cut, blue valley, light blue mountain, black engrave. No DXF. | Locked |
-| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked |
-| 21 | Download all makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback. | Locked |
+| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test \| _instructions]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked |
+| 21 | A group's download makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback. | Locked |
+| 31 | Two groups: what to try first (Fit test in Cut, Score test in Fold), then Model files: SVGs, STLs, the project and the instructions together. Each has its own download and there is none for everything, so a new Fit fetches the model without the test. Built 2026-12-28. | Locked, built |
+| 32 | What to do with the files is a Markdown file among them, not text in the tab. It's left out where there's nothing to say, as in Print, and until every print file is made. Built 2026-12-28. | Locked, built |
+| 33 | The project is one of the files, for the app and the CLI. Downloading it is a Save. Built 2026-12-28. | Locked, built |
+| 34 | A project file dropped anywhere on the page opens like Open, but not under a Split preview. Built 2026-12-28. | Locked, built |
 
 ### Saving
 
