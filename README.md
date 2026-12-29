@@ -21,13 +21,15 @@ required. On first visit, a short tip walks through the loop:
    Fold, and that process's settings).
 3. **Click a face** — in Print, set which side rests on the print bed; in
    Fold, centre the first net on it.
-4. **Export** — the Files tab lists every file the design makes, with
-   Download all.
+4. **Export** — the Files tab lists every file the design makes: the fit test
+   to try first, then the model's STLs, SVGs and project file, and
+   instructions for putting it together.
 
 The Files tab also has **Share**, which copies a link to the shape, its
 openings and its print settings, and **Save** / **Open** for a
 `.shapemaker.json` project on your machine. In Cut or Fold the link has those
-settings too, and opens there; so does the page when you reload it.
+settings too, and opens there; so does the page when you reload it. Dropping
+a project file anywhere on the page opens it as well.
 
 ## Print, Cut or Fold
 
@@ -87,7 +89,7 @@ and a cut into two halves, exported as two STLs.
 | Build: Print | Hollow or solid, wall, rounding, tapered / straight / through sides, mesh quality (Draft / Normal / Fine), resting face, material / mass estimate; advanced: inner wall (even or scaled about the centre), break out |
 | Build: Cut | Sheet thickness, join (clips, ties, fingers), edges (square, or larger to sand to the angle shown), board, labels; clips: size, place (middle, or intersections: one printed connector where edges meet), and in the middle per edge and made by (laser or print); width and sprues (runners that join the parts on a plate) for printed ones, and grip (teeth on the tabs); advanced: ease corners, kerf, fit, print bed |
 | Build: Fold | Join (tape, flaps, sew, with seam allowance and holes), fold lines (score, perforate, mark), board, labels, the face the first net centres on |
-| Files | Every file the design makes, Download all, geometry detail, warnings, Save, Open, Share |
+| Files | Every file the design makes, with a download for the fit test and one for the model files; geometry detail, warnings, Save, Open, Share |
 
 **Ring balls.** Turn **Dual** on and set **Outline** to Ellipse: Dual swaps
 faces for vertices, so a triangulated sphere becomes pentagon and hexagon

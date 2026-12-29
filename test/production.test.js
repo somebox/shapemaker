@@ -441,10 +441,13 @@ describe("produce", () => {
     assert.ok(summarize(sanded).some((line) => /^sand +18° from square/.test(line)));
     assert.equal(summarize(at({})).some((line) => /^sand/.test(line)), false);
     assert.ok(exportNotes(sanded).some((n) => /^Sand the panels' edges 18°/.test(n)));
+    assert.ok(!exportNotes(sanded).some((n) => /in a box/.test(n)), "one angle, so none are engraved");
     assert.equal(settingNote(at({}), "sheetMm"), "");
     assert.equal(settingNote(produce(shape, { process: "fold" }), "edges"), "");
     const many = produce(compileShape({ base: "icosidodeca", dual: true, truncate: 25, circumdiameterMm: 260, ...closed }), { process: "cut", cut: { edges: "sanded" } });
     assert.match(settingNote(many, "edges"), /^Sand [\d.]+–[\d.]+° from square, as marked by each edge\./);
+    // A panel too narrow for an angle still needs sanding: the note must not say to leave it.
+    assert.ok(exportNotes(many).some((n) => /only a number.*takes the angle beside the same number on the other panel/.test(n)));
   });
 
   it("keeps clips for the edges fingers can't take", () => {
@@ -478,7 +481,7 @@ describe("artifacts", () => {
       return { position: { x: 300, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 }, near: 1 };
     };
     const files = pinnedArtifacts(prod, { split: { a: mesh, b: mesh, planeZ: 10 }, view });
-    assert.deepEqual(files.map((f) => f.id), ["half-a", "half-b", "drawing"]);
+    assert.deepEqual(files.map((f) => f.id), ["half-a", "half-b", "drawing", "project"]);
     assert.equal(views, 0);
     const half = files[1].atDownload();
     assert.equal(half.id, "half-b");
@@ -594,9 +597,63 @@ describe("artifacts", () => {
 
   it("lists print's shell and drawing, or the two halves of a split", async () => {
     const prod = await runJob({}, { process: "print" });
-    assert.deepEqual(listArtifacts(prod).map((f) => f.id), ["shell", "drawing"]);
+    assert.deepEqual(listArtifacts(prod).map((f) => f.id), ["shell", "drawing", "project"]);
     const fake = { a: prod.compiled.mesh, b: prod.compiled.mesh, planeZ: 40 };
-    assert.deepEqual(listArtifacts(prod, { split: fake }).map((f) => f.id), ["half-a", "half-b", "drawing"]);
+    assert.deepEqual(listArtifacts(prod, { split: fake }).map((f) => f.id), ["half-a", "half-b", "drawing", "project"]);
+  });
+
+  it("keeps what to try first apart from the model's files", async () => {
+    const groups = async (state, job) => {
+      const seen = {};
+      for (const f of listArtifacts(await runJob(state, job))) (seen[f.group] ??= []).push(f.id);
+      return seen;
+    };
+    assert.deepEqual(await groups({ base: "cube" }, { process: "cut", cut: { clipPlace: "intersections", gripMm: 0.2 } }), {
+      "Fit test": ["fit-strip", "grip-test"],
+      "Model files": ["board1", "connectors", "project", "instructions"],
+    });
+    assert.deepEqual(await groups({ base: "cube" }, { process: "fold", fold: { join: "flaps" } }), {
+      "Score test": ["fold-strip"],
+      "Model files": ["board1", "project", "instructions"],
+    });
+    assert.deepEqual(await groups({}, { process: "print" }), { "Model files": ["shell", "drawing", "project"] });
+  });
+
+  it("lists a project file that makes the same files again", async () => {
+    const prod = await runJob({ ...dodeca, spike: 0.4 }, { process: "cut", cut: { sheetMm: 2, clipPlace: "intersections", sprues: true } });
+    const files = listArtifacts(prod, { name: "Lamp" });
+    const { ok, state, project } = parseProject(files.find((f) => f.id === "project").bytes());
+    assert.equal(ok, true);
+    assert.equal(project.name, "Lamp");
+    const again = listArtifacts(await runJob(state, project.production), { name: "Lamp" });
+    assert.deepEqual(again.map((f) => f.name), files.map((f) => f.name));
+    for (const [i, f] of files.entries()) assert.deepEqual(again[i].bytes(), f.bytes(), f.name);
+  });
+
+  it("writes the instructions as Markdown, with every step, warning and file", async () => {
+    const prod = await runJob(dodeca, { process: "cut", cut: { clipPlace: "intersections", gripMm: 0.2, sprues: true } });
+    const files = listArtifacts({ ...prod, warnings: ["Mind the gap"] });
+    const text = files.find((f) => f.id === "instructions").bytes();
+    const notes = exportNotes(prod);
+    assert.ok(notes.length > 3);
+    for (const [i, n] of notes.entries()) assert.ok(text.includes(`\n${i + 1}. ${n}\n`), n);
+    assert.match(text, /^# Dodecahedron, /);
+    assert.match(text, /## Warnings\n\n- Mind the gap\n/);
+    for (const f of files.filter((x) => x.id !== "instructions")) assert.ok(text.includes(`- \`${f.name}\`: ${f.detail}`), f.name);
+    assert.doesNotMatch(text, /undefined|NaN|\[object/);
+  });
+
+  it("holds the instructions back while print files are still being made", async () => {
+    const prod = produce(compileShape(dodeca), { process: "cut", cut: { clipPlace: "intersections" } });
+    const has = (p) => listArtifacts(p).some((f) => f.id === "instructions");
+    assert.equal(has(prod), false);
+    assert.equal(has(await finishProduction(prod)), true);
+    assert.equal(has({ ...prod, connectors: { error: "no library" } }), true, "failed ones never come");
+  });
+
+  it("has no instructions where there's nothing to say", async () => {
+    const prod = await runJob(dodeca, { process: "fold", fold: { join: "tape", foldStyle: "mark" } });
+    assert.equal(listArtifacts(prod).some((f) => f.id === "instructions"), false);
   });
 
   it("is empty when nothing was made", () => {
@@ -660,13 +717,14 @@ describe("examples", () => {
 
   // CI runs this on other Node versions and another CPU. A symmetric shape ties
   // everywhere, so a sort left to rounding noise shows up here as a new hash.
-  // After an intended change to the output, update the hash.
+  // After an intended change to the output, update the hash. The project and the
+  // instructions name the app's version, so they aren't in it.
   it("make the same bytes on every machine", async () => {
     const sha = createHash("sha256");
     for (const f of [...designs].sort()) {
       const { state, project } = open(f);
       const prod = await runJob(state, project.production, { applyFixes: true });
-      for (const a of listArtifacts(prod)) {
+      for (const a of listArtifacts(prod).filter(({ id }) => id !== "project" && id !== "instructions")) {
         const data = a.bytes();
         sha.update(a.name).update(typeof data === "string" ? data : Buffer.from(data));
       }
@@ -711,7 +769,7 @@ describe("command line", () => {
     assert.equal(report.process, "cut");
     assert.equal(report.production.cut.join, "fingers");
     assert.equal(report.state.circumdiameterMm, 140);
-    assert.deepEqual(report.files.map((f) => f.file), ["cube_140mm_cut_fingers_3mm_fit-strip.svg", "cube_140mm_cut_fingers_3mm.svg"]);
+    assert.deepEqual(report.files.map((f) => f.file), ["_fit-strip.svg", ".svg", ".shapemaker.json", "_instructions.md"].map((end) => `cube_140mm_cut_fingers_3mm${end}`));
   });
 
   it("plans the pictures a build writes", () => {
@@ -729,7 +787,7 @@ describe("command line", () => {
     const design = "docs/examples/fold-dodecahedron-felt-seams.shapemaker.json";
     execFileSync(process.execPath, ["scripts/shapemaker.mjs", "build", design, `--out=${out}`], { cwd: root, encoding: "utf8" });
     const { state, project } = parseProject(readFileSync(join(root, design), "utf8"));
-    const files = listArtifacts(await runJob(state, project.production));
+    const files = listArtifacts(await runJob(state, project.production), { name: project.name });
     assert.ok(files.length);
     for (const f of files) assert.equal(readFileSync(join(out, f.name), "utf8"), f.bytes());
     assert.deepEqual(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")).files.map((f) => f.file), files.map((f) => f.name));

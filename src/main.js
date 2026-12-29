@@ -9,6 +9,7 @@ import { createViewer } from "./viewer.js";
 import { produce, pinnedArtifacts } from "./production/index.js";
 import { createPanel, normalizePatch } from "./ui.js";
 import { serializeProjectV1, parseProject } from "./project-format.js";
+import { acceptDrops } from "./drop.js";
 import { normalizeState, statesEqual } from "./schema.js";
 import { encodeHash, decodeHash, withJob } from "./hashcodec.js";
 import { nextHistoryAction } from "./history.js";
@@ -217,17 +218,7 @@ ui = createPanel(panelEl, {
   },
   onSave() {
     if (!canSaveProject({ draftValid, last })) return;
-    const text = serializeProjectV1({
-      name: projectName,
-      state: last.state,
-      production: sheetMode ? sheetMode.savedJob() : openedProduction,
-    });
-    downloadText(text, `${safeName(projectName)}.shapemaker.json`);
-    cleanState = normalizeState(last.state);
-    cleanJob = sheetMode?.savedJob() ?? null;
-    cleanName = projectName;
-    refreshHistoryPayload();
-    updateProjectStatus();
+    saveProject(last.state, jobToSave(), `${safeName(projectName)}.shapemaker.json`);
   },
   onOpen() {
     if (splitActive) return;
@@ -294,13 +285,29 @@ function viewCamera() {
   };
 }
 
+function jobToSave() {
+  return sheetMode ? sheetMode.savedJob() : openedProduction;
+}
+
+/** Download the project. What's in the file is what counts as saved. */
+function saveProject(state, job, filename) {
+  downloadText(serializeProjectV1({ name: projectName, state, production: job }), filename);
+  cleanState = normalizeState(state);
+  cleanJob = sheetMode ? job : null;
+  cleanName = projectName;
+  refreshHistoryPayload();
+  updateProjectStatus();
+}
+
 /** Print's files, fixed to the model and cut on screen. */
 function printFiles() {
   if (!draftValid || !last?.metrics) return [];
+  const { state } = last, job = jobToSave();
   const prod = produce(last, { process: "print" });
   return pinnedArtifacts(prod, { split: splitActive ? splitData : null, view: viewCamera }).map((f) => ({
     ...f,
     run() {
+      if (f.id === "project") return saveProject(state, job, f.name);
       const file = f.atDownload();
       downloadBlob(file.bytes(), file.name, file.mime);
     },
@@ -371,28 +378,42 @@ fetch(new URL("../presets.json", import.meta.url))
   })
   .catch((err) => console.warn("presets:", err));
 
-fileInput.addEventListener("change", async () => {
+fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
-  if (!file) return;
+  if (file) openFile(file);
+});
+acceptDrops(window, document.getElementById("drop-cover"), {
+  canOpen: () => !splitActive,
+  onFile: openFile,
+  onOther: () => rejectFile("Drop a .shapemaker.json project file to open it"),
+});
+
+/** @param {File} file */
+async function openFile(file) {
+  let text;
   try {
-    openProjectText(await file.text());
+    text = await file.text();
   } catch (err) {
     console.warn("open project:", err);
-    ui.setResult(
-      {
-        validation: {
-          ok: false,
-          errors: [{ key: "project", message: "Could not read that file" }],
-          warnings: [],
-        },
-        state: draft,
-        metrics: null,
-      },
-      { limits: null, invalid: true },
-    );
-    updateProjectStatus();
+    rejectFile("Could not read that file");
+    return;
   }
-});
+  openProjectText(text);
+}
+
+/** Say why a file didn't open. The design on screen stays. */
+function rejectFile(message) {
+  if (!last) ui.setEmptyNote({ errors: [{ key: "project", message }] });
+  ui.setResult(
+    {
+      validation: { ok: false, errors: [{ key: "project", message }], warnings: [] },
+      state: draft,
+      metrics: null,
+    },
+    { limits: null, invalid: true },
+  );
+  updateProjectStatus();
+}
 
 /**
  * Start strip (built-in point packs + named presets) — full recipe hard reset.
@@ -450,20 +471,7 @@ function openParsed(parsed) {
       decision === "reject-parse"
         ? parsed.error
         : check.validation.errors[0]?.message || "Project failed to compile";
-    if (!last) ui.setEmptyNote({ errors: [{ key: "project", message }] });
-    ui.setResult(
-      {
-        validation: {
-          ok: false,
-          errors: [{ key: "project", message }],
-          warnings: [],
-        },
-        state: draft,
-        metrics: null,
-      },
-      { limits: null, invalid: true },
-    );
-    updateProjectStatus();
+    rejectFile(message);
     return;
   }
 
@@ -1084,6 +1092,7 @@ function fallbackCopy(url) {
     ui,
     getLast: () => last,
     download: downloadBlob,
+    saveProject,
     printFiles,
     // Print builds the shell and Cut and Fold the shape alone: a switch rebuilds.
     // Even after a failed build: the other process may build this draft, and

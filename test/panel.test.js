@@ -445,16 +445,41 @@ describe("Files tab", () => {
     assert.equal(ran, 1);
   });
 
-  it("staggers Download all, so browsers keep every file", async (t) => {
+  it("staggers a group's downloads, so browsers keep every file", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const ran = [];
     const { panelEl, ui } = mount();
     ui.setFiles({ files: [file("a", () => ran.push("a")), file("b", () => ran.push("b"))] });
-    panelEl.querySelector("section[data-tab=\"files\"] .btn-accent").click();
+    tabBody(panelEl, "files").querySelector(".btn-accent").click();
     t.mock.timers.tick(0);
     assert.deepEqual(ran, ["a"]);
     t.mock.timers.tick(200);
     assert.deepEqual(ran, ["a", "b"]);
+  });
+
+  it("downloads the fit test apart from the model, and offers no batch of one", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ran = [];
+    const { panelEl, ui } = mount();
+    const add = (group, name) => ({ group, name, detail: "d", run: () => ran.push(name) });
+    const batches = () => tabBody(panelEl, "files").querySelector(".file-list").children.filter((c) => c.tagName === "BUTTON");
+    ui.setFiles({ files: [add("Fit test", "strip"), add("Fit test", "grip"), add("Model files", "board"), add("Model files", "plate"), add("Model files", "json")] });
+    assert.deepEqual(batches().map((b) => b.textContent), ["Download fit test (2)", "Download model files (3)"]);
+    assert.deepEqual(batches().map((b) => b.classList.contains("btn-accent")), [false, true]);
+    batches()[1].click();
+    t.mock.timers.tick(1000);
+    assert.deepEqual(ran, ["board", "plate", "json"]);
+    ui.setFiles({ files: [add("Fit test", "strip"), add("Model files", "board"), add("Model files", "json")] });
+    assert.deepEqual(batches().map((b) => b.textContent), ["Download model files (2)"]);
+  });
+
+  it("shows a note only while there is one", () => {
+    const { panelEl, ui } = mount();
+    ui.setFiles({ files: [file("a")], note: "Making the connectors…" });
+    const note = tabBody(panelEl, "files").querySelectorAll(".hint").find((n) => /Making/.test(n.textContent));
+    assert.equal(note.hidden, false);
+    ui.setFiles({ files: [file("a")] });
+    assert.equal(note.hidden, true);
   });
 
   it("captions the count, and says why it's empty", () => {

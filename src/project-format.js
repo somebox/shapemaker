@@ -42,6 +42,7 @@ export function parseProject(text) {
   if (!raw || typeof raw !== "object") {
     return { ok: false, error: "Project root must be an object" };
   }
+  if (raw.format == null) return { ok: false, error: "Not a Shapemaker project file" };
   if (raw.format !== FORMAT_ID) {
     return { ok: false, error: `Unknown format "${raw.format}"` };
   }

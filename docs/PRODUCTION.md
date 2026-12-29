@@ -180,7 +180,7 @@ what's left.
 | 6 | Place offers **Middle** (loose clips) and **Intersections** (one printed connector at each vertex, a tab for every panel there). A connector prints on the flat side that faces the middle of the shape, so it needs no supports unless its tabs are thin and lean far over, which Cut warns about, and its letter goes there. There is no Weld setting. Middle is the default until a connector has been printed and tried. Changed 2026-12-26 from Corners with Weld off. Since 2026-12-27 a tab follows its panel's corner instead of being a rectangle, so the opening can come closer; wide corners get narrower or plain tabs where that holds more edges. The new shape hasn't been cut or printed. | Locked, built |
 | 6a | **Grip** puts teeth on clip tabs, named by the sheet they suit (Off, MDF, Ply, Card) but only a tooth height underneath, so there is still no material library (9). Off until tried: the heights are guesses, and the grip test is how to choose. For connectors the test's handles carry the design's commonest tab, standing as it prints on a connector. | Built |
 | 6b | **Sprues** join the printed parts on a plate; posts under steep tabs are part of them. Off until a plate has been printed. They only add to a plate: every part is the same with and without them. Runners go by the plate's rows since 2026-12-28, one in every gap and a tie at both ends of each row, instead of wherever two parts are closest. So a clip at the end of a row has one hold, where some had two. So a tab leaning over 50° is still cut back below, and its post holds the end; left whole on posts alone, the slicer still asked for supports. Added 2026-12-27. | Built |
-| 6c | **Edges** is Square or Sanded. Sanded adds sheet thickness × tan(half of what the dihedral lacks of 180°) to each side, to be taken off the inside, so the inside face and every joint stay where they were. Angles are given from square, as a sander's table is set. Past 45° an edge stays square. Added 2026-12-27. | Built |
+| 6c | **Edges** is Square or Sanded. Sanded adds sheet thickness × tan(half of what the dihedral lacks of 180°) to each side, to be taken off the inside, so the inside face and every joint stay where they were. Angles are given from square, as a sander's table is set. Past 45° an edge stays square. Where angles differ they are engraved, and every edge number then sits in a box with its angle outside (2026-12-28). Added 2026-12-27. | Built |
 | 6d | **Ease corners** is on by default, at 0.5 mm. Slots for laser-cut clips stay square: the clips' tabs are, and there's no room beside them for a radius. Added 2026-12-27. | Built |
 | 7 | Fold joins: Tape, Flaps, Sew. Sew has Allowance and Holes. | Locked |
 | 8 | One openings rule everywhere: a joint's footprint closes the whole face, never part of it, and the status line offers the Border that opens it. | Locked |
@@ -200,7 +200,7 @@ test. `src/panel-model.js` draws the tabs.
 | **Shape** | Start, Size, Dual, Truncate, Spike, Subdivide, Jitter. |
 | **Openings** | Faces, Outline, Border, Fillet. |
 | **Build** | The Build switch, then that process's rows only. |
-| **Files** | The file list, Download all, the geometry detail, Save, Open, Share. |
+| **Files** | The file list in its groups, each with its download, the geometry detail, Save, Open, Share. |
 
 | # | Decision | Status |
 |---|---|---|
@@ -230,8 +230,12 @@ test. `src/panel-model.js` draws the tabs.
 |---|---|---|
 | 18 | One list of files, in the Files tab, in every process, replacing Export STL, Export SVG and the Export dialog. The Export button beside the status opens that tab. Print goes through `listArtifacts()` too. | Locked, built |
 | 19 | Sheet files are SVG in millimetres, one per board, one colour per operation: red cut, blue valley, light blue mountain, black engrave. No DXF. | Locked |
-| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked |
-| 21 | Download all makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback. | Locked |
+| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test \| _instructions]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked |
+| 21 | A group's download makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback. | Locked |
+| 31 | Two groups: what to try first (Fit test in Cut, Score test in Fold), then Model files: SVGs, STLs, the project and the instructions together. Each has its own download and there is none for everything, so a new Fit fetches the model without the test. Built 2026-12-28. | Locked, built |
+| 32 | What to do with the files is a Markdown file among them, not text in the tab. It's left out where there's nothing to say, as in Print, and until every print file is made. Built 2026-12-28. | Locked, built |
+| 33 | The project is one of the files, for the app and the CLI. Downloading it is a Save. Built 2026-12-28. | Locked, built |
+| 34 | A project file dropped anywhere on the page opens like Open, but not under a Split preview. Built 2026-12-28. | Locked, built |
 
 ### Saving
 
@@ -299,5 +303,17 @@ Not in the first release:
 - Gores for globes; their nets are spidery, and their last 3 edges still
   fall back to whip stitches.
 - A printed assembly sheet: which part goes where.
+- **Shape numbers instead of edge numbers where panels are identical**, so any
+  copy goes in any of its places and nobody hunts for the other 47. Asked for
+  2026-12-29, after a rhombicosidodecahedron: 120 edge numbers for 62 panels of
+  three shapes. To settle:
+  - What an edge says when a panel fits only some ways round. The squares there
+    have two edges for triangles and two for pentagons, 0.4 mm apart in size.
+    The number of the shape that goes against that edge would tell them apart.
+  - What counts as identical: outline, slots, sanding and neighbours, turned but
+    not flipped, within a tolerance. Those squares differ by up to 0.19 mm in how
+    their corners are eased, and by nothing else that matters.
+  - When to keep edge numbers: most panels differ, or the shape numbers would
+    allow a wrong assembly.
 - Section through the assembled plates.
 - Material presets, if a real workflow asks for them.

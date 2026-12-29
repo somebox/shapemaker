@@ -14,7 +14,7 @@
  */
 
 import {
-  produce, finishProduction, assemblyOf, listArtifacts, exportNotes, summarize, headline, normalizeJob, mergeJob, serializeJob,
+  produce, finishProduction, assemblyOf, listArtifacts, summarize, headline, normalizeJob, mergeJob, serializeJob,
   settingsOf, settingApplies, settingNote, boardOf, printsClips, usesConnectors, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
@@ -70,13 +70,14 @@ function saveSettings(s) {
  *   ui: ReturnType<import("./ui.js").createPanel>,
  *   getLast: () => any,
  *   download: (data: BlobPart, filename: string, mime: string) => void,
+ *   saveProject: (state: object, job: object | null, filename: string) => void,
  *   printFiles: () => object[],
  *   onProcessChange: () => void,
  *   onJobChange: () => void,
  *   isDraftValid: () => boolean,
  * }} app
  */
-export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onProcessChange, onJobChange, isDraftValid }) {
+export function mountSheetMode({ viewer, ui, getLast, download, saveProject, printFiles, onProcessChange, onJobChange, isDraftValid }) {
   const S = loadSettings();
   /** The latest production; null in Print. @type {any} */
   let prod = null;
@@ -336,10 +337,12 @@ export function mountSheetMode({ viewer, ui, getLast, download, printFiles, onPr
       ui.setFiles({ files: printFiles() });
       return;
     }
-    const files = prod?.ok ? listArtifacts(prod).map((f) => ({ ...f, run: () => download(f.bytes(), f.name, f.mime) })) : [];
-    const notes = prod?.ok ? exportNotes(prod) : [];
-    if (prod?.connectors?.pending) notes.unshift(`Making the ${prod.sheet.connectorKinds.length ? "connectors" : "sprues"}… the print files follow in a moment.`);
-    ui.setFiles({ intro: fileIntro(), files, notes });
+    const { state } = prod ?? {}, job = serializeJob(S.job);
+    const files = prod?.ok
+      ? listArtifacts(prod).map((f) => ({ ...f, run: () => (f.id === "project" ? saveProject(state, job, f.name) : download(f.bytes(), f.name, f.mime)) }))
+      : [];
+    const note = prod?.connectors?.pending ? `Making the ${prod.sheet.connectorKinds.length ? "connectors" : "sprues"}… the print files and instructions follow in a moment.` : "";
+    ui.setFiles({ intro: fileIntro(), files, note });
   }
 
   // ── Controls in the app's markup ──

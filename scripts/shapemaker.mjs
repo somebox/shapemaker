@@ -97,7 +97,7 @@ if (splitFlag !== undefined && prod.process === "print" && !split) {
   process.exit(1);
 }
 
-const files = listArtifacts(prod, { split });
+const files = listArtifacts(prod, { split, name });
 let pics = [];
 if (pictures !== undefined && prod.sheet) {
   const { sheetPictures } = await import("./lib/sheet-pictures.mjs");

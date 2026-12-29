@@ -7,6 +7,38 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.19.0] — Unreleased
+
+### Added
+
+- **Drop a project file on the page to open it**, anywhere, as Open does. It
+  is off during a Split preview. Other files are turned away with a
+  message, and the browser no longer leaves the app to show them.
+- The Files tab lists the design's own `.shapemaker.json` beside the STLs and
+  SVGs it goes with, in Print, Cut and Fold. Downloading it counts as Save.
+  The command line's `build` writes it too.
+
+### Changed
+
+- **The instructions are a file.** What to cut first, how to try the grip, sand
+  the edges and put it together filled the Files tab under the list. It's now
+  `…_instructions.md`, with the warnings and what each file is, and `build`
+  writes it as well. Print has none, as there was nothing to say.
+- **The fit test is apart from the model.** Files has two groups: Fit test (the
+  fit strip and the grip test; Score test in Fold) and Model files, each with a
+  button that downloads that group alone. They replace Download all, which
+  fetched the test again with every change. `manifest.json` names the same
+  groups, where it said Laser cut, 3D print and Drawing.
+- **Cut: edge numbers are boxed where sanding angles are engraved too**, so
+  "62 16°" can't be read as one. The angle stands outside the box, and connector
+  letters keep clear of it. A panel too narrow for the box has the plain number.
+  Shapes with one angle, or square edges, are engraved as before.
+
+### Fixed
+
+- The sanding instructions said to leave edges without an angle. Where a panel
+  has no room for it, the angle is only on the neighbour, and both need sanding.
+
 ## [0.18.0] — Unreleased
 
 ### Added
