@@ -303,5 +303,17 @@ Not in the first release:
 - Gores for globes; their nets are spidery, and their last 3 edges still
   fall back to whip stitches.
 - A printed assembly sheet: which part goes where.
+- **Shape numbers instead of edge numbers where panels are identical**, so any
+  copy goes in any of its places and nobody hunts for the other 47. Asked for
+  2026-12-29, after a rhombicosidodecahedron: 120 edge numbers for 62 panels of
+  three shapes. To settle:
+  - What an edge says when a panel fits only some ways round. The squares there
+    have two edges for triangles and two for pentagons, 0.4 mm apart in size.
+    The number of the shape that goes against that edge would tell them apart.
+  - What counts as identical: outline, slots, sanding and neighbours, turned but
+    not flipped, within a tolerance. Those squares differ by up to 0.19 mm in how
+    their corners are eased, and by nothing else that matters.
+  - When to keep edge numbers: most panels differ, or the shape numbers would
+    allow a wrong assembly.
 - Section through the assembled plates.
 - Material presets, if a real workflow asks for them.
