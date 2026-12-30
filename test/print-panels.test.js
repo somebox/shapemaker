@@ -1,0 +1,230 @@
+/**
+ * Panels: 3D-printed faces and their connectors. The parts are put together
+ * as the app shows them and measured there, with the mesh library's own
+ * volumes.
+ */
+import { before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import initManifold from "../vendor/manifold/manifold.js";
+import { compileShape } from "../src/compile.js";
+import { fromFaceFrame } from "../src/faceframe.js";
+import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, normalizeJob, produce, runJob, serializeJob, sheetViews, shapeOnly, summarize } from "../src/production/index.js";
+import { PRINT_BEDS } from "../src/sheet/printclips.js";
+import { slotDepth } from "../src/sheet/printpanels.js";
+
+let M;
+before(async () => { M = await initManifold(); M.setup(); });
+
+const plan = (state = {}, panels = {}) => produce(compileShape(state), { process: "panels", panels });
+const make = (state, panels) => finishProduction(plan(state, panels));
+
+/** Triangles as a solid, its corners matched up. */
+function solidOf(tris) {
+  const at = new Map(), pos = [], idx = [];
+  for (const tri of tris) for (const p of tri) {
+    const key = p.map((x) => Math.round(x * 1e5)).join();
+    if (!at.has(key)) { at.set(key, pos.length / 3); pos.push(...p); }
+    idx.push(at.get(key));
+  }
+  const kept = [];
+  for (let i = 0; i < idx.length; i += 3) if (new Set(idx.slice(i, i + 3)).size === 3) kept.push(...idx.slice(i, i + 3));
+  return new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: Float32Array.from(pos), triVerts: Uint32Array.from(kept) }));
+}
+const localTris = ({ positions: P, indices: I }) => Array.from({ length: I.length / 3 }, (_, i) => [0, 1, 2].map((k) => { const q = 3 * I[3 * i + k]; return [P[q], P[q + 1], P[q + 2]]; }));
+
+/** Pairs of parts that run into each other in the finished model, with how many mm³ they share. */
+function clashes(prod, least = 0.02) {
+  const parts = assemblyOf(prod).solids.map((s) => ({ name: s.tag === "ppanel" ? `panel ${s.panel}` : `connector ${s.vertex ?? s.joint}`, m: solidOf(s.tris) }));
+  const box = parts.map(({ m }) => m.boundingBox()), out = [];
+  const apart = (a, b) => [0, 1, 2].some((k) => a.max[k] < b.min[k] || b.max[k] < a.min[k]);
+  for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+    if (apart(box[i], box[j])) continue;
+    const both = parts[i].m.intersect(parts[j].m), mm3 = both.volume();
+    both.delete();
+    if (mm3 > least) out.push(`${parts[i].name} and ${parts[j].name}: ${mm3.toFixed(2)} mm³`);
+  }
+  for (const { m } of parts) m.delete();
+  return out;
+}
+
+const SHAPES = [
+  ["icosidodecahedron", {}, {}],
+  ["tetrahedron, tabs right through", { base: "tetrahedron" }, { tabs: "through" }],
+  ["cube, thick", { base: "cube" }, { sheetMm: 6 }],
+  ["rhombicosidodecahedron", { base: "rhombicosidodeca", circumdiameterMm: 150 }, { sheetMm: 2.5 }],
+  ["random", { base: "random", circumdiameterMm: 200 }, {}],
+];
+
+describe("printed panels", () => {
+  for (const [name, state, opts] of SHAPES) {
+    describe(name, () => {
+      let prod;
+      before(async () => { prod = await make(state, opts); });
+
+      it("are closed solids, flat on the bed, that need no supports", () => {
+        const panels = prod.sheet.parts.filter((p) => p.kind === "panel");
+        assert.equal(panels.length, prod.sheet.stats.panels);
+        for (const { name: part, mesh, body } of panels) {
+          const m = solidOf(localTris(mesh)), { min, max } = m.boundingBox();
+          assert.equal(m.status(), "NoError", part);
+          assert.ok(m.volume() > 0 && Math.abs(min[2]) < 1e-6 && Math.abs(max[2] - body.t) < 1e-6, part);
+          m.delete();
+          // Only the rim by the bed faces down, at 45° but for slivers at its sharp corners.
+          let slivers = 0;
+          for (const [a, b, c] of localTris(mesh)) {
+            const u = b.map((x, i) => x - a[i]), w = c.map((x, i) => x - a[i]);
+            const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n);
+            const top = Math.max(a[2], b[2], c[2]);
+            if (l < 1e-6 || top < 1e-6 || n[2] > -1e-3 * l) continue;
+            assert.ok(top < 0.4 + 1e-6, `${part} hangs over at ${top} mm`);
+            if (-n[2] / l > Math.SQRT1_2 + 0.02) slivers += l / 2;
+          }
+          assert.ok(slivers < 0.5, `${part}: ${slivers.toFixed(2)} mm² steeper than 45°`);
+        }
+      });
+
+      it("go together without running into each other or their connectors", () => {
+        assert.deepEqual(clashes(prod), []);
+      });
+
+      it("close their seams on the outside", () => {
+        const { panels } = prod.sheet.extracted, t = prod.job.panels.sheetMm;
+        const corners = prod.sheet.parts.filter((p) => p.kind === "panel").map((p) => {
+          const f = panels[p.panel].frame;
+          return p.body.outer.map(([x, y]) => fromFaceFrame(f, -x, y).map((q, i) => q + f.normal[i] * t));
+        });
+        // How far a point is from the nearest outside edge of a panel.
+        const toEdge = (q, ring) => Math.min(...ring.map((a, i) => {
+          const b = ring[(i + 1) % ring.length], d = b.map((x, k) => x - a[k]), s = q.map((x, k) => x - a[k]);
+          const f = Math.min(1, Math.max(0, (d[0] * s[0] + d[1] * s[1] + d[2] * s[2]) / (d[0] ** 2 + d[1] ** 2 + d[2] ** 2)));
+          return Math.hypot(...s.map((x, k) => x - d[k] * f));
+        }));
+        for (const j of prod.sheet.extracted.joints) {
+          // The side of A nearest B, halfway along.
+          const ring = corners[j.a], mids = ring.map((a, i) => a.map((x, k) => (x + ring[(i + 1) % ring.length][k]) / 2));
+          const gap = Math.min(...mids.map((q) => toEdge(q, corners[j.b])));
+          assert.ok(gap < 0.35, `edge ${j.id} is ${gap.toFixed(2)} mm open`);
+        }
+      });
+    });
+  }
+
+  it("hide the tabs behind a millimetre, or let them through", async () => {
+    for (const t of [2.5, 3, 6]) {
+      const { deep, long } = slotDepth(t, true);
+      assert.ok(t - deep >= 1 - 1e-9 && long < deep && long >= 1.2, `${t} mm: ${deep} deep, ${long} long`);
+    }
+    for (const [tabs, open] of [["hidden", 0], ["through", 3]]) {
+      const { sheet } = await make({ base: "cube" }, { tabs });
+      const { mesh, body } = sheet.parts.find((p) => p.kind === "panel"), m = solidOf(localTris(mesh));
+      // Low in the panel, above its rim: its opening, and the slots if they come that far.
+      const cut = m.slice(0.7), holes = cut.toPolygons().length - 1 - body.openings.length;
+      assert.equal(holes, open === 0 ? 0 : body.pockets.length, tabs);
+      cut.delete(); m.delete();
+    }
+  });
+
+  it("keep their openings: joints don't grow with the panels", () => {
+    for (const sheetMm of [2.5, 3, 4]) assert.equal(plan({}, { sheetMm }).sheet.stats.filledPanels, 0, `${sheetMm} mm`);
+  });
+
+  it("are numbered only where it matters which goes where", () => {
+    const strokes = (prod) => prod.sheet.parts.filter((p) => p.kind === "panel").reduce((n, p) => n + p.body.strokes.length, 0);
+    const same = plan(), other = plan({ base: "random", circumdiameterMm: 200 });
+    assert.ok(same.sheet.stats.alike && strokes(same) === 0);
+    assert.ok(!other.sheet.stats.alike && strokes(other) > 0);
+    assert.equal(strokes(plan({ base: "random", circumdiameterMm: 200 }, { labels: false })), 0);
+    // Rhombi have sharp corners and blunt ones, so a panel could go in turned.
+    assert.ok(!plan({ base: "rhombictriaconta", circumdiameterMm: 150 }).sheet.stats.alike);
+  });
+
+  it("come with a fit tile and a corner of the design", async () => {
+    const { sheet } = await make();
+    const [tile, corner] = sheet.tests;
+    assert.deepEqual(sheet.tests.map((x) => x.id), ["fit-tile", "corner-test"]);
+    assert.deepEqual(tile.items.map((i) => i.part.kind), ["tile", "gauge", "gauge"]);
+    assert.equal(tile.items[0].part.body.pockets.length, 10);
+    // Each step of Fit makes the slot a tenth wider all round.
+    const wide = tile.items[0].part.body.pockets.filter((_, i) => i % 2 === 0).map((p) => Math.max(...p.map((q) => q[0])) - Math.min(...p.map((q) => q[0])));
+    wide.slice(1).forEach((w, i) => assert.ok(Math.abs(w - wide[i] - 0.1) < 0.02, wide.join()));
+    // One connector and a trimmed panel for each of its tabs.
+    assert.deepEqual(corner.items.map((i) => i.part.kind).sort(), ["connector", "corner", "corner", "corner", "corner"]);
+    for (const { part } of corner.items) {
+      const m = solidOf(localTris(part.mesh));
+      assert.ok(m.volume() > 0);
+      m.delete();
+      if (part.kind === "corner") assert.equal(part.body.pockets.length, 1);
+    }
+  });
+});
+
+describe("the Panels process", () => {
+  it("builds from the shape alone, on plates and no boards", () => {
+    assert.ok(shapeOnly("panels") && !shapeOnly("print") && !shapeOnly("nonsense"));
+    const prod = plan();
+    assert.ok(prod.ok && prod.connectors.pending);
+    assert.deepEqual(prod.warnings, []);
+    assert.equal(prod.sheet.boards.length, 0);
+    assert.equal(headline(prod), "32 panels · 30 connectors · 3 plates");
+    assert.match(summarize(prod)[0], /3 mm thick/);
+  });
+
+  it("puts each shape of face on plates of its own, or all together", () => {
+    const labels = (plates, state) => sheetViews(plan(state, { plates })).filter((v) => v.kind === "plate").map((v) => v.label);
+    assert.deepEqual(labels("shape"), ["Triangles", "Pentagons", "Connectors"]);
+    assert.deepEqual(labels("together", { circumdiameterMm: 80 }), ["Faces", "Connectors"]);
+    const { sheet } = plan({ circumdiameterMm: 80 }, { plates: "together" });
+    assert.equal(sheet.plates[0].items.length, 32);
+  });
+
+  it("lists the tests first, and gives every file bytes", async () => {
+    const prod = await make({ base: "cube" });
+    const files = listArtifacts(prod), stem = "cube_100mm_panels_3mm";
+    assert.deepEqual(files.map((f) => f.name), ["_fit-tile.stl", "_corner-test.stl", "_quads.stl", "_connectors.stl", ".shapemaker.json", "_instructions.md"].map((end) => stem + end));
+    assert.deepEqual(files.map((f) => f.group).slice(0, 3), ["Fit test", "Fit test", "Model files"]);
+    for (const f of files) assert.ok((f.bytes().byteLength ?? f.bytes().length) > 100, f.name);
+    // Nothing about lasers, boards or sanding in what it says.
+    const text = [...files.map((f) => f.detail), files.at(-1).bytes(), ...summarize(prod)].join("\n");
+    assert.doesNotMatch(text, /laser|kerf|\bcut\b|sand|engrav|plywood/i);
+  });
+
+  it("says where loose clips go, and which edges to glue", async () => {
+    const steps = async (state) => new TextDecoder().decode(await new Blob([listArtifacts(await make(state)).at(-1).bytes()]).arrayBuffer());
+    assert.match(await steps({ base: "random", circumdiameterMm: 200 }), /A loose clip goes on the same way.* A: edge \d+; B: edge \d+\./);
+    assert.match(await steps({ base: "globe", circumdiameterMm: 200 }), /\d+ edges have nothing to join them/);
+    assert.doesNotMatch(await steps({}), /loose clip|nothing to join/);
+  });
+
+  it("offers no plates until they're made solid", () => {
+    assert.deepEqual(listArtifacts(plan()).map((f) => f.name.split("3mm")[1]), [".shapemaker.json"]);
+  });
+
+  it("speaks of printing in its warnings, and says when a face is too big for the bed", () => {
+    const big = plan({ base: "cube", circumdiameterMm: 270 }, { printBed: "bambu-a1-mini" });
+    assert.deepEqual(big.warnings, []);
+    const huge = plan({ base: "tetrahedron", circumdiameterMm: 300 }, { printBed: "bambu-a1-mini" });
+    assert.ok(huge.warnings.some((w) => /faces are larger than the print bed/.test(w)), huge.warnings.join());
+    const small = plan({ base: "globe", circumdiameterMm: 200 });
+    assert.ok(small.warnings.length);
+    for (const w of [...small.warnings, ...huge.warnings]) assert.doesNotMatch(w, /sheet|laser|\bcut\b|sand/i);
+    assert.equal(PRINT_BEDS["bambu-a1-mini"].w, 180);
+  });
+
+  it("keeps its settings through a saved job", () => {
+    const job = normalizeJob({ process: "panels", panels: { sheetMm: 4, tabs: "through", clearanceMm: 0.3, printBed: "bambu-a1-mini" } });
+    assert.deepEqual(normalizeJob(serializeJob(job)), job);
+    assert.equal(job.panels.plates, "shape");
+    // Fit's steps are the slots on the tile.
+    assert.deepEqual(JOB_DEFS.panels.find((d) => d.key === "clearanceMm").options.map(([mm, text]) => [Math.round(mm * 10), text]), [[0, "0"], [1, "1"], [2, "2"], [3, "3"], [4, "4"]]);
+  });
+
+  it("gives up on parts nobody wants any more", async () => {
+    const prod = plan({ base: "rhombicosidodeca", circumdiameterMm: 200 });
+    assert.equal(await finishProduction(prod, { stale: () => true }), prod);
+  });
+
+  it("runs from start to finish in one call, as the command line does", async () => {
+    const prod = await runJob(compileShape({ base: "cube" }), { process: "panels" });
+    assert.ok(!prod.connectors.pending && prod.sheet.parts.every((p) => p.kind !== "panel" || p.mesh));
+  });
+});

@@ -1,10 +1,11 @@
 # Production: from a shape to the files that make it
 
-Status: Cut and Fold shipped in 0.17.0 (2026-12-11), behind the Print / Cut /
-Fold switch in the Build tab. This file, begun 2026-10-31 as the design for
+Status: Cut and Fold shipped in 0.17.0 (2026-12-11), behind the Build switch in
+the Build tab. Panels, printed faces and connectors, is built in 0.20.0 and
+hasn't been printed yet (35–43). This file, begun 2026-10-31 as the design for
 that release, holds the architecture, the decisions and their state, and
 what's left (§5). [SPEC.md](SPEC.md) is binding for everything else, and
-doesn't cover Cut and Fold until §1 and §4 move into it.
+doesn't cover them until §1 and §4 move into it.
 
 The research behind it is in
 [research/sheet-output.md](research/sheet-output.md). Designs that build today
@@ -24,7 +25,7 @@ A design has two halves, and each stage reads only its own:
  state ───────────┤                                          ├─ produce(shape, job)
                   └ compile(state) ─── skeleton + shell ─────┘        │
                      Print needs the shell;                  finishProduction(prod)
-                     Cut and Fold never do                            │
+                     the others never do                              │
                                                    ┌──────────────────┼───────────────┐
                                              listArtifacts()     summarize()     sheetViews()
                                                 files              words          pictures
@@ -175,7 +176,7 @@ isn't yet. §5 says what else is left.
 
 | # | Decision | Status |
 |---|---|---|
-| 1 | Three processes on one **Build** switch, at the top of the Build tab: Print, Cut, Fold. Print is the default, so every existing link and project opens as it does now. | Locked, built |
+| 1 | Three processes on one **Build** switch, at the top of the Build tab: Print, Cut, Fold. Print is the default, so every existing link and project opens as it does now. Four since 0.20.0, with Panels (35). | Locked, built |
 | 2 | Every shape works in every process. Shape and Openings don't change with the process, except how Cut divides an opening (8a). | Locked, built |
 | 3 | Cut joins: Clips, Ties, Fingers. One choice per design; edges it can't serve fall back and the status line counts them. | Locked, built |
 | 4 | Clip options stay, collapsed: Size (Auto, S, M, L), Per edge, Place. | Locked, built |
@@ -243,23 +244,26 @@ test. `src/panel-model.js` draws the tabs.
 ### Panels
 
 A fourth process, agreed 2026-12-30: the faces and the connectors are all 3D
-printed, flat, and put together by hand. It uses Cut's engine. None of it has
-been printed yet.
+printed, flat, and put together by hand. It uses Cut's engine. Built in 0.20.0
+and checked by computer: the parts are closed solids that go together without
+overlapping. None of it has been printed yet.
 
 | # | Decision | Status |
 |---|---|---|
-| 35 | **Panels** is a process of its own, between Print and Cut on the Build switch, which changes 1. As a choice inside Cut, about half of Cut's settings wouldn't apply, plywood and PLA would share one Sheet and Fit, and Cut's Build tab, already the longest, would grow. | Locked |
-| 36 | A panel prints with its outside face on the bed, and its edges at the angle that closes the seam. They then lean inward as they rise, so they need no supports; pockets and numbers open upward; and the outside takes the bed's finish. A small chamfer round the bed side keeps a squashed first layer from holding seams open, and leaves a fine groove along each. | Locked |
-| 37 | Joints are sized as for 2 mm sheet, whatever the panels' thickness. In Cut they grow with it, which closes 20 of the 32 faces of a 100 mm icosidodecahedron in 3 mm; at this size none closes. Thickness is 2.5 to 6 mm, 3 by default. | Locked |
-| 38 | **Tabs** is Hidden or Through. Hidden, the default, stops the slot 1 mm short of the outside; the tabs can't then be pushed out again, so it's a choice. | Locked |
-| 39 | **Plates** is By shape or Together. By shape, the default, gives triangles, pentagons and so on their own files, so each can have its own filament. Connectors always have theirs. | Locked |
-| 40 | Fit has its own scale here, 0 to 0.4 mm in tenths, read off a printed fit tile. The default, 0.2, is a guess until one has been printed. | Locked |
-| 41 | Two things to print first: the fit tile with its handles, and one corner of the design, a connector with the panels round it trimmed. | Locked |
-| 42 | First tried on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. | Locked |
+| 35 | **Panels** is a process of its own, between Print and Cut on the Build switch, which changes 1. As a choice inside Cut, about half of Cut's settings wouldn't apply, plywood and PLA would share one Sheet and Fit, and Cut's Build tab, already the longest, would grow. | Locked, built |
+| 36 | A panel prints with its outside face on the bed, and its edges at the angle that closes the seam. They then lean inward as they rise, so they need no supports; pockets and numbers open upward; and the outside takes the bed's finish. A small chamfer round the bed side keeps a squashed first layer from holding seams open, and leaves a fine groove along each. | Locked, built |
+| 37 | Joints are sized as for 2 mm sheet, whatever the panels' thickness. In Cut they grow with it, which closes 20 of the 32 faces of a 100 mm icosidodecahedron in 3 mm; at this size none closes. Thickness is 2.5 to 6 mm, 3 by default. | Locked, built |
+| 38 | **Tabs** is Hidden or Through. Hidden, the default, stops the slot 1 mm short of the outside; the tabs can't then be pushed out again, so it's a choice. | Locked, built |
+| 39 | **Plates** is By shape or Together. By shape, the default, gives triangles, pentagons and so on their own files, so each can have its own filament. Connectors always have theirs. | Locked, built |
+| 40 | Fit has its own scale here, 0 to 0.4 mm in tenths, read off a printed fit tile. The default, 0.2, is a guess until one has been printed. | Locked, built |
+| 41 | Two things to print first: the fit tile with its handles, and one corner of the design, a connector with the panels round it trimmed. | Locked, built |
+| 42 | To be tried first on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. | Not printed yet |
+| 43 | Numbers are left off, whatever Labels says, where any panel fits any place for its shape, as in the default design: they would only take print time. Otherwise they are recessed 0.4 mm on the inside. The instructions list which edges take which loose clip, where there is more than one kind. | Built |
 
 Left for later: a colour for each face, one 3MF for the whole job, faces split
-across two plates, tabs that snap in, seams held by glue alone, and spiked
-shapes, whose valleys leave no room for connectors in Cut either.
+across two plates, tabs that snap in, and seams held by glue alone. Spiked
+shapes were to wait too, but five tried on the computer go together without
+overlapping, so they aren't kept out.
 
 ### Saving
 
@@ -313,8 +317,10 @@ Written to move into the spec:
    (`compileShapeView()`) in both, job edits mark the project modified, and a
    Fold click or step moves the net's centre (the job's `rootFace`) and leaves
    the model as it rests. The Build rows stay in `sheet-mode.js`: they are
-   built from `JOB_DEFS` and only Cut and Fold use them, so `ui.js` keeps
+   built from `JOB_DEFS` and Print doesn't use them, so `ui.js` keeps
    Print's.
+   Panels came in 0.20.0 and works the same way. It needs its fit tile, a corner
+   test and one finished model printed (42) before the README can say more.
 4. **Give closed faces a way out: to do.** When no Border opens them, offer the
    size that does, found the same way the Border fix is.
 5. **The zip: to do** (§3, 21). Links are done (23).

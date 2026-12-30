@@ -59,8 +59,9 @@ general CAD.
 - Slicing, or scored orientation of the unsplit model (Split already
   ranks session-only print poses; click-to-rest stays a face pick).
 - Toolpaths, Gerber generation, or slicer output. Laser-cut and folded output
-  has shipped since 0.17.0, as Cut and Fold in the Build tab, but isn't
-  specified here yet: its decisions and acceptance are in
+  has shipped since 0.17.0, as Cut and Fold in the Build tab, and faces
+  printed flat are Panels in 0.20.0, but they aren't specified here yet: their
+  decisions and acceptance are in
   [`PRODUCTION.md`](PRODUCTION.md) until they move into this file.
 - Opening styles beyond polygon and ellipse, several openings per face, or
   editable operator stacks.
@@ -1253,7 +1254,7 @@ without discarding undo history. Unsupported future versions are never
 silently overwritten.
 
 URL state is the compact sharing format, while project files are the durable
-and human-readable format. In Cut and Fold the URL also carries the process
+and human-readable format. Outside Print the URL also carries the process
 and its settings, after the state. Optional local recovery may retain an unsaved
 session, but does not replace explicit project files.
 
@@ -1295,7 +1296,7 @@ src/
   solid/               the printed shell, spikes, mesh booleans
   mesh.js, orient.js, metrics.js, limits.js, split.js
   export/              STL and SVG writers
-  sheet/               laser and fold engine: panels, cut, fold, nets, layout
+  sheet/               laser, fold and printed-panel engine: panels, cut, fold, nets, layout
   production/          shape and job to files; used by app and CLI
   main.js, ui.js, controls.js, viewer.js   the app
 scripts/               shapemaker.mjs (CLI), acceptance, examples

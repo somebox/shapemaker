@@ -25,18 +25,21 @@ export { designStem };
 /** What lies on a plate, its sprue last. */
 const onPlate = (plate) => (plate.sprue ? [...plate.items, plate.sprue] : plate.items);
 /** Does this plate wait for something to be made solid: its sprue, a connector, or a handle with a connector's tab? */
-const waits = (plate) => (plate.sprue ? !plate.mesh : plate.items.some(({ part }) => (part.solids || part.kind === "connector") && !part.mesh));
+const waits = (plate) => (plate.sprue ? !plate.mesh : plate.items.some(({ part }) => (part.solids || part.body || part.kind === "connector") && !part.mesh));
 
 /** What each cut-file layer does, in words. */
 export const LAYER_NAMES = Object.freeze({ cut: "cut", mark: "engrave", valley: "valley fold", mountain: "mountain fold", score: "score" });
 
 /** The list's groups: what to try first, on scraps, then the model itself. */
-const TESTS = Object.freeze({ cut: "Fit test", fold: "Score test" });
+const TESTS = Object.freeze({ panels: "Fit test", cut: "Fit test", fold: "Score test" });
 const MODEL = "Model files";
 
 /** Thumbnail colours: a board's stock by process, then print beds. */
 export const SHEET_FILL = Object.freeze({ cut: "#d8b98c", fold: "#f3f0e8", plate: "#2b2b31" });
 export const PLATE_CLIP = "#e08040";
+/** Printed panels, by which set of plates they're on: a tint each, as they can have a filament each. */
+const PANEL_TINTS = ["#ece6d6", "#68aca4", "#8692ce", "#dab654"];
+export const panelTint = (group) => PANEL_TINTS[group % PANEL_TINTS.length];
 const CUT_STROKE = "#c0392b";
 
 /**
@@ -47,7 +50,7 @@ const CUT_STROKE = "#c0392b";
 export function sheetViews(prod) {
   if (!prod.sheet) return [];
   const boards = prod.sheet.boards.map((b, i) => ({ kind: "board", id: `board${i + 1}`, label: `Board ${i + 1}`, items: b.items, size: prod.board }));
-  const bed = prod.process === "cut" ? PRINT_BEDS[prod.job.cut.printBed] : null;
+  const bed = PRINT_BEDS[prod.job[prod.process].printBed] ?? null, allPrinted = prod.process === "panels";
   const count = new Map();
   for (const p of prod.sheet.plates) count.set(p.letter, (count.get(p.letter) ?? 0) + 1);
   const seen = new Map();
@@ -56,14 +59,15 @@ export function sheetViews(prod) {
     seen.set(plate.letter, k);
     const joined = plate.letter === CONNECTORS;
     const nth = count.get(plate.letter) > 1 ? k : "";
-    return {
-      kind: "plate", plate, id: `${joined ? CONNECTORS : `clips${plate.letter}`}${k > 1 ? `-${k}` : ""}`,
-      label: `Print ${joined ? CONNECTORS : plate.letter}${nth && `-${nth}`}`, items: onPlate(plate), size: bed,
-    };
+    const what = joined || plate.panels ? plate.letter : `clips${plate.letter}`;
+    // Where everything is printed, a tab says what's on it.
+    const label = allPrinted ? `${joined || plate.panels ? plate.letter[0].toUpperCase() + plate.letter.slice(1) : `Clips ${plate.letter}`}${nth && ` ${nth}`}` : `Print ${joined ? CONNECTORS : plate.letter}${nth && `-${nth}`}`;
+    return { kind: "plate", plate, id: `${what}${k > 1 ? `-${k}` : ""}`, label, items: onPlate(plate), size: bed };
   });
+  const tests = (prod.sheet.tests ?? []).map((plate) => ({ kind: "test", plate, id: plate.id, label: plate.label, items: plate.items, size: bed }));
   const { gripTest } = prod.sheet;
   const grip = gripTest ? [{ kind: "grip", plate: gripTest, id: "grip-test", label: "Print grip test", items: onPlate(gripTest), size: bed }] : [];
-  return [...boards, ...grip, ...plates];
+  return [...boards, ...grip, ...tests, ...plates];
 }
 
 /** A small SVG of parts on a board or bed, for the export list. */
@@ -149,6 +153,11 @@ function sheetArtifacts(prod, stem0, name0) {
       bytes: () => writeBinaryStl(plateMesh(plate, prod.sheet.dims.t), { header: name }),
     });
   }
+  return withPapers(files, prod, stem, name0);
+}
+
+/** Files, with the project and what to do with them at the end. */
+function withPapers(files, prod, stem, name0) {
   files.push(projectFile(prod, stem, name0));
   // Print files still being made would be missing from it, and follow shortly.
   if (exportNotes(prod).length && !prod.connectors?.pending) {
@@ -159,6 +168,34 @@ function sheetArtifacts(prod, stem0, name0) {
     });
   }
   return files;
+}
+
+/** What one plate of a Panels job holds, in words. */
+function plateDetail(plate, prod, bed) {
+  const n = plate.items.length, tail = `${plate.sprue ? ", on a sprue" : ""} · ${bed.label}`;
+  if (plate.panels) return `${plural(n, plate.letter.replace(/s$/, ""))}, outside down, no supports${tail}`;
+  if (plate.letter !== CONNECTORS) return `${plural(n, "clip")} ${plate.letter}, flat, ${fmt(plate.items[0].part.thick)} mm thick${tail}`;
+  const letters = [...new Set(plate.items.map((it) => it.part.name.replace(/^connector /, "")))];
+  return `${plural(n, "connector")}${letters.length > 1 && letters.length <= 6 ? ` (${letters.join(", ")})` : ""}, base down, ${prod.sheet.connectorKinds.some((k) => k.hangs) ? "supports under steep tabs" : "no supports"}${tail}`;
+}
+
+const TEST_DETAIL = Object.freeze({
+  "fit-tile": "Print this first · slots marked 0 to 4, and two tabs to try in them",
+  "corner-test": "Then this · one connector and the panels round it, trimmed",
+});
+
+function panelArtifacts(prod, stem0, name0) {
+  const m = prod.job.panels, stem = `${stem0}_panels_${fmt(m.sheetMm)}mm`, bed = PRINT_BEDS[m.printBed];
+  const files = sheetViews(prod).filter(({ plate }) => !waits(plate)).map((view) => {
+    const name = `${stem}_${view.id}`, test = view.kind === "test";
+    return {
+      id: view.id, group: test ? TESTS.panels : MODEL, name: `${name}.stl`, mime: "model/stl",
+      detail: test ? `${TEST_DETAIL[view.id]} · ${bed.label}` : plateDetail(view.plate, prod, bed),
+      thumb: () => thumbSvg(view.items, bed, SHEET_FILL.plate, view.plate.panels ? panelTint(view.plate.group) : PLATE_CLIP, true),
+      bytes: () => writeBinaryStl(plateMesh(view.plate, prod.sheet.dims.t), { header: name }),
+    };
+  });
+  return withPapers(files, prod, stem, name0);
 }
 
 function printArtifacts(prod, stem, { split, camera, name: name0 }) {
@@ -193,7 +230,8 @@ function printArtifacts(prod, stem, { split, camera, name: name0 }) {
 export function listArtifacts(prod, { split = null, camera = null, name = null } = {}) {
   if (!prod.ok) return [];
   const stem = designStem(prod.state);
-  return prod.process === "print" ? printArtifacts(prod, stem, { split, camera, name }) : sheetArtifacts(prod, stem, name);
+  if (prod.process === "print") return printArtifacts(prod, stem, { split, camera, name });
+  return (prod.process === "panels" ? panelArtifacts : sheetArtifacts)(prod, stem, name);
 }
 
 /**
@@ -207,9 +245,49 @@ export function pinnedArtifacts(prod, { split = null, view = () => null } = {}) 
   return list(null).map((f) => ({ ...f, atDownload: () => list(view()).find((x) => x.id === f.id) }));
 }
 
+const PUT_TOGETHER = "Put each connector on with the first panel that reaches it, from the inside. Once two of its panels are in place it can't go in any more. Then push every further panel straight onto its tabs.";
+
+/** How to take printed parts off their sprues, if they're on any. */
+function sprueNotes({ sheet: { plates } }, what) {
+  if (!plates.some((p) => p.sprue)) return [];
+  const posts = plates.some((p) => p.sprue?.posts);
+  return [`Leave the ${what} on their sprues until you need them, then snip or twist each off at the points and trim what stays behind.${posts ? " Trim the posts' points off the tabs especially: a tab with a burr won't go into its slot." : ""}`];
+}
+
+/** Which edges the loose clips go on, where there's more than one kind to tell apart. */
+function clipEdges({ sheet: { parts } }) {
+  const on = new Map();
+  for (const p of parts) if (p.kind === "clip") on.set(p.name.replace(/^clip /, ""), (on.get(p.name.replace(/^clip /, "")) ?? new Set()).add(p.joint));
+  return on.size > 1 ? ` ${[...on].map(([kind, edges]) => `${kind}: ${edges.size > 1 ? "edges" : "edge"} ${[...edges].sort((a, b) => a - b).join(", ")}`).join("; ")}.` : "";
+}
+
+/** The same for Panels. */
+function panelNotes(prod) {
+  const m = prod.job.panels, { stats, connectorKinds, plates, tests } = prod.sheet;
+  const corner = tests.some((x) => x.id === "corner-test"), hangs = connectorKinds.some((k) => k.hangs);
+  const notes = ["Print the fit tile and its two tabs. They are separate parts in one file: if the faces and connectors will be different filaments, split them in the slicer and print the tabs in the connectors'. Try the tab with one notch in the row marked with one line, and the one with two, which has a ridge, in the row marked with two. Set Fit, under Connectors, to the slot that takes a tab snugly by hand, and Grip to Ridge if the ridged one holds better."];
+  if (corner) notes.push("Then print the corner test, which uses that Fit, and push its panels onto the connector. The seams should close on the outside. If they stay open, look for a squashed first layer round the edges, or a tab that doesn't go all the way in.");
+  notes.push(`Panels print as they lie, outside down, without supports or a brim: a brim leaves a burr on the edges that close the seams. ${m.plates === "shape" && new Set(plates.filter((p) => p.panels).map((p) => p.letter)).size > 1 ? "Each shape of face has its own files, so give each the filament you like. " : ""}The bed's surface is the finish you'll see.`);
+  if (stats.connectors) {
+    const letters = connectorKinds.length > 1 && m.labels, dots = connectorKinds.some((k) => !k.even) && m.labels && !stats.alike;
+    notes.push(`Connectors print standing on their flat side${hangs ? "" : ", without supports"}. ${letters ? "The letter there matches the ones by the slots" : connectorKinds.length > 1 ? "The letter there tells the kinds apart; turn Labels on to mark the slots to match" : `They are all the same${stats.alike && !connectorKinds[0].even ? "; the narrower tabs go in the panels with the sharper corners" : ""}`}${dots ? "; a dot marks the tab for the slot whose letter has one" : ""}.`);
+  }
+  notes.push(...sprueNotes(prod, "connectors"));
+  notes.push(stats.alike
+    ? "Any panel goes in any place for its shape, so none is numbered."
+    : m.labels ? "The number by an edge matches the same number on the next panel." : "Turn Labels on to number the edges that go together.");
+  if (stats.connectors) {
+    notes.push(`${PUT_TOGETHER}${m.tabs === "hidden" ? " Hidden tabs are hard to get out again, so try each part dry before pushing it home. A drop of glue in the slot holds a loose one." : ""}`);
+  }
+  if (Object.keys(stats.clips).length) notes.push(`A loose clip goes on the same way: into the slot in the first of its two panels, then push the second onto it.${m.labels ? clipEdges(prod) : ""}`);
+  if (stats.glued) notes.push(`${plural(stats.glued, "edge")} ${stats.glued === 1 ? "has" : "have"} nothing to join them: glue those as you go.`);
+  return notes;
+}
+
 /** What to do with the files, in order: the instructions file and the CLI's report. */
 export function exportNotes(prod) {
   if (!prod.ok) return [];
+  if (prod.process === "panels") return panelNotes(prod);
   const notes = [];
   if (prod.process === "cut") {
     const gauge = prod.sheet.stats.connectors ? "a connector's tab" : prod.sheet.plates.length ? "a printed clip's tab" : "the key";
@@ -230,12 +308,9 @@ export function exportNotes(prod) {
   }
   if (prod.process === "cut" && prod.sheet.stats.connectors) {
     notes.push(`Connectors print standing on their flat side${prod.sheet.connectorKinds.some((k) => k.hangs) ? "" : ", without supports"}. ${prod.job.cut.labels ? `The letter there matches the ones by the slots${prod.sheet.connectorKinds.some((k) => !k.even) ? "; a dot marks the tab for the slot whose letter has one" : ""}.` : "The letter there tells the kinds apart; turn Labels on to mark the slots to match."} PETG bends further than PLA before it breaks.`);
-    notes.push("Put each connector on with the first panel that reaches it, from the inside. Once two of its panels are in place it can't go in any more. Then push every further panel straight onto its tabs.");
+    notes.push(PUT_TOGETHER);
   }
-  if (prod.process === "cut" && prod.sheet.plates.some((p) => p.sprue)) {
-    const posts = prod.sheet.plates.some((p) => p.sprue?.posts);
-    notes.push(`Leave the printed parts on their sprues until you need them, then snip or twist each off at the points and trim what stays behind.${posts ? " Trim the posts' points off the tabs especially: a tab with a burr won't go into its slot." : ""}`);
-  }
+  if (prod.process === "cut") notes.push(...sprueNotes(prod, "printed parts"));
   if (prod.process === "fold" && prod.job.fold.foldStyle === "score" && prod.job.fold.join !== "sew") {
     notes.push("Cut the fold strip on a scrap first: V and M should fold cleanly without cutting through; P is a perforated line for comparison.");
   }

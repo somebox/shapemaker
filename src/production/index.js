@@ -6,7 +6,7 @@
  *   state → compile / compileShape → produce(shape, job) → finishProduction
  *     → listArtifacts (files) · summarize (words) · sheetViews (pictures)
  *
- * print needs compile()'s mesh; cut and fold need only the skeleton, so give
+ * print needs compile()'s mesh; the others need only the skeleton, so give
  * them compileShape()'s result.
  */
 
@@ -16,12 +16,12 @@ import { loadCsg, needsCsg, buildSolid, joinSolids } from "../solid/csg.js";
 import { DEFAULT_STATE, patchState } from "../schema.js";
 import { buildSheet } from "../sheet/index.js";
 import { buildAssembly } from "../sheet/assembly.js";
-import { buildConnectors, PRINT_BEDS } from "../sheet/printclips.js";
+import { buildConnectors, panelMeshes, PRINT_BEDS } from "../sheet/printclips.js";
 import { MAX_BORDER } from "../sheet/cut.js";
 import { normalizeJob, boardOf, printsClips, usesConnectors } from "./job.js";
 
-export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, mergeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf, printsClips, usesConnectors } from "./job.js";
-export { designStem, listArtifacts, pinnedArtifacts, sheetViews, exportNotes, LAYER_NAMES, PLATE_CLIP, SHEET_FILL } from "./artifacts.js";
+export { JOB_DEFS, PROCESSES, PROCESS_STOCK, normalizeJob, mergeJob, serializeJob, settingsOf, settingApplies, validSetting, boardOf, printsClips, usesConnectors, shapeOnly } from "./job.js";
+export { designStem, listArtifacts, pinnedArtifacts, sheetViews, exportNotes, LAYER_NAMES, PLATE_CLIP, SHEET_FILL, panelTint } from "./artifacts.js";
 export { summarize, headline, settingNote, fmt, plural } from "./summary.js";
 export { BOARD_PROFILES } from "../sheet/layout.js";
 export { LAYERS } from "../sheet/svg.js";
@@ -43,6 +43,10 @@ function openingSpec(state) {
 export function sheetOptions(job, state) {
   const m = job[job.process];
   const common = { mode: job.process, board: boardOf(m), openings: openingSpec(state) };
+  // Cut's engine, with the panels printed too and held by connectors alone.
+  if (job.process === "panels") {
+    return { ...m, ...common, mode: "cut", panelsBy: "print", join: "clips", clipPlace: "intersections", coupon: true, printBed: PRINT_BEDS[m.printBed] };
+  }
   return job.process === "cut"
     ? { ...m, ...common, coupon: true, printBed: PRINT_BEDS[m.printBed] }
     : { ...m, ...common, foldStyle: m.join === "sew" ? "mark" : m.foldStyle, rootFace: m.rootFace >= 0 ? m.rootFace : state.faceIndex }; // felt and cloth take no score line
@@ -87,7 +91,7 @@ export function produce(shape, rawJob) {
   try {
     const opts = sheetOptions(job, shape.state);
     const sheet = buildSheet(shape.skeleton, opts);
-    const pending = sheet.connectorKinds?.length > 0 || [...sheet.plates, sheet.gripTest].some((p) => p?.sprue);
+    const pending = sheet.connectorKinds?.length > 0 || [...sheet.plates, sheet.gripTest].some((p) => p?.sprue) || job.process === "panels";
     // Sheet openings scale with each face, so a border in mm can't apply.
     const mmBorder = opts.openings && shape.state.borderMm != null
       ? [{ key: "borderMm", message: `Border is set in millimetres, which sheet openings can't use: using ${Math.round(opts.openings.borderFraction * 100)}%` }]
@@ -105,19 +109,28 @@ export function produce(shape, rawJob) {
   }
 }
 
+/** What finishProduction makes, in a word. */
+export const waitsFor = (prod) => (prod.process === "panels" ? "parts" : prod.sheet.connectorKinds.length ? "connectors" : "sprues");
+
+/** Lets the page answer between two slices of a long job. */
+const breathe = () => new Promise((done) => setTimeout(done));
+
 /**
- * The step that can't run straight away: making the connectors solid, which
- * waits for the mesh library. Returns a new production.
+ * The step that can't run straight away: making the connectors and printed
+ * panels solid, which waits for the mesh library. Returns a new production.
  * @param {ReturnType<typeof produce>} prod
+ * @param {{ stale?: () => boolean }} [opts]  stale: whether nobody wants it
+ *   any more; it then comes back as it was
  */
-export async function finishProduction(prod) {
+export async function finishProduction(prod, { stale = () => false } = {}) {
   if (!prod.connectors?.pending) return prod;
   try {
     await loadCsg();
-    return { ...prod, sheet: buildConnectors(prod.sheet, buildSolid, joinSolids), connectors: {} };
+    const panels = await panelMeshes(prod.sheet, buildSolid, async () => { await breathe(); return !stale(); });
+    return panels ? { ...prod, sheet: buildConnectors(prod.sheet, buildSolid, joinSolids, panels), connectors: {} } : prod;
   } catch (err) {
     console.error("connectors:", err);
-    const what = prod.sheet.connectorKinds.length ? "connectors" : "sprues";
+    const what = waitsFor(prod);
     const message = `The ${what} couldn't be made, so there is no file to print them from: ${err.message}`;
     return { ...prod, warnings: [...prod.warnings, message], problems: [...prod.problems, { key: "sheet", message }], connectors: { error: err.message } };
   }

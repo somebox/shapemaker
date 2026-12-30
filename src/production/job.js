@@ -11,11 +11,15 @@
 import { BOARD_PROFILES } from "../sheet/layout.js";
 import { GRIPS, MIN_TAB } from "../sheet/cut.js";
 import { PRINT_BEDS } from "../sheet/printclips.js";
+import { FITS, RIDGE_MM } from "../sheet/printpanels.js";
 
-export const PROCESSES = Object.freeze(["print", "cut", "fold"]);
+export const PROCESSES = Object.freeze(["print", "panels", "cut", "fold"]);
+
+/** Whether a process is laid out from the shape alone, with no printed shell. Anything unknown is Print, as normalizeJob reads it. */
+export const shapeOnly = (process) => process !== "print" && PROCESSES.includes(process);
 
 /** What each process works in, in words. */
-export const PROCESS_STOCK = Object.freeze({ cut: "Rigid sheet: plywood, acrylic, MDF", fold: "Thin stock: paper, card, felt" });
+export const PROCESS_STOCK = Object.freeze({ panels: "3D-printed faces and connectors, to put together", cut: "Rigid sheet: plywood, acrylic, MDF", fold: "Thin stock: paper, card, felt" });
 
 const BOARD_MIN = 50, BOARD_MAX = 2000;
 
@@ -31,22 +35,53 @@ const spreads = (m) => hasClips(m) && !usesConnectors(m);
 export const printsClips = (m) => hasClips(m) && (m.clipsBy === "print" || usesConnectors(m));
 const sews = (m) => m.join === "sew";
 
+const sprues = (more) => choice("sprues", "Sprues", false, [
+  [false, "Off", "Every printed part stands by itself"],
+  [true, "On", "Runners join the parts on a plate by points that snap off, so none comes loose; posts hold up steep tabs"],
+], { wide: true, ...more });
+const bed = (more) => ({ key: "printBed", kind: "bed", label: "Print bed", default: "prusa-core-one", ...more });
+const LABELS = choice("labels", "Labels", true, [[true, "On"], [false, "Off"]], { group: "stock" });
+
 /** Where a process's stock goes; both sheet processes share these. */
 const stock = (board) => [
   { key: "board", kind: "board", label: "Board", default: board, group: "stock" },
   { key: "boardSize", kind: "size", label: "Size", default: { w: 300, h: 200 }, group: "stock", when: (m) => m.board === "custom" },
-  choice("labels", "Labels", true, [[true, "On"], [false, "Off"]], { group: "stock" }),
+  LABELS,
   // Layout tolerances: flags and saved jobs only, no panel row.
   range("marginMm", "Margin", 0, 50, 0.5, "mm", 5, { group: null }),
   range("gapMm", "Gap", 0, 20, 0.5, "mm", 2, { group: null }),
 ];
 
 /**
- * Groups: main (Form), clips and advanced (Form, collapsed), make (Make),
- * null (no panel row).
+ * Groups: main, clips and advanced (collapsed), stock, null (no panel row).
  */
 export const JOB_DEFS = Object.freeze({
   print: [],
+  panels: [
+    range("sheetMm", "Thickness", 2.5, 6, 0.5, "mm", 3, { group: "main" }),
+    choice("tabs", "Tabs", "hidden", [
+      ["hidden", "Hidden", "The slots stop 1 mm short of the outside. Once pushed home, a tab is hard to get out again"],
+      ["through", "Through", "The slots go right through: the tabs show outside, and can be pushed back out"],
+    ], { group: "main", wide: true }),
+    choice("plates", "Plates", "shape", [
+      ["shape", "By shape", "Triangles, pentagons and so on have files of their own, so each can have its own filament"],
+      ["together", "Together", "All the faces mixed, on as few plates as they take"],
+    ], { group: "main" }),
+    choice("clipSize", "Size", "auto", [
+      ["auto", "Auto", "The largest connectors that stay clear of the openings"],
+      ["small", "S"], ["medium", "M"], ["large", "L"],
+    ], { group: "clips" }),
+    range("clipWidthMm", "Width", MIN_TAB, 6, 0.5, "mm", 2.5, { group: "clips" }),
+    choice("gripMm", "Grip", 0, [
+      [0, "Off", "Smooth tabs"],
+      [RIDGE_MM, "Ridge", `A ridge ${RIDGE_MM} mm high on each side of a tab presses on its slot`],
+    ], { group: "clips" }),
+    // Tenths of a millimetre, as the fit tile's slots are marked.
+    choice("clearanceMm", "Fit", 0.2, FITS.map((mm) => [mm, String(Math.round(mm * 10)), `The slot marked ${Math.round(mm * 10)} on the fit tile: ${mm} mm wider than the tab`]), { group: "clips" }),
+    sprues({ group: "clips" }),
+    bed({ group: "stock" }),
+    LABELS,
+  ],
   cut: [
     range("sheetMm", "Sheet", 0.5, 8, 0.5, "mm", 3, { group: "main" }),
     choice("join", "Join", "clips", [
@@ -81,10 +116,7 @@ export const JOB_DEFS = Object.freeze({
       [0, "Off", "Smooth tabs. Use this for acrylic (plexi): teeth can crack it"],
       ...GRIPS.map(([name, mm]) => [mm, name, `Teeth ${mm} mm high: the tab slides in and resists coming out`]),
     ], { group: "clips", when: hasClips }),
-    choice("sprues", "Sprues", false, [
-      [false, "Off", "Every printed part stands by itself"],
-      [true, "On", "Runners join the parts on a plate by points that snap off, so none comes loose; posts hold up steep tabs"],
-    ], { group: "clips", when: printsClips, wide: true }),
+    sprues({ group: "clips", when: printsClips }),
     range("kerfMm", "Kerf", 0, 0.4, 0.01, "mm", 0, { group: "advanced" }),
     // Square slots grip their offcuts, and sharp corners tear.
     range("cornerMm", "Ease corners", 0, 2, 0.1, "mm", 0.5, { group: "advanced" }),
@@ -96,7 +128,7 @@ export const JOB_DEFS = Object.freeze({
       [0.1, "+1", "The slot marked +1 on the fit strip"],
       [0.2, "+2", "The slot marked +2 on the fit strip"],
     ], { group: "advanced" }),
-    { key: "printBed", kind: "bed", label: "Print bed", default: "prusa-core-one", group: "advanced", when: printsClips },
+    bed({ group: "advanced", when: printsClips }),
     ...stock("falcon-a1"),
   ],
   fold: [
@@ -206,8 +238,9 @@ export const settingsOf = (job) => job[job.process] ?? null;
 /** Does this setting apply, given the process's other settings? */
 export const settingApplies = (def, settings) => !def.when || def.when(settings);
 
-/** The board of a process's settings, as { label, w, h }. */
+/** The board of a process's settings, or the bed where all of it is printed, as { label, w, h }. */
 export function boardOf(settings) {
+  if (!settings.board) return PRINT_BEDS[settings.printBed];
   if (settings.board !== "custom") return BOARD_PROFILES[settings.board];
   const { w, h } = settings.boardSize;
   return { label: `${w} × ${h} mm`, w, h };

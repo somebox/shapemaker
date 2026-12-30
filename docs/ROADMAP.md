@@ -43,6 +43,7 @@ Possible project/export companion data:
 ### More specialized 2D outputs
 
 Laser cutting and folded or sewn stock shipped in 0.17.0 as Cut and Fold.
+Panels, in 0.20.0, prints the faces flat on the same engine.
 Their decisions, what's left to do and their own later ideas are in
 [PRODUCTION.md](PRODUCTION.md), with the findings in
 [research/sheet-output.md](research/sheet-output.md).

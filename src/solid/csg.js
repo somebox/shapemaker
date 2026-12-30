@@ -435,20 +435,27 @@ function fixFlat(P, nV, tris, faces, tol) {
 }
 
 /**
+ * Outlines that may overlap, cut straight down from z1 to z0. Joined in the
+ * plane first: many times faster than as many solids.
+ * @typedef {{ rings: number[][][], z0: number, z1: number }} FlatCut
+ */
+
+/**
  * One closed mesh from overlapping solids, less some cuts. Solids are
  * triangle soups ([[x, y, z] × 3] per triangle) that are closed once equal
  * corners merge.
  *
  * @param {number[][][][]} solids
- * @param {number[][][][]} [cuts]
+ * @param {(number[][][][] | FlatCut)[]} [cuts]
  * @returns {{ positions: Float64Array, indices: Uint32Array }}
  */
 export function buildSolid(solids, cuts = []) {
   if (!wasm) throw new Error("mesh boolean library not loaded — await loadCsg() first");
-  const { Manifold } = wasm;
+  const { Manifold, CrossSection } = wasm;
   const owned = [], own = (m) => { owned.push(m); return m; };
   try {
-    const of = (tris) => own(toManifold(indexSoup(tris)));
+    const flat = ({ rings, z0, z1 }) => own(own(own(new CrossSection(rings, "NonZero")).extrude(z1 - z0)).translate([0, 0, z0]));
+    const of = (x) => (Array.isArray(x) ? own(toManifold(indexSoup(x))) : flat(x));
     let m = own(Manifold.union(solids.map(of)));
     if (cuts.length) m = own(m.subtract(own(Manifold.union(cuts.map(of)))));
     if (m.status() !== "NoError") throw new Error(`the solids don't join: ${m.status()}`);

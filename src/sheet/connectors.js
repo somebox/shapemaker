@@ -27,7 +27,7 @@
 import { fromFaceFrame } from "../faceframe.js";
 import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly, cornerRadii, roundCorners } from "./geom2.js";
 import { hullBody } from "./bodies.js";
-import { loft } from "./prism.js";
+import { loft, strokeRings } from "./prism.js";
 import { postTo } from "./sprues.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -67,8 +67,8 @@ const TIP = 1.6, END = 0.6;
 const SKEW = 0.2, LEVEL = 0.05;
 /** Letter: how deep and how wide its strokes are cut into the base. */
 const CUT = 0.4, STROKE = 0.7;
-/** The base's bottom rim is drawn in by this, for the first layer's squash. */
-const RIM = 0.4;
+/** A bottom rim is drawn in by this, for the first layer's squash. */
+export const RIM = 0.4;
 
 /** Shoulder round a tab, by clip size. */
 export const LIPS = Object.freeze({ small: 1, medium: 1.5, large: 2 });
@@ -109,7 +109,7 @@ function axisOf(normals) {
 export const slotRadii = (shape, grow) => (shape.radii ?? shape.ring().map(() => 0)).map((r) => (r > 0 ? Math.max(0, r + grow) : 0));
 
 /** A plain tab, tw down the slope and w across it. @returns {TabShape} */
-function plainTab(w, tw) {
+export function plainTab(w, tw) {
   const ring = (inset = 0, back = 0) => {
     const x0 = inset - tw / 2, x1 = tw / 2 - inset - back, y = w / 2 - inset;
     return [[x0, -y], [x1, -y], [x1, y], [x0, y]];
@@ -519,11 +519,7 @@ function letterCuts(con, letter, even) {
     const p = con.arms[0].c3.slice(0, 2);
     if (pointInPoly(p, room)) strokes.push([add(p, [-0.4, 0]), add(p, [0.4, 0])]);
   }
-  return strokes.flatMap((line) => line.slice(1).map((q, i) => {
-    const p = line[i], u = mul(unit(sub(q, p)), STROKE / 2), m = [-u[1], u[0]];
-    const ring = [sub(sub(p, u), m), sub(add(q, u), m), add(add(q, u), m), add(sub(p, u), m)];
-    return loft([ring.map(([x, y]) => [x, y, -1]), ring.map(([x, y]) => [x, y, CUT])]);
-  }));
+  return strokeRings(strokes, STROKE).map((ring) => loft([ringAt(ring, -1), ringAt(ring, CUT)]));
 }
 
 /** A convex polygon cut down to what lies inside another, both counter-clockwise. */

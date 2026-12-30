@@ -1453,7 +1453,7 @@
       }
       .panel-tab[aria-selected="true"] { border-left-color: var(--accent); }
     }
-    /* Cut and Fold (src/sheet-mode.js). Printed clips use PLATE_CLIP from src/production/artifacts.js. */
+    /* Panels, Cut and Fold (src/sheet-mode.js). Printed parts take their --tint from src/production/artifacts.js. */
     #panel .control[hidden], #panel .control-cluster[hidden], #panel .control-row[hidden], #panel p[hidden],
     .sheet-control[hidden], .sheet-custom[hidden], .sheet-flat[hidden], .sheet-flat-tip[hidden],
     .section-hud.sheet-mode > :not(.sheet-flat-toggle), .section-hud:not(.sheet-mode) > .sheet-flat-toggle,
@@ -1493,9 +1493,9 @@
     .sheet-part:hover .sheet-part-fill,
     .sheet-part:focus-visible .sheet-part-fill { fill: color-mix(in srgb, #ffcc44 45%, transparent); }
     .sheet-part:focus { outline: none; }
-    .sheet-part--coupon { cursor: help; }
-    .sheet-part--printed .sheet-part-fill { fill: #e08040; }
-    .sheet-part--printed .sheet-line--cut { stroke: #8a4a20; }
+    .sheet-part--coupon, .sheet-part--tile { cursor: help; }
+    .sheet-part--printed .sheet-part-fill { fill: var(--tint); }
+    .sheet-part--printed .sheet-line--cut { stroke: color-mix(in srgb, var(--tint) 60%, black); }
     .sheet-part--printed:hover .sheet-part-fill,
     .sheet-part--printed:focus-visible .sheet-part-fill { fill: #ffcc44; }
     .sheet-line { fill: none; stroke-width: 0.45; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }

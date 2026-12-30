@@ -4,6 +4,7 @@
  * inside and the outside.
  */
 import { buildAssembly } from "../../src/sheet/assembly.js";
+import { panelTint } from "../../src/production/index.js";
 import { renderPng, fitCamera, boundingSphere } from "./render3d.mjs";
 
 const COLORS = {
@@ -21,7 +22,8 @@ const COLORS = {
   seam: [150, 184, 198],
   seamB: [128, 164, 180],
 };
-const LINE = { felt: [44, 70, 84], feltB: [40, 62, 76], seam: [52, 84, 100], seamB: [52, 84, 100], panel: [92, 72, 50], panelB: [80, 60, 40], clip: [22, 92, 72], pclip: [120, 60, 24], paper: [120, 116, 108], flap: [140, 110, 50], tape: [150, 120, 30], mark: [30, 30, 30] };
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const LINE = { ppanel: [70, 70, 74], felt: [44, 70, 84], feltB: [40, 62, 76], seam: [52, 84, 100], seamB: [52, 84, 100], panel: [92, 72, 50], panelB: [80, 60, 40], clip: [22, 92, 72], pclip: [120, 60, 24], paper: [120, 116, 108], flap: [140, 110, 50], tape: [150, 120, 30], mark: [30, 30, 30] };
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -35,7 +37,7 @@ const VIEW = unit([1, -1.7, 0.95]);
 function scene(solids) {
   const tris = [], lines = [];
   for (const s of solids) {
-    for (const pts of s.tris) tris.push({ pts, color: COLORS[s.tag] ?? [200, 200, 200] });
+    for (const pts of s.tris) tris.push({ pts, color: s.tag === "ppanel" ? rgb(panelTint(s.group)) : COLORS[s.tag] ?? [200, 200, 200] });
     for (const [a, b, kind] of s.lines) lines.push({ a, b, color: LINE[kind ?? s.tag] ?? [60, 60, 60] });
   }
   return { tris, lines };
@@ -78,7 +80,7 @@ export function sheetPictures(skeleton, sheet, opts = {}) {
     const inward = unit(mul(add(nA, nB), -1));
     const along = unit(sub(vert(skeleton, j.v1), vert(skeleton, j.v0)));
     const r = Math.max(14, Math.min(45, 0.35 * j.lengthMm));
-    const b2 = { ...pb, tag: pb.tag === "panel" ? "panelB" : pb.tag === "felt" ? "feltB" : pb.tag };
+    const b2 = { ...pb, tag: pb.tag === "panel" ? "panelB" : pb.tag === "felt" ? "feltB" : pb.tag, ...(pb.tag === "ppanel" && pa.group === pb.group && { group: pb.group + 1 }) };
     const sc = scene([pa, b2, ...mine]);
     const title = jn.title, size = { width: 520, height: 390 }, up = inwardUp(inward, along);
     let inside = add(mul(inward, 0.55), along);
