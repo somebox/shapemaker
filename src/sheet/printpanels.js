@@ -16,7 +16,7 @@
 import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 import { add, sub, mul, dot, len, unit, area, bbox, cutBy, insetEdges, isConvex, leftNormal, offsetPolygon, pointInPoly, roundCorners } from "./geom2.js";
 import { strokeRings } from "./prism.js";
-import { plainTab, slotRadii, tabHandle, RIM } from "./connectors.js";
+import { plainTab, slotRadii, tabHandle, LAYER_STEP, RIM } from "./connectors.js";
 import { strokeText } from "./font.js";
 
 /** Joints are sized as for a sheet this thick, whatever the panels are: thicker ones don't need a wider border. */
@@ -25,7 +25,7 @@ export const JOINT_MM = 2;
 const SKIN = 1, DEEPEST = 3;
 /** A hidden tab stops this short of its pocket's floor, mm. */
 const TIP_GAP = 0.2;
-/** Each panel stays this far back from the seam, mm: prints come out a little large. */
+/** Each panel stays this far back from the seam once printed, mm. */
 const SEAM_GAP = 0.05;
 /** How far a pocket's mouth is opened, to lead the tab in, mm. */
 const LEAD = 0.2;
@@ -143,13 +143,24 @@ export function panelSolid(body) {
 }
 
 /**
- * The faces a panel is printed between, seen from inside, a hair back from
- * the seams. `cut` is its outside outline where that is larger. A dented one
- * whose two outlines don't match keeps upright sides.
+ * The faces a panel is printed between, seen from inside, back from the seams
+ * by a hair and what printing adds. Fit says how much that is: a tab snug in
+ * a slot `fit` wider has used up half of it on each side, where a wall of the
+ * tab and one of the slot meet, so each wall has grown by a quarter. A
+ * sloping one has its layers' steps as well. `cut` is the outside outline where that is larger. A dented
+ * panel whose two outlines don't match keeps upright sides.
+ * @param {{ t: number, fit: number }} d
  * @returns {{ outer: number[][], inner: number[][] }}
  */
-export function panelFaces(outline, cut) {
-  const back = (poly) => { const out = insetEdges(poly, poly.map(() => SEAM_GAP)); return out.length > 2 ? out : poly; };
+export function panelFaces(outline, cut, { t, fit }) {
+  const reach = (poly, m) => Math.max(...poly.map((q) => dot(q, m)));
+  const back = (poly) => {
+    const out = insetEdges(poly, poly.map((p, i) => {
+      const m = mul(leftNormal(unit(sub(poly[(i + 1) % poly.length], p))), -1);
+      return SEAM_GAP + fit / 4 + (cut ? LAYER_STEP * Math.max(0, reach(cut, m) - reach(outline, m)) / t : 0);
+    }));
+    return out.length > 2 ? out : poly;
+  };
   const inner = back(outline), outer = cut ? back(cut) : inner;
   return isConvex(inner) && isConvex(outer) ? { outer, inner } : { outer: outer.length === inner.length ? outer : inner, inner };
 }
@@ -163,10 +174,11 @@ export const RIDGE_MM = 0.2;
  * What to try the fit with: a tile with a slot for each step, marked in
  * tenths, once for a smooth tab and once for a ridged one, and a handle with
  * each of those, marked with as many notches as its row has strokes.
- * @param {{ t: number, deep: number, long: number, tab: import('./connectors.js').TabShape | null, w: number, tw: number }} dims
+ * The handles' tabs lean as the connectors' do, so what fits here fits there.
+ * @param {{ t: number, deep: number, long: number, tab: import('./connectors.js').TabShape | null, tabLean: number, w: number, tw: number }} dims
  * @param {(long: number, high: number) => number[][]} teethAt  toothProfile, from cut.js
  */
-export function fitTile({ t, deep, long, tab, w, tw }, teethAt) {
+export function fitTile({ t, deep, long, tab, tabLean, w, tw }, teethAt) {
   const shape = tab ?? plainTab(w, tw);
   // Lying across the tile, its high side down.
   const slotAt = (c) => roundCorners(shape.ring(-c / 2), slotRadii(shape, c / 2)).map(([x, y]) => [-y, x]);
@@ -193,7 +205,7 @@ export function fitTile({ t, deep, long, tab, w, tw }, teethAt) {
     body: { t, outer: outline, inner: outline, openings: [], pockets, deep, strokes },
   };
   const handles = [0, RIDGE_MM].map((high, i) => {
-    const { outline: pts, solids, cuts } = tabHandle(shape, { long, tw, teeth: teethAt(long, high), notches: i + 1 });
+    const { outline: pts, solids, cuts } = tabHandle(shape, { long, tw, teeth: teethAt(long, high), notches: i + 1, lean: tabLean });
     return { name: high ? "ridged tab" : "smooth tab", kind: "gauge", print: true, paths: [{ layer: "cut", closed: true, pts }], solids, cuts };
   });
   return [tile, ...handles];
@@ -205,8 +217,8 @@ export const marked = (pockets, strokes) => [
   ...strokes.map((pts) => ({ layer: "mark", closed: false, pts })),
 ];
 
-/** How much of a panel the corner test keeps, from the corner along its middle, mm. */
-const CORNER_MM = 25;
+/** How much of each seam the corner test keeps, from the corner, and how much panel it leaves beside a slot, mm. */
+const CORNER_MM = 20, BESIDE = 4;
 
 /**
  * One corner of the design to print before the rest: the panels round a
@@ -216,9 +228,13 @@ const CORNER_MM = 25;
  */
 export function cornerPanels(con, partOf) {
   const flip = ([x, y]) => [-x, y];
-  return con.arms.map(({ panel, corner, mid, center }) => {
-    const { body, name } = partOf(panel.id), into = unit(flip(mid)), end = add(flip(corner), mul(into, CORNER_MM));
-    const trim = (poly) => (isConvex(poly) ? cutBy(poly, end, mul(into, -1)) : poly);
+  // Cut square to each seam, all at one distance, so the ends of both its panels line up.
+  const far = Math.max(CORNER_MM, ...con.arms.flatMap(({ corner, slot, sides }) => slot.flatMap((q) => sides.map(({ along }) => dot(sub(q, corner), along) + BESIDE))));
+  return con.arms.map(({ panel, corner, mid, center, sides }) => {
+    const { body, name } = partOf(panel.id), from = flip(corner);
+    // A wide corner's two cuts meet a long way in.
+    const ways = [...sides.map(({ along }) => [flip(along), far]), [unit(flip(mid)), far + BESIDE]];
+    const trim = (poly) => (isConvex(poly) ? ways.reduce((left, [way, d]) => cutBy(left, add(from, mul(way, d)), mul(way, -1)), poly) : poly);
     const outer = trim(body.outer), inner = trim(body.inner), c = flip(center);
     const pockets = body.pockets.filter((p) => pointInPoly(c, p));
     const room = insetEdges(inner, inner.map(() => 1));

@@ -31,7 +31,7 @@ import {
 import { fromFaceFrame } from "../faceframe.js";
 import { insideView, dividedOpenings, clearOpenings, MAX_BORDER } from "./panels.js";
 import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
-import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, slotRadii, sturdy, tabHandle, LIPS, tabWidths } from "./connectors.js";
+import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, slotRadii, sturdy, tabHandle, LEAN_MAX, LIPS, tabWidths } from "./connectors.js";
 import { chamferOf, chamferedOutline } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
 import { CLOSE_MOST, EASE_MM, JOINT_MM, marked, panelFaces, slotDepth } from "./printpanels.js";
@@ -291,7 +291,7 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, deep: slots.deep, endPlay, made, grip: opts.gripMm ?? 0, tab: commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, deep: slots.deep, endPlay, made, grip: opts.gripMm ?? 0, ...commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
     // A printed tab's chamfers clear an eased corner of its slot; one cut
     // from the sheet is square, and needs the slot square.
     slotCorner: printed ? Math.min(corner, tabChamfer(tw, t)) : 0,
@@ -382,7 +382,7 @@ function cutWith(extracted, opts, size) {
     const opened = openings.map((h) => roundCorners(offsetPolygon(h, -kerf / 2), Math.max(0, corner - kerf / 2)));
     const slotted = holes.map(({ pts, radii }) => easedHole(pts, radii, kerf));
     if (made) {
-      const { outer, inner: face } = panelFaces(outline, cutTo);
+      const { outer, inner: face } = panelFaces(outline, cutTo, { t, fit: c });
       parts.push({
         name: `P${panel.id + 1}`, kind: "panel", panel: panel.id, print: true, filled: Boolean(opts.openings) && !openings.length,
         paths: [{ layer: "cut", closed: true, pts: outer }, ...opened.map((pts) => ({ layer: "cut", closed: true, pts })), ...marked(slotted, marks)],
@@ -601,14 +601,15 @@ const edgesOf = (poly) => poly.map((p, i) => [p, poly[(i + 1) % poly.length]]);
 const easedHole = (pts, radii, kerf) =>
   roundCorners(offsetPolygon(pts, -kerf / 2), radii ? pts.map((_, i) => Math.max(0, (radii[i] ?? 0) - kerf / 2)) : 0);
 
-/** The outline most of the connectors' tabs have, for the fit strip to try; null without connectors. */
+/** The outline most of the connectors' tabs have, for the fit strip to try, and how far those lean at most; null without connectors. */
 function commonestTab(connectors) {
   const byOutline = new Map();
-  for (const { shape } of connectors.flatMap((con) => con.arms)) {
-    const key = shape.ring().map((q) => q.map((x) => Math.round(x * 50))).join();
-    byOutline.set(key, { shape, n: (byOutline.get(key)?.n ?? 0) + 1 });
+  for (const { shape, lean } of connectors.flatMap((con) => con.arms)) {
+    const key = shape.ring().map((q) => q.map((x) => Math.round(x * 50))).join(), { n = 0, most = 0 } = byOutline.get(key) ?? {};
+    byOutline.set(key, { shape, n: n + 1, most: Math.max(most, lean) });
   }
-  return [...byOutline.values()].reduce((best, x) => (best && best.n >= x.n ? best : x), null)?.shape ?? null;
+  const best = [...byOutline.values()].reduce((a, b) => (a && a.n >= b.n ? a : b), null);
+  return { tab: best?.shape ?? null, tabLean: Math.min(best?.most ?? 0, LEAN_MAX) };
 }
 
 /** Whether one of the connectors holds both sides of a joint at vertex v. */

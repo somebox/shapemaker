@@ -53,11 +53,11 @@ which keeps a full border for the joints.
   sewn seams. Fold lines are scored (valley and mountain on their own
   layers), perforated or marked.
 
-Panels, Cut and Fold are new and little tested on material. Nothing made with
-Panels has been printed yet, and its Fit is a guess until you print the tile. The fit strip and grip
-test have been tried in 2 mm plywood; no finished model has been recorded
-yet, and nothing has been folded or sewn. The
-[test cuts](docs/examples/test-cuts/) are the ones to make first, and
+Panels, Cut and Fold are new and little tested on material. Only test pieces
+have been printed with Panels, and its Fit depends on your printer, so print
+the tile first. Cut's fit strip and grip test have been tried in 2 mm plywood;
+no finished model has been recorded yet, and nothing has been folded or sewn.
+The [test cuts](docs/examples/test-cuts/) are the ones to make first, and
 [`docs/PRODUCTION.md`](docs/PRODUCTION.md#5-order-of-work) tracks them.
 
 | Fold, assembled | Fold, laid out flat |

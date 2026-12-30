@@ -14,7 +14,7 @@ onward every release gets a full entry here, and breaking changes to the
 - **Panels, a fourth way to build**, between Print and Cut on the Build
   switch: every face printed flat with its outside on the bed, and printed
   connectors to join them where edges meet. The faces' edges are angled so the
-  seams close, and need no supports. Nothing made with it has been printed yet.
+  seams close, and need no supports. Only test pieces have been printed so far.
   - **Tabs** can stay hidden inside the faces or go right through them.
   - **Plates** By shape gives triangles, pentagons and so on their own files,
     so each can have its own filament; Together mixes them.

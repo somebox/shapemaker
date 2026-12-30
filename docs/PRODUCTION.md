@@ -246,7 +246,8 @@ test. `src/panel-model.js` draws the tabs.
 A fourth process, agreed 2026-12-30: the faces and the connectors are all 3D
 printed, flat, and put together by hand. It uses Cut's engine. Built in 0.20.0
 and checked by computer: the parts are closed solids that go together without
-overlapping. None of it has been printed yet.
+overlapping. The first test pieces were printed on 2026-12-30; no whole model
+has been.
 
 | # | Decision | Status |
 |---|---|---|
@@ -255,10 +256,11 @@ overlapping. None of it has been printed yet.
 | 37 | Joints are sized as for 2 mm sheet, whatever the panels' thickness. In Cut they grow with it, which closes 20 of the 32 faces of a 100 mm icosidodecahedron in 3 mm; at this size none closes. Thickness is 2.5 to 6 mm, 3 by default. | Locked, built |
 | 38 | **Tabs** is Hidden or Through. Hidden, the default, stops the slot 1 mm short of the outside; the tabs can't then be pushed out again, so it's a choice. | Locked, built |
 | 39 | **Plates** is By shape or Together. By shape, the default, gives triangles, pentagons and so on their own files, so each can have its own filament. Connectors always have theirs. | Locked, built |
-| 40 | Fit has its own scale here, 0 to 0.4 mm in tenths, read off a printed fit tile. The default, 0.2, is a guess until one has been printed. | Locked, built |
-| 41 | Two things to print first: the fit tile with its handles, and one corner of the design, a connector with the panels round it trimmed. | Locked, built |
-| 42 | To be tried first on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. | Not printed yet |
+| 40 | Fit has its own scale here, 0 to 0.4 mm in tenths, read off a printed fit tile. The default, 0.2, is what the first tile gave on a Core One for a smooth tab; a ridged one wanted 0.3. | Locked, built |
+| 41 | Two things to print first: the fit tile with its handles, and one corner of the design, a connector with the panels round it trimmed. Each panel is cut square to its seams, 20 mm or more from the corner, so the ends line up. | Locked, built |
+| 42 | To be tried first on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. The tile is done on the Core One. The first corner test, on the A1, needed force and its edges didn't line up, which led to 44; the corrected one is to be printed. | Started |
 | 43 | Numbers are left off, whatever Labels says, where any panel fits any place for its shape, as in the default design: they would only take print time. Otherwise they are recessed 0.4 mm on the inside. The instructions list which edges take which loose clip, where there is more than one kind. | Built |
+| 44 | Parts allow for how they print, not only for their exact shapes. A tab that's snug at a Fit has used all of it, so each wall is taken to grow by a quarter of Fit. A sloping side also stands out by half a layer's step, taken as 0.1 mm of height. So panels stay back from their seams by 0.05 mm, a quarter of Fit and that step, and leaning tabs are thinned by it. The fit tile's tabs lean like the connectors'. Before this, seams and tabs ran into each other once printed, though the exact shapes were clear. Cut's printed connectors don't have it. Built 2026-12-30. | Built, to be printed |
 
 Left for later: a colour for each face, one 3MF for the whole job, faces split
 across two plates, tabs that snap in, and seams held by glue alone. Spiked

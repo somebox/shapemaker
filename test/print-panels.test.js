@@ -10,6 +10,7 @@ import { compileShape } from "../src/compile.js";
 import { fromFaceFrame } from "../src/faceframe.js";
 import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, normalizeJob, produce, runJob, serializeJob, sheetViews, shapeOnly, summarize } from "../src/production/index.js";
 import { PRINT_BEDS } from "../src/sheet/printclips.js";
+import { standing } from "../src/sheet/connectors.js";
 import { slotDepth } from "../src/sheet/printpanels.js";
 
 let M;
@@ -45,6 +46,41 @@ function clashes(prod, least = 0.02) {
   }
   for (const { m } of parts) m.delete();
   return out;
+}
+
+/**
+ * A part as a printer makes it: 0.2 mm layers, each the outline halfway up
+ * it, and every wall `grow` out of true.
+ */
+function asPrinted(mesh, grow, layer = 0.2) {
+  const m = solidOf(localTris(mesh)), high = m.boundingBox().max[2], layers = [];
+  for (let z = 0; z < high - 1e-6; z += layer) {
+    const cut = m.slice(z + layer / 2), wide = cut.offset(grow, "Miter", 2);
+    if (!wide.isEmpty()) layers.push(wide.extrude(layer + 1e-4).translate([0, 0, z]));
+    cut.delete(); wide.delete();
+  }
+  const all = M.Manifold.union(layers);
+  for (const x of [m, ...layers]) x.delete();
+  return all;
+}
+
+/** A solid stood where `to` puts its axes. */
+function stood(m, to) {
+  const o = to([0, 0, 0]), axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((e) => to(e).map((x, i) => x - o[i]));
+  return m.transform([...axes.flatMap((a) => [...a, 0]), ...o, 1]);
+}
+
+/** The corner test's parts, printed that much out of true and put together: the connector, and the panels with their normals. */
+function printedCorner({ sheet }, grow) {
+  const { tests, connectorKinds, extracted, dims } = sheet, { items, vertex } = tests.find((x) => x.id === "corner-test");
+  const kind = connectorKinds.find((k) => k.uses.some((u) => u.con.vertex === vertex)), use = kind.uses.find((u) => u.con.vertex === vertex);
+  const connector = stood(asPrinted(items.find((i) => i.part.kind === "connector").part.mesh, grow), standing(kind, use));
+  const panels = items.filter((i) => i.part.kind === "corner").map(({ part }) => {
+    const f = extracted.panels[part.panel].frame;
+    const to = ([x, y, z]) => fromFaceFrame(f, -x, y).map((q, i) => q + f.normal[i] * (dims.t - z));
+    return { id: part.panel, normal: f.normal, to, body: part.body, m: stood(asPrinted(part.mesh, grow), to) };
+  });
+  return { connector, panels, arms: use.con.arms };
 }
 
 const SHAPES = [
@@ -105,6 +141,35 @@ describe("printed panels", () => {
           const gap = Math.min(...mids.map((q) => toEdge(q, corners[j.b])));
           assert.ok(gap < 0.35, `edge ${j.id} is ${gap.toFixed(2)} mm open`);
         }
+      });
+
+      it("go together as printed too, with walls out of true by what Fit allows", () => {
+        // A tab that's snug at a Fit has used all of it: a quarter for each of the four walls.
+        const { connector, panels } = printedCorner(prod, prod.sheet.dims.c / 4);
+        const shared = (a, b) => { const both = a.intersect(b), mm3 = both.volume(); both.delete(); return mm3; };
+        const out = (p, mm) => p.m.translate(p.normal.map((x) => x * mm));
+        // Home, a panel rests on the steps of a sloping shoulder. From there out, its tab touches nothing.
+        for (const p of panels) for (const mm of [0.15, 0.6, 1.2]) {
+          assert.ok(shared(out(p, mm), connector) < 0.02, `panel ${p.id} jams on its tab ${mm} mm out`);
+        }
+        panels.forEach((p, i) => panels.slice(i + 1).forEach((q) => assert.ok(shared(p.m, q.m) < 0.02, `panels ${p.id} and ${q.id} meet before they're home`)));
+      });
+
+      it("end together along each seam of the corner test", () => {
+        const { arms, panels } = printedCorner(prod, 0);
+        const ends = arms.flatMap(({ panel, corner, sides }) => {
+          const { inner, outer } = panels.find((p) => p.id === panel.id).body;
+          return sides.flatMap(({ along, m }) => [inner, outer].map((ring) => {
+            // The edge that lies along this side, seen from outside like the arm.
+            const pts = ring.map(([x, y]) => [-x, y]), on = pts.flatMap((p, i) => {
+              const q = pts[(i + 1) % pts.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+              const way = ((q[0] - p[0]) * along[0] + (q[1] - p[1]) * along[1]) / l;
+              return Math.abs(way) > 0.9999 && (p[0] - corner[0]) * m[0] + (p[1] - corner[1]) * m[1] < 1 ? [p, q] : [];
+            });
+            return Math.max(...on.map((q) => (q[0] - corner[0]) * along[0] + (q[1] - corner[1]) * along[1]));
+          }));
+        });
+        assert.ok(Math.max(...ends) - Math.min(...ends) < 0.02, ends.map((x) => x.toFixed(2)).join());
       });
     });
   }
