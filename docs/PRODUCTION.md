@@ -1,11 +1,11 @@
 # Production: from a shape to the files that make it
 
 Status: Cut and Fold shipped in 0.17.0 (2026-12-11), behind the Build switch in
-the Build tab. Panels, printed faces and connectors, is built in 0.20.0 and
-hasn't been printed yet (35–43). This file, begun 2026-10-31 as the design for
-that release, holds the architecture, the decisions and their state, and
-what's left (§5). [SPEC.md](SPEC.md) is binding for everything else, and
-doesn't cover them until §1 and §4 move into it.
+the Build tab. Panels, printed faces and connectors, is built in 0.20.0; its
+test pieces fit, but no whole model has been printed yet (35–45). This file,
+begun 2026-10-31 as the design for that release, holds the architecture, the
+decisions and their state, and what's left (§5). [SPEC.md](SPEC.md) is binding
+for everything else, and doesn't cover them until §1 and §4 move into it.
 
 The research behind it is in
 [research/sheet-output.md](research/sheet-output.md). Designs that build today
@@ -258,10 +258,10 @@ has been.
 | 39 | **Plates** is By shape or Together. By shape, the default, gives triangles, pentagons and so on their own files, so each can have its own filament. Connectors always have theirs. | Locked, built |
 | 40 | Fit has its own scale here, 0 to 0.4 mm in tenths, read off a printed fit tile. The default, 0.2, is what the first tile gave on a Core One for a smooth tab; a ridged one wanted 0.3. | Locked, built |
 | 41 | Two things to print first: the fit tile with its handles, and one corner of the design, a connector with the panels round it trimmed. Each panel is cut square to its seams, 20 mm or more from the corner, so the ends line up. | Locked, built |
-| 42 | To be tried first on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. The tile is done on the Core One. The first corner test, on the A1, needed force and its edges didn't line up, which led to 44. The corrected one lined up and went together, but still took some force, which led to 45. | Started |
+| 42 | To be tried first on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. The tile is done on the Core One. The first corner test, on the A1, needed force and its edges didn't line up, which led to 44. The corrected one lined up and went together, but still took some force, which led to 45. With 45 it fits pretty well. A whole model is still to print. | Test pieces done |
 | 43 | Numbers are left off, whatever Labels says, where any panel fits any place for its shape, as in the default design: they would only take print time. Otherwise they are recessed 0.4 mm on the inside. The instructions list which edges take which loose clip, where there is more than one kind. | Built |
 | 44 | Parts allow for how they print, not only for their exact shapes. A tab that's snug at a Fit has used all of it, so each wall is taken to grow by a quarter of Fit. A sloping side also stands out by half a layer's step, taken as 0.1 mm of height. So panels stay back from their seams by 0.05 mm, a quarter of Fit and that step, and leaning tabs are thinned by it. The fit tile's tabs lean like the connectors'. Before this, seams and tabs ran into each other once printed, though the exact shapes were clear. Cut's printed connectors don't have it. Built 2026-12-30. | Built, seams and edges line up in print |
-| 45 | Connectors' tabs, and loose clips', are 0.05 mm smaller on every side than the fit tile's, which is one step of Fit. The tile finds the slot a single tab is snug in, but a panel goes on several at once. The slots don't change, so panels already printed still fit. Built 2026-12-30. | Built, to be printed |
+| 45 | Connectors' tabs, and loose clips', are 0.05 mm smaller on every side than the fit tile's, which is one step of Fit. The tile finds the slot a single tab is snug in, but a panel goes on several at once. The slots don't change, so panels already printed still fit. Built 2026-12-30. | Built, fits in print |
 
 Left for later: a colour for each face, one 3MF for the whole job, faces split
 across two plates, tabs that snap in, and seams held by glue alone. Spiked
@@ -322,8 +322,12 @@ Written to move into the spec:
    the model as it rests. The Build rows stay in `sheet-mode.js`: they are
    built from `JOB_DEFS` and Print doesn't use them, so `ui.js` keeps
    Print's.
-   Panels came in 0.20.0 and works the same way. It needs its fit tile, a corner
-   test and one finished model printed (42) before the README can say more.
+   Panels came in 0.20.0 and works the same way. Its fit tile and corner test
+   fit (42); it needs one finished model printed before the README can say more.
+   **An adjustment for tolerance is wanted**, asked for 2026-12-30, so that
+   other printers and filaments can be made to fit. Today only Fit can be
+   changed: the allowances in 44 and 45 are fixed, and come from a few test
+   pieces. Not designed yet.
 4. **Give closed faces a way out: to do.** When no Border opens them, offer the
    size that does, found the same way the Border fix is.
 5. **The zip: to do** (§3, 21). Links are done (23).
