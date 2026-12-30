@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import initManifold from "../vendor/manifold/manifold.js";
 import { compileShape } from "../src/compile.js";
 import { fromFaceFrame } from "../src/faceframe.js";
-import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, normalizeJob, produce, runJob, serializeJob, sheetViews, shapeOnly, summarize } from "../src/production/index.js";
+import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, normalizeJob, produce, runJob, serializeJob, settingNote, sheetOptions, sheetViews, shapeOnly, summarize } from "../src/production/index.js";
+import { buildSheet } from "../src/sheet/index.js";
 import { PRINT_BEDS } from "../src/sheet/printclips.js";
 import { standing } from "../src/sheet/connectors.js";
 import { slotDepth } from "../src/sheet/printpanels.js";
@@ -251,6 +252,24 @@ describe("the Panels process", () => {
     // Nothing about lasers, boards or sanding in what it says.
     const text = [...files.map((f) => f.detail), files.at(-1).bytes(), ...summarize(prod)].join("\n");
     assert.doesNotMatch(text, /laser|kerf|\bcut\b|sand|engrav|plywood/i);
+  });
+
+  it("gives a test too big for one bed a file for each bed", async () => {
+    const prod = plan(), whole = prod.sheet.tests[1], job = { ...sheetOptions(prod.job, prod.state), printBed: { w: 66, h: 66 } };
+    const small = await finishProduction({ ...prod, sheet: buildSheet(prod.skeleton, job) });
+    const corner = small.sheet.tests.filter((x) => x.test === "corner-test"), names = (beds) => beds.flatMap((b) => b.items.map((i) => i.part.name)).sort();
+    assert.ok(corner.length > 1);
+    assert.deepEqual(names(corner), names([whole]), "every part is on one of them");
+    assert.deepEqual(corner.map((x) => [x.id, x.label]).slice(0, 2), [["corner-test", "Corner test 1"], ["corner-test-2", "Corner test 2"]]);
+    const files = listArtifacts(small).filter((f) => f.id.startsWith("corner-test"));
+    assert.equal(files.length, corner.length);
+    for (const f of files) assert.match(f.detail, /^Then this/);
+  });
+
+  it("says when numbers aren't needed, for Panels only", () => {
+    const prod = plan(), note = (process) => settingNote({ ...prod, process }, "labels");
+    assert.match(note("panels"), /^Not needed here/);
+    assert.equal(note("cut"), "", "Labels in Cut is a setting of its own");
   });
 
   it("says where loose clips go, and which edges to glue", async () => {

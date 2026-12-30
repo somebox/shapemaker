@@ -75,15 +75,18 @@ function printedSheet(extracted, res, opts) {
     ...clipPlates(parts.filter((p) => p.kind !== "panel"), bed, opts.sprues),
   ];
   const tests = [];
+  // On as many beds as it takes, a file each, so no part is ever left out.
+  const toTry = (test, label, parts, more) => onBed(parts, bed).forEach((plate, i, all) =>
+    tests.push({ id: i ? `${test}-${i + 1}` : test, test, label: all.length > 1 ? `${label} ${i + 1}` : label, ...more, ...plate }));
   if (opts.coupon) {
-    tests.push({ id: "fit-tile", label: "Fit tile", ...onBed(fitTile(dims, toothProfile), bed)[0] });
+    toTry("fit-tile", "Fit tile", fitTile(dims, toothProfile));
     // The corner most of the design's are like.
     const kind = connectorKinds.reduce((best, k) => (best && best.uses.length >= k.uses.length ? best : k), null);
     if (kind) {
       const { con } = kind.uses[0], round = cornerPanels(con, (id) => panels.find((p) => p.panel === id));
       const connector = parts.find((p) => p.kind === "connector" && p.vertex === con.vertex);
       // By itself, whatever Sprues says: it's to be tried straight away.
-      tests.push({ id: "corner-test", label: "Corner test", vertex: con.vertex, ...onBed([connector, ...round], bed)[0] });
+      toTry("corner-test", "Corner test", [connector, ...round], { vertex: con.vertex });
     }
   }
   const loose = looseParts(plates);

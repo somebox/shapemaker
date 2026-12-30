@@ -190,7 +190,7 @@ function panelArtifacts(prod, stem0, name0) {
     const name = `${stem}_${view.id}`, test = view.kind === "test";
     return {
       id: view.id, group: test ? TESTS.panels : MODEL, name: `${name}.stl`, mime: "model/stl",
-      detail: test ? `${TEST_DETAIL[view.id]} · ${bed.label}` : plateDetail(view.plate, prod, bed),
+      detail: test ? `${TEST_DETAIL[view.plate.test]} · ${bed.label}` : plateDetail(view.plate, prod, bed),
       thumb: () => thumbSvg(view.items, bed, SHEET_FILL.plate, view.plate.panels ? panelTint(view.plate.group) : PLATE_CLIP, true),
       bytes: () => writeBinaryStl(plateMesh(view.plate, prod.sheet.dims.t), { header: name }),
     };

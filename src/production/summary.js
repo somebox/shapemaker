@@ -21,7 +21,7 @@ export const sandAngle = ({ angles }) => `${span([angles[0], angles.at(-1)])}°`
  */
 export function settingNote(prod, key) {
   if (!prod?.ok || !["cut", "panels"].includes(prod.process)) return "";
-  if (key === "labels") return prod.sheet.stats.alike && prod.job.panels.labels ? "Not needed here: any panel fits any place for its shape." : "";
+  if (key === "labels") return prod.process === "panels" && prod.sheet.stats.alike && prod.job.panels.labels ? "Not needed here: any panel fits any place for its shape." : "";
   if (key === "edges") {
     const { on, angles, addMm, gapMm, marked } = prod.sheet.stats.sanding;
     if (!gapMm) return "";
