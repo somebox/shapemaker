@@ -240,6 +240,27 @@ test. `src/panel-model.js` draws the tabs.
 | 33 | The project is one of the files, for the app and the CLI. Downloading it is a Save. Built 2026-12-28. | Locked, built |
 | 34 | A project file dropped anywhere on the page opens like Open, but not under a Split preview. Built 2026-12-28. | Locked, built |
 
+### Panels
+
+A fourth process, agreed 2026-12-30: the faces and the connectors are all 3D
+printed, flat, and put together by hand. It uses Cut's engine. None of it has
+been printed yet.
+
+| # | Decision | Status |
+|---|---|---|
+| 35 | **Panels** is a process of its own, between Print and Cut on the Build switch, which changes 1. As a choice inside Cut, about half of Cut's settings wouldn't apply, plywood and PLA would share one Sheet and Fit, and Cut's Build tab, already the longest, would grow. | Locked |
+| 36 | A panel prints with its outside face on the bed, and its edges at the angle that closes the seam. They then lean inward as they rise, so they need no supports; pockets and numbers open upward; and the outside takes the bed's finish. A small chamfer round the bed side keeps a squashed first layer from holding seams open, and leaves a fine groove along each. | Locked |
+| 37 | Joints are sized as for 2 mm sheet, whatever the panels' thickness. In Cut they grow with it, which closes 20 of the 32 faces of a 100 mm icosidodecahedron in 3 mm; at this size none closes. Thickness is 2.5 to 6 mm, 3 by default. | Locked |
+| 38 | **Tabs** is Hidden or Through. Hidden, the default, stops the slot 1 mm short of the outside; the tabs can't then be pushed out again, so it's a choice. | Locked |
+| 39 | **Plates** is By shape or Together. By shape, the default, gives triangles, pentagons and so on their own files, so each can have its own filament. Connectors always have theirs. | Locked |
+| 40 | Fit has its own scale here, 0 to 0.4 mm in tenths, read off a printed fit tile. The default, 0.2, is a guess until one has been printed. | Locked |
+| 41 | Two things to print first: the fit tile with its handles, and one corner of the design, a connector with the panels round it trimmed. | Locked |
+| 42 | First tried on a Prusa Core One and a Bambu A1 mini, both with a 0.4 mm nozzle. | Locked |
+
+Left for later: a colour for each face, one 3MF for the whole job, faces split
+across two plates, tabs that snap in, seams held by glue alone, and spiked
+shapes, whose valleys leave no room for connectors in Cut either.
+
 ### Saving
 
 | # | Decision | Status |
