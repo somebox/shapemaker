@@ -143,9 +143,9 @@ describe("printed panels", () => {
         }
       });
 
-      it("go together as printed too, with walls out of true by what Fit allows", () => {
+      it("go together as printed too, with walls out of true by what Fit allows and a little more", () => {
         // A tab that's snug at a Fit has used all of it: a quarter for each of the four walls.
-        const { connector, panels } = printedCorner(prod, prod.sheet.dims.c / 4);
+        const { connector, panels } = printedCorner(prod, prod.sheet.dims.c / 4 + 0.02);
         const shared = (a, b) => { const both = a.intersect(b), mm3 = both.volume(); both.delete(); return mm3; };
         const out = (p, mm) => p.m.translate(p.normal.map((x) => x * mm));
         // Home, a panel rests on the steps of a sloping shoulder. From there out, its tab touches nothing.

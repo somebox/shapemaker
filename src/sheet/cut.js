@@ -34,7 +34,7 @@ import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
 import { connectorAt, connectorBodies, connectorKinds, connectorSolids, overhangOf, slotRadii, sturdy, tabHandle, LEAN_MAX, LIPS, tabWidths } from "./connectors.js";
 import { chamferOf, chamferedOutline } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
-import { CLOSE_MOST, EASE_MM, JOINT_MM, marked, panelFaces, slotDepth } from "./printpanels.js";
+import { CLOSE_MOST, EASE_MM, JOINT_MM, TAB_PLAY, marked, panelFaces, slotDepth } from "./printpanels.js";
 
 const D2R = Math.PI / 180;
 
@@ -291,7 +291,7 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, deep: slots.deep, endPlay, made, grip: opts.gripMm ?? 0, ...commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, deep: slots.deep, endPlay, made, play: made ? TAB_PLAY : 0, grip: opts.gripMm ?? 0, ...commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
     // A printed tab's chamfers clear an eased corner of its slot; one cut
     // from the sheet is square, and needs the slot square.
     slotCorner: printed ? Math.min(corner, tabChamfer(tw, t)) : 0,
@@ -420,7 +420,7 @@ function cutWith(extracted, opts, size) {
       const part = printed
         ? { ...clipPart(p, letter, { ...dims, kerf: 0, labels: false, printed }), print: true }
         : clipPart(p, letter, { ...dims, kerf, labels });
-      parts.push({ ...part, joint: p.joint.id, at, thick: tw });
+      parts.push({ ...part, joint: p.joint.id, at, thick: tw - 2 * dims.play });
     }
   }
 
@@ -1065,16 +1065,16 @@ function panelIdLabel(text, outline, sides) {
  * panels' inner surfaces leave the edge point O at the dihedral θ, the clip
  * sits on the inside and sends one tab through each panel's slot.
  */
-function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed, corner, sprues }) {
+function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, grip, printed, corner, sprues, play }) {
   const a = plan.th;
   const dA = [-1, 0], nA = [0, 1], dB = [-Math.cos(a), -Math.sin(a)], nB = [Math.sin(a), -Math.cos(a)];
   const bisIn = [Math.cos(Math.PI + a / 2), Math.sin(Math.PI + a / 2)];
-  const hc = plan.trim + web, b = hc + w + reach;
+  const hc = plan.trim + web, b = hc + w + reach, near = hc + play, far = hc + w - play;
   const A = (s) => mul(dA, s), B = (s) => mul(dB, s);
   const Q = mul(bisIn, D / Math.sin(a / 2));
   let poly = [
-    A(b), A(hc + w), add(A(hc + w), mul(nA, long)), add(A(hc), mul(nA, long)), A(hc), [0, 0],
-    B(hc), add(B(hc), mul(nB, long)), add(B(hc + w), mul(nB, long)), B(hc + w), B(b),
+    A(b), A(far), add(A(far), mul(nA, long)), add(A(near), mul(nA, long)), A(near), [0, 0],
+    B(near), add(B(near), mul(nB, long)), add(B(far), mul(nB, long)), B(far), B(b),
     add(B(b), mul(nB, -D)), Q, add(A(b), mul(nA, -D)),
   ];
   // Between two panels this close the arms' backs would cross past their
@@ -1084,11 +1084,11 @@ function clipPart(plan, letter, { t, long, w, web, reach, D, tw, kerf, labels, g
   // the heel. Corners against the panels and the slot tabs stay square.
   poly = filletCorners(poly, poly.map((_, i) => (i === 11 || i === 13 ? D : i === 12 ? D / 3 : 0)));
   if (area(poly) < 0) poly = poly.reverse();
-  const teeth = [[A, dA, nA], [B, dB, nB]].flatMap(([on, d, n]) => tabTeeth(on(hc), on(hc + w), d, n, long, grip));
+  const teeth = [[A, dA, nA], [B, dB, nB]].flatMap(([on, d, n]) => tabTeeth(on(near), on(far), d, n, long, grip));
   let cut = poly;
   if (!printed) {
     // Its tabs' tips are eased; everything that bears on a panel stays square.
-    const tips = [hc, hc + w].flatMap((x) => [add(A(x), mul(nA, long)), add(B(x), mul(nB, long))]);
+    const tips = [near, far].flatMap((x) => [add(A(x), mul(nA, long)), add(B(x), mul(nB, long))]);
     poly = withTeeth(poly, teeth);
     cut = offsetPolygon(poly, kerf / 2);
     if (corner) cut = roundCorners(cut, poly.map((p) => (tips.some((q) => len(sub(p, q)) < 1e-9) ? corner + kerf / 2 : 0)));

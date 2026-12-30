@@ -362,9 +362,10 @@ export function standing(kind, { con, first }) {
  *   long: a tab's length; teeth: a tab's tooth profile from the shoulder up,
  *   as [height, how far out]; sprues: with posts that hold up the ends of
  *   steep tabs; made: for printed panels, where leaning tabs are thinned by
- *   what their layers add, so Fit means the same however far one leans
+ *   what their layers add, so Fit means the same however far one leans;
+ *   play: how much smaller than its shape a tab is all round
  */
-export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues = false, made = false }) {
+export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues = false, made = false, play = 0 }) {
   const posts = [];
   const add_ = [upright(con.plate, ringAt(con.plate, BASE))];
   for (const a of con.arms) {
@@ -373,7 +374,7 @@ export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues
     add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, n, n + 1], a.top.map((_, i) => i + 1)]));
     const place = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
     const slope = undercut(a, long);
-    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope, thin: made ? thinning(a.lean) : 0 }));
+    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope, thin: made ? thinning(a.lean) : 0, play }));
     if (sprues && a.lean > LEAN_MAX) posts.push(...postsFor(con, a, long, slope, place));
   }
   for (const { strip, top } of linksOf(con)) add_.push(loft([ringAt(strip, RIM), top]));
@@ -486,17 +487,18 @@ export const overhangOf = (con, { long }) =>
  * means the same on each.
  * @param {TabShape} shape
  * @param {(x: number, y: number, z: number) => number[]} stand  from the tab's axes, z up from its foot
- * @param {{ t: number, tw: number, teeth: number[][], slope?: number, thin?: number }} d
- *   slope: how fast its low side draws in; thin: how far its high side and its low one are moved in
+ * @param {{ t: number, tw: number, teeth: number[][], slope?: number, thin?: number, play?: number }} d
+ *   slope: how fast its low side draws in; thin: how far its high side and its low one are moved in;
+ *   play: how far all of its sides are
  */
-function tabSolids(shape, stand, { t, tw, teeth, slope = 0, thin = 0 }) {
+function tabSolids(shape, stand, { t, tw, teeth, slope = 0, thin = 0, play = 0 }) {
   const lead = Math.min(0.5, 0.3 * t), nip = 0.3;
   const { radii } = shape, eased = (ring) => (radii ? roundCorners(ring, radii) : ring);
   // The low side comes in by twice `thin` and the whole tab moves down by it, so each side loses it once.
   const place = (x, y, z) => stand(x + thin, y, z), back = (z) => slope * Math.max(0, z) + 2 * thin;
-  const ring = (z, inset) => eased(shape.ring(inset, back(z))).map(([x, y]) => place(x, y, z));
+  const ring = (z, inset) => eased(shape.ring(play + inset, back(z))).map(([x, y]) => place(x, y, z));
   const out = [loft([ring(-0.8, 0), ring(0, 0), ring(t - lead, 0), ring(t, nip)])];
-  const tip = shape.ring(0, back(t));
+  const tip = shape.ring(play, back(t));
   for (const i of teeth.length ? shape.flanks : []) {
     const p = tip[i], q = tip[(i + 1) % tip.length], u = unit(sub(q, p)), o = [u[1], -u[0]];
     // Clear of the eased corners.
