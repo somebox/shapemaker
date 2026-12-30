@@ -1,11 +1,10 @@
 # Production: from a shape to the files that make it
 
-Status: design for the first release with new outputs, written 2026-10-31.
-[SPEC.md](SPEC.md) stays binding for what ships today. This file holds the
-architecture, which is built, and the decisions for that release, which are
-not shipped yet. Since 2026-11-29 Cut and Fold are in the app without a flag,
-through the Print / Cut / Fold switch in the Build tab. When they ship, §4 moves
-into the spec.
+Status: Cut and Fold shipped in 0.17.0 (2026-12-11), behind the Print / Cut /
+Fold switch in the Build tab. This file, begun 2026-10-31 as the design for
+that release, holds the architecture, the decisions and their state, and
+what's left (§5). [SPEC.md](SPEC.md) is binding for everything else, and
+doesn't cover Cut and Fold until §1 and §4 move into it.
 
 The research behind it is in
 [research/sheet-output.md](research/sheet-output.md). Designs that build today
@@ -41,8 +40,7 @@ draws:
 | Printed shell | depth, wall, wall mode, sides, break out, rounding, quality | Print only |
 
 So a Wall that would fail a print can't fail a laser job, and dragging a
-slider in Cut needn't solidify a shell. The CLI works this way today; the app
-gets there in step 3 of §5.
+slider in Cut doesn't solidify a shell, in the app or the CLI.
 
 ### Layers
 
@@ -121,7 +119,8 @@ own.
 
 ## 2. What the mockup showed
 
-Reviewing `?sheet` on the real app, 2026-10-31.
+Reviewing the prototype on the real app, 2026-10-31, when it was behind
+`?sheet`. The pictures are from then: the Export dialog is now the Files tab.
 
 ![Cut: the parts assembled in the viewer](images/production-cut-3d.jpg)
 
@@ -147,45 +146,49 @@ dialog. Changed during this review:
 - **Score gets a test strip**, since scoring power depends on the machine and
   the stock.
 - **Download all is staggered.** It clicked every file in one tick, which
-  browsers coalesce or block.
+  browsers coalesce or block. Since 0.19.0 each group of files has its own
+  download, staggered the same way (31).
 - **Print's Sides option Cut is now Through**, so Cut names one thing.
 
-The panel around it was the weak part, and §3 replaces it. Also still wrong,
-and fixed by the release (§5):
+The panel around it was the weak part, and §3 replaced it. One thing the
+review found is still wrong:
 
 - **Cut's first impression is a dead end.** Choosing Cut on the default 100 mm
-  icosidodecahedron closes all 32 faces and offers no fix, because no Border
-  clears a 3 mm clip's arm at that size. The warning needs a way out.
-- **Fold's face click also turns the model**, because it reuses the
-  resting-face pick. Only the net should change.
-- **The app still goes through the shell in Cut and Fold**, because it calls
-  `compile()` in every mode. Every edit builds a shell, and a design only a
-  print would refuse is refused here too, with the error on a row Cut hides.
-- **Job edits don't mark the project modified** yet.
+  icosidodecahedron closes 31 of its 32 faces, leaves 40 of 60 edges to glue,
+  and offers no fix, because no Border clears a 3 mm clip's arm at that size.
+  The warning needs a way out (§5, step 4).
+
+Fixed in 0.17.0:
+
+- Fold's face click also turned the model, because it reused the resting-face
+  pick. Now only the net changes.
+- Every edit in Cut and Fold built a shell, and a design only a print would
+  refuse was refused there too, with the error on a row Cut hides.
+- Job edits didn't mark the project modified.
 
 ## 3. Decisions for the first release
 
-All of these are settled, whether or not they're built yet; §2 and §5 say
-what's left.
+All of these are settled. "Built" means it's in the app; only the zip (21)
+isn't yet. §5 says what else is left.
 
 ### What it makes
 
 | # | Decision | Status |
 |---|---|---|
-| 1 | Three processes on one **Build** switch, at the top of the Build tab: Print, Cut, Fold. Print is the default, so every existing link and project opens as it does now. | Locked |
-| 2 | Every shape works in every process. Shape and Openings don't change with the process, except how Cut divides an opening (8a). | Locked |
-| 3 | Cut joins: Clips, Ties, Fingers. One choice per design; edges it can't serve fall back and the status line counts them. | Locked |
-| 4 | Clip options stay, collapsed: Size (Auto, S, M, L), Per edge, Place. | Locked |
-| 5 | Printed clips ship in the first release, with Width and Print bed. Hybrid laser and print is the distinctive output, and the plates are checked as closed solids. | Locked |
+| 1 | Three processes on one **Build** switch, at the top of the Build tab: Print, Cut, Fold. Print is the default, so every existing link and project opens as it does now. | Locked, built |
+| 2 | Every shape works in every process. Shape and Openings don't change with the process, except how Cut divides an opening (8a). | Locked, built |
+| 3 | Cut joins: Clips, Ties, Fingers. One choice per design; edges it can't serve fall back and the status line counts them. | Locked, built |
+| 4 | Clip options stay, collapsed: Size (Auto, S, M, L), Per edge, Place. | Locked, built |
+| 5 | Printed clips ship in the first release, with Width and Print bed. Hybrid laser and print is the distinctive output, and the plates are checked as closed solids. | Locked, built |
 | 6 | Place offers **Middle** (loose clips) and **Intersections** (one printed connector at each vertex, a tab for every panel there). A connector prints on the flat side that faces the middle of the shape, so it needs no supports unless its tabs are thin and lean far over, which Cut warns about, and its letter goes there. There is no Weld setting. Middle is the default until a connector has been printed and tried. Changed 2026-12-26 from Corners with Weld off. Since 2026-12-27 a tab follows its panel's corner instead of being a rectangle, so the opening can come closer; wide corners get narrower or plain tabs where that holds more edges. The new shape hasn't been cut or printed. | Locked, built |
-| 6a | **Grip** puts teeth on clip tabs, named by the sheet they suit (Off, MDF, Ply, Card) but only a tooth height underneath, so there is still no material library (9). Off until tried: the heights are guesses, and the grip test is how to choose. For connectors the test's handles carry the design's commonest tab, standing as it prints on a connector. | Built |
+| 6a | **Grip** puts teeth on clip tabs, named by the sheet they suit (Off, MDF, Ply, Card) but only a tooth height underneath, so there is still no material library (9). Off by default. Ply's height, 0.35 mm, is from a test in 2 mm plywood (2026-12-27); MDF's and Card's are guesses either side of it, and the grip test is how to choose. For connectors the test's handles carry the design's commonest tab, standing as it prints on a connector. | Built |
 | 6b | **Sprues** join the printed parts on a plate; posts under steep tabs are part of them. Off until a plate has been printed. They only add to a plate: every part is the same with and without them. Runners go by the plate's rows since 2026-12-28, one in every gap and a tie at both ends of each row, instead of wherever two parts are closest. So a clip at the end of a row has one hold, where some had two. So a tab leaning over 50° is still cut back below, and its post holds the end; left whole on posts alone, the slicer still asked for supports. Added 2026-12-27. | Built |
 | 6c | **Edges** is Square or Sanded. Sanded adds sheet thickness × tan(half of what the dihedral lacks of 180°) to each side, to be taken off the inside, so the inside face and every joint stay where they were. Angles are given from square, as a sander's table is set. Past 45° an edge stays square. Where angles differ they are engraved, and every edge number then sits in a box with its angle outside (2026-12-28). Added 2026-12-27. | Built |
 | 6d | **Ease corners** is on by default, at 0.5 mm. Slots for laser-cut clips stay square: the clips' tabs are, and there's no room beside them for a radius. Added 2026-12-27. | Built |
-| 7 | Fold joins: Tape, Flaps, Sew. Sew has Allowance and Holes. | Locked |
-| 8 | One openings rule everywhere: a joint's footprint closes the whole face, never part of it, and the status line offers the Border that opens it. | Locked |
+| 7 | Fold joins: Tape, Flaps, Sew. Sew has Allowance and Holes. | Locked, built |
+| 8 | One openings rule everywhere: a joint's footprint closes the whole face, never part of it, and the status line offers the Border that opens it. | Locked, built |
 | 8a | In Cut, Subdivide divides the opening a face would have undivided, so the border the joints sit in stays the same width all round. Print and Fold divide the face itself. Decided 2026-12-27. | Built |
-| 9 | No material library. Sheet thickness, kerf and Fit are the whole model. No laser power or speed. | Locked |
+| 9 | No material library. Sheet thickness, kerf and Fit are the whole model. No laser power or speed. | Locked, built |
 
 ### The panel
 
@@ -206,8 +209,8 @@ test. `src/panel-model.js` draws the tabs.
 |---|---|---|
 | 10 | Every process-only row lives in Build, so switching process changes one tab. Print's rows are Shell, Wall, Rounding, Sides, Inner wall, Break out, Quality, Rests on, Material and Mass. | Locked, built |
 | 11 | Board and Labels are in Build: machine profiles, sheet sizes and Custom. Cut defaults to the Falcon A1, Fold to A4. Each process keeps its own. | Locked, built |
-| 12 | Labels: edge numbers on the inside of each pair, with a Labels switch; numbers go on the seam allowance when sewn. | Locked |
-| 13 | The word in the UI is **Build**; the word in code and files is `process`. | Locked |
+| 12 | Labels: edge numbers on the inside of each pair, with a Labels switch; numbers go on the seam allowance when sewn. | Locked, built |
+| 13 | The word in the UI is **Build**; the word in code and files is `process`. | Locked, built |
 | 14 | Print's Sides option **Cut** is renamed **Through**. Its stored value was already `through`, so no file changes. | Locked, built |
 | 25 | Four tabs on every screen: Shape, Openings, Build, Files. Form and Make go. Each tab's caption shows its current value, so the design stays readable at a glance. | Locked, built |
 | 26 | One field replaces the three-column row: label and value above the slider, two side by side, and at least 44 px to touch on a phone. | Locked, built |
@@ -220,18 +223,18 @@ test. `src/panel-model.js` draws the tabs.
 
 | # | Decision | Status |
 |---|---|---|
-| 15 | 3D shows the real parts assembled. **Flat** joins the viewport toggles; clicking a part goes back to 3D and lights it up. | Locked |
-| 16 | Print risk, Section and Split hide in Cut and Fold. Section can't cut through plates yet. | Locked |
-| 17 | Clicking a face in Fold centres the net, and doesn't turn the model. | Locked |
+| 15 | 3D shows the real parts assembled. **Flat** joins the viewport toggles; clicking a part goes back to 3D and lights it up. | Locked, built |
+| 16 | Print risk, Section and Split hide in Cut and Fold. Section can't cut through plates yet. | Locked, built |
+| 17 | Clicking a face in Fold centres the net, and doesn't turn the model. | Locked, built |
 
 ### Files
 
 | # | Decision | Status |
 |---|---|---|
 | 18 | One list of files, in the Files tab, in every process, replacing Export STL, Export SVG and the Export dialog. The Export button beside the status opens that tab. Print goes through `listArtifacts()` too. | Locked, built |
-| 19 | Sheet files are SVG in millimetres, one per board, one colour per operation: red cut, blue valley, light blue mountain, black engrave. No DXF. | Locked |
-| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test \| _instructions]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked |
-| 21 | A group's download makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback. | Locked |
+| 19 | Sheet files are SVG in millimetres, one per board, one colour per operation: red cut, blue valley, light blue mountain, black engrave. No DXF. | Locked, built |
+| 20 | Files are named `<stem>_<process>_<join>[_<sheet>mm][_boardN \| _fit-strip \| _fold-strip \| _clipsA[-n] \| _connectors[-n] \| _grip-test \| _instructions]`. Connectors took the place of `_corners` on 2026-12-26, with 6. | Locked, built |
+| 21 | A group's download makes one `.zip`, from a small store-only writer with no dependency, because a five-file job otherwise trips the browser's multiple-downloads prompt. Stagger stays as the fallback, and is what each group's download does today. | Locked, not built |
 | 31 | Two groups: what to try first (Fit test in Cut, Score test in Fold), then Model files: SVGs, STLs, the project and the instructions together. Each has its own download and there is none for everything, so a new Fit fetches the model without the test. Built 2026-12-28. | Locked, built |
 | 32 | What to do with the files is a Markdown file among them, not text in the tab. It's left out where there's nothing to say, as in Print, and until every print file is made. Built 2026-12-28. | Locked, built |
 | 33 | The project is one of the files, for the app and the CLI. Downloading it is a Save. Built 2026-12-28. | Locked, built |
@@ -243,7 +246,7 @@ test. `src/panel-model.js` draws the tabs.
 |---|---|---|
 | 22 | A project's job is an optional `production` block, kept even by a session that doesn't use it, across Undo too. `formatVersion` stays 1: the block never changes the shape, and older apps ignore it. A project without one opens in Print. | Locked, built |
 | 23 | Links carry the job as a second segment after the state, and only when it isn't Print. Today's links stay valid. The segment has the settings of the process in use alone, and follows them as they change, so a reload comes back to the same process; job edits are still no steps for Undo. A link without one opens in Print, or in the process in use when it's put in the address bar of an open app. Built 2026-12-28. | Locked, built |
-| 24 | Each process's last settings stay in the browser as a convenience only, like the panel's open groups. | Locked |
+| 24 | Each process's last settings stay in the browser as a convenience only, like the panel's open groups. | Locked, built |
 
 ## 4. Acceptance for the release
 
@@ -268,34 +271,38 @@ Written to move into the spec:
 
 ## 5. Order of work
 
-1. **Test cuts first.** These need hands, and they're the gate on everything
-   below: nothing here has been cut, folded or sewn. The files are in
-   [examples/test-cuts/](examples/test-cuts/).
+1. **Test cuts: started.** They need hands. They were meant to gate the
+   release, but Cut and Fold shipped before them, so the README says how little
+   has been tried. Tried so far: the grip test's printed handles in the fit
+   strip's slots, in 2 mm plywood, which set Ply's grip and the length of
+   printed tabs
+   ([results](research/sheet-output.md#82-clip-finish-and-printed-clips)). Still
+   to do, with the files in [examples/test-cuts/](examples/test-cuts/):
    - Paper dodecahedron on A4: does the score strip fold, and does the net
      close?
-   - 2 mm plywood, clips: does the fit strip give a reading, and does it hold?
+   - 2 mm plywood, clips: does the fit strip give a reading, and does the
+     finished model hold?
    - 2 mm plywood, fingers.
-   - A felt seam sample, and one printed clip in the fit strip.
-2. **Rebuild the panel.** Built on the `panel-tabs` branch. This doesn't wait
-   for step 1: nothing a test cut can show changes where a control sits, and
-   phones get a usable app sooner. It ships for Print alone, with Cut and Fold
-   still behind `?sheet`. What's left is to try it on a new user.
-3. **Ship Cut and Fold.** Needs steps 1 and 2. In the app since 2026-12-04:
-   `?sheet` is gone, the styles are in `index.html`, `main.js` builds the
-   shape alone (`compileShapeView()`) in Cut and Fold, job edits mark the
-   project modified, and a Fold click or step moves the net's centre (the
-   job's `rootFace`) and leaves the model as it rests. The Build rows stay in
-   `sheet-mode.js`: they are built from `JOB_DEFS` and only Cut and Fold use
-   them, so `ui.js` keeps Print's. Left: the test cuts of step 1.
-4. **Give closed faces a way out.** When no Border opens them, offer the size
-   that does, found the same way the Border fix is.
-5. **The zip** (§3, 21). Links are done (23).
-6. **Promote.** Move §1 and §4 into the spec, cut the release, and update the
-   README and changelog.
+   - A felt seam sample.
+   - What came after the plywood test: corner-shaped tabs, sanded edges, eased
+     corners, sprues, and boxed edge numbers.
+2. **Rebuild the panel: done**, merged 2026-11-02 and shipped in 0.17.0. What's
+   left is to try it on a new user and on a real phone.
+3. **Ship Cut and Fold: done** in 0.17.0. The app builds the shape alone
+   (`compileShapeView()`) in both, job edits mark the project modified, and a
+   Fold click or step moves the net's centre (the job's `rootFace`) and leaves
+   the model as it rests. The Build rows stay in `sheet-mode.js`: they are
+   built from `JOB_DEFS` and only Cut and Fold use them, so `ui.js` keeps
+   Print's.
+4. **Give closed faces a way out: to do.** When no Border opens them, offer the
+   size that does, found the same way the Border fix is.
+5. **The zip: to do** (§3, 21). Links are done (23).
+6. **Promote: partly done.** The release, the README and the changelog are out.
+   Left: move §1 and §4 into the spec.
 
 ## 6. Later
 
-Not in the first release:
+Not scheduled:
 
 - Vertex hubs as a fourth Cut join.
 - DXF, and true nesting (SVGnest) in place of shelf packing.

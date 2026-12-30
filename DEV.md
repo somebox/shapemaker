@@ -102,7 +102,7 @@ and a job into files; `src/sheet/` is the laser and fold engine under it. In
 the app, the Print / Cut / Fold switch at the top of the Build tab picks the
 process; Cut and Fold add their rows, the Flat view and their files in the
 Files tab (`src/sheet-mode.js`). The
-design, the layer rules and the decisions for the first release are in
+design, the layer rules, the decisions and what's left to do are in
 [docs/PRODUCTION.md](docs/PRODUCTION.md). To add a setting, add a row to
 `JOB_DEFS` in `src/production/job.js`: the panel, flags and file format follow.
 
@@ -207,7 +207,8 @@ Static hosting only:
 
 - Every path is `./`-relative — no leading `/`
 - `.nojekyll` at the repo root so Pages does not run Jekyll on `vendor/`
-- Published artifact: `index.html`, `src/`, `vendor/`, `.nojekyll` (~1.4 MB)
+- Published artifact: `index.html`, `src/`, `vendor/`, `presets.json`,
+  `.nojekyll` (~4 MB)
 
 **Pages source must be "GitHub Actions"** (*Settings → Pages*), not "Deploy
 from a branch" — `docs/` is documentation, not the site root.
@@ -229,7 +230,7 @@ from a branch" — `docs/` is documentation, not the site root.
 
 - [`docs/SPEC.md`](docs/SPEC.md) — product behavior and architecture
 - [`docs/PROJECT_FORMAT.md`](docs/PROJECT_FORMAT.md) — portable projects
-- [`docs/PRODUCTION.md`](docs/PRODUCTION.md) — shape vs production, and first-release decisions
+- [`docs/PRODUCTION.md`](docs/PRODUCTION.md) — shape vs production, decisions, and what's left
 - [`docs/examples/`](docs/examples/) — designs for each output, and test cuts
 - [`docs/research/`](docs/research/sheet-output.md) — research notes, not binding
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — future work

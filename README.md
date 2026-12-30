@@ -49,10 +49,11 @@ which keeps a full border for the joints.
   sewn seams. Fold lines are scored (valley and mountain on their own
   layers), perforated or marked.
 
-Cut and Fold are new and untested on material: none of their files has been
-cut, folded or sewn yet. The [test cuts](docs/examples/test-cuts/) come
-first, and [`docs/PRODUCTION.md`](docs/PRODUCTION.md#5-order-of-work) tracks
-them.
+Cut and Fold are new and little tested on material. The fit strip and grip
+test have been tried in 2 mm plywood; no finished model has been recorded
+yet, and nothing has been folded or sewn. The
+[test cuts](docs/examples/test-cuts/) are the ones to make first, and
+[`docs/PRODUCTION.md`](docs/PRODUCTION.md#5-order-of-work) tracks them.
 
 | Fold, assembled | Fold, laid out flat |
 |---|---|
