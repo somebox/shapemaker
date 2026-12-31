@@ -71,7 +71,7 @@ function edgeLengthMultiset(positions, faces, digits = 6) {
 }
 
 describe("BASES registry", () => {
-  it("lists eleven regular bases plus the parametric globe, twisted globe, sphere, and random hull", () => {
+  it("lists twelve regular bases plus the parametric globe, twisted globe, sphere, and random hull", () => {
     assert.deepEqual([...BASE_IDS].sort(), [
       "cube",
       "cuboctahedron",
@@ -87,6 +87,7 @@ describe("BASES registry", () => {
       "rhombictriaconta",
       "sphere",
       "tetrahedron",
+      "truncatedicosa",
       "twistedglobe",
     ]);
     for (const id of BASE_IDS) {
@@ -116,6 +117,7 @@ describe("analytic per-base hull signatures", () => {
     icosahedron: { verts: 12, sig: [[3, 20]], radii: [[1, 12]] },
     icosidodeca: { verts: 30, sig: [[3, 20], [5, 12]], radii: [[1, 30]] },
     cuboctahedron: { verts: 12, sig: [[3, 8], [4, 6]], radii: [[1, 12]] },
+    truncatedicosa: { verts: 60, sig: [[5, 12], [6, 20]], radii: [[1, 60]] },
     rhombicosidodeca: {
       verts: 60,
       sig: [[3, 20], [4, 30], [5, 12]],

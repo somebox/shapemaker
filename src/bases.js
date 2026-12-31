@@ -13,6 +13,7 @@ import {
 } from "./points/platonic.js";
 import { icosidodecaPoints } from "./points/icosidodeca.js";
 import { cuboctahedronPoints } from "./points/cuboctahedron.js";
+import { truncatedIcosaPoints } from "./points/truncatedicosa.js";
 import { rhombicosidodecaPoints } from "./points/rhombicosidodeca.js";
 import {
   rhombicDodecaPoints,
@@ -87,6 +88,12 @@ export const BASES = Object.freeze({
     label: "Cuboctahedron",
     shortLabel: "Cubocta",
     points: cuboctahedronPoints,
+    regular: true,
+  },
+  truncatedicosa: {
+    label: "Truncated icosahedron",
+    shortLabel: "Soccer ball",
+    points: truncatedIcosaPoints,
     regular: true,
   },
   rhombicosidodeca: {

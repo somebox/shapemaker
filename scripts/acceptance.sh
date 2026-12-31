@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Acceptance: headless STL export → prototype/meshcheck.py.
 #
-# Matrix: 15 bases × 4 entries (3 shell combos + stress) = 60, plus
+# Matrix: 16 bases × 4 entries (3 shell combos + stress) = 64, plus
 # Draft/Fine on the default solid (2) + jittered random (1) + 3 random
-# seeds × Draft/Fine (6) + M5 irregular extremes (8) = 77, plus rounding,
+# seeds × Draft/Fine (6) + M5 irregular extremes (8) = 81, plus rounding,
 # truncate, split halves, subdiv+rounding, spike, the dual / ellipse
 # ring-ball cases, normal-axis and through openings, Smooth as a form, and Scaled
 # walls (every other case builds Even walls, the default). Count is EXPECTED below.
@@ -23,7 +23,7 @@ OUT="${ROOT}/test/out/acceptance"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 EXPORT=(node scripts/export-stl.mjs)
-EXPECTED=153
+EXPECTED=157
 
 while IFS=$'\t' read -ra parts; do
   [[ ${#parts[@]} -gt 0 ]] || continue

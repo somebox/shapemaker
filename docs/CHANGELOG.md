@@ -7,6 +7,15 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.20.0] — Unreleased
+
+### Added
+
+- **Truncated icosahedron**, the soccer ball: 12 pentagons and 20 hexagons,
+  with every side the same length. It's **Soccer ball** under Start from.
+  Truncate at 33% on an icosahedron comes close, but its longer sides are 3%
+  longer than the shorter ones.
+
 ## [0.19.0] — Unreleased
 
 ### Added
