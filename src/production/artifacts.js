@@ -12,6 +12,7 @@ import { boardSvg, LAYERS } from "../sheet/svg.js";
 import { plateMesh, PRINT_BEDS, CONNECTORS } from "../sheet/printclips.js";
 import { foldTestStrip, FOLD_STRIP_MM } from "../sheet/fold.js";
 import { GRIPS } from "../sheet/cut.js";
+import { PLAYS } from "../sheet/printpanels.js";
 import { packParts } from "../sheet/layout.js";
 import { BASES } from "../bases.js";
 import { serializeProjectV1 } from "../project-format.js";
@@ -261,12 +262,21 @@ function clipEdges({ sheet: { parts } }) {
   return on.size > 1 ? ` ${[...on].map(([kind, edges]) => `${kind}: ${edges.size > 1 ? "edges" : "edge"} ${[...edges].sort((a, b) => a - b).join(", ")}`).join("; ")}.` : "";
 }
 
+const ALONE = "and print the connector again by itself: the panels still fit it";
+/** What to change after the corner test, by what Play is: Play first, as it spares the panels, then Fit. */
+const PLAY_ADVICE = Object.freeze({
+  Tighter: `If they need force, set Play, beside Fit, back to Normal ${ALONE}. If they sit loosely, take the next Fit down and print it all again.`,
+  Normal: `If they need force, set Play, beside Fit, to Looser ${ALONE}. If they sit loosely, set it to Tighter in the same way.`,
+  Looser: `If they still need force, take the next Fit up and print it all again. If they sit loosely, set Play, beside Fit, back to Normal ${ALONE}.`,
+});
+
 /** The same for Panels. */
 function panelNotes(prod) {
   const m = prod.job.panels, { stats, connectorKinds, plates, tests } = prod.sheet;
   const corner = tests.some((x) => x.id === "corner-test"), hangs = connectorKinds.some((k) => k.hangs);
-  const notes = ["Print the fit tile and its two tabs on the printer you'll use for the rest, in the same filament: the slot that fits differs from one to another. They are separate parts in one file: if the faces and connectors will be different filaments, split them in the slicer and print the tabs in the connectors'. Try the tab with one notch in the row marked with one line, and the one with two, which has a ridge, in the row marked with two. Set Fit, under Connectors, to the slot that takes a tab snugly by hand; the connectors' own tabs are made one step looser, as a face goes on several at once. If the ridged one holds better, set Grip to Ridge and Fit to its slot, which may be a wider one."];
-  if (corner) notes.push("Then print the corner test, which uses that Fit, and push its panels onto the connector. They should go home by hand, the seams close on the outside but for a fine groove, and the ends of the pieces line up. If they need force, take the next Fit up. If seams stay open, look for a squashed first layer round the edges, or a tab that doesn't go all the way in.");
+  const steps = PLAYS.findIndex(([, mm]) => mm === m.tabPlayMm), [play] = PLAYS[steps];
+  const notes = [`Print the fit tile and its two tabs on the printer you'll use for the rest, in the same filament: the slot that fits differs from one to another. They are separate parts in one file: if the faces and connectors will be different filaments, split them in the slicer and print the tabs in the connectors'. Try the tab with one notch in the row marked with one line, and the one with two, which has a ridge, in the row marked with two. Set Fit, under Connectors, to the slot that takes a tab snugly by hand; the connectors' own tabs are ${steps ? `${plural(steps, "step")} looser, as a face goes on several at once` : "the same size while Play is Tighter"}. If the ridged one holds better, set Grip to Ridge and Fit to its slot, which may be a wider one.`];
+  if (corner) notes.push(`Then print the corner test, which uses that Fit, and push its panels onto the connector. They should go home by hand, the seams close on the outside but for a fine groove, and the ends of the pieces line up. ${PLAY_ADVICE[play]} If the panels' edges meet before they're home, take the next Fit up. If seams stay open, look for a squashed first layer round the edges, or a tab that doesn't go all the way in.`);
   notes.push(`Panels print as they lie, outside down, without supports or a brim: a brim leaves a burr on the edges that close the seams. ${m.plates === "shape" && new Set(plates.filter((p) => p.panels).map((p) => p.letter)).size > 1 ? "Each shape of face has its own files, so give each the filament you like. " : ""}The bed's surface is the finish you'll see.`);
   if (stats.connectors) {
     const letters = connectorKinds.length > 1 && m.labels, dots = connectorKinds.some((k) => !k.even) && m.labels && !stats.alike;

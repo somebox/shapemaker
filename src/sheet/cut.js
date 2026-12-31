@@ -117,6 +117,7 @@ const CLIP_SIZES = Object.freeze({
  *     at each vertex, with a tab for every panel there (connectors.js)
  *   clipWidthMm?: number,  printed clips only; laser clips are the sheet's thickness
  *   clearanceMm?: number,
+ *   tabPlayMm?: number,  printed panels only: how much smaller all round their connectors' tabs are than the fit tile's
  *   kerfMm?: number,
  *   gripMm?: number,  how far the teeth on a clip's tabs stand out; 0 for none
  *   tieHoleMm?: number,
@@ -291,7 +292,7 @@ function cutWith(extracted, opts, size) {
   const classKeys = [...new Set(plans.filter((p) => p.kind === "clips").map((p) => clipKey(p.joint)))].sort((x, y) => x - y);
   classKeys.forEach((k, i) => classOf.set(k, classLetter(i)));
 
-  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, deep: slots.deep, endPlay, made, play: made ? TAB_PLAY : 0, grip: opts.gripMm ?? 0, ...commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
+  const dims = { t, c, w, web, reach, D, tw, tieD, size, long, deep: slots.deep, endPlay, made, play: made ? opts.tabPlayMm ?? TAB_PLAY : 0, grip: opts.gripMm ?? 0, ...commonestTab(connectors), corner, sprues: printed && Boolean(opts.sprues),
     // A printed tab's chamfers clear an eased corner of its slot; one cut
     // from the sheet is square, and needs the slot square.
     slotCorner: printed ? Math.min(corner, tabChamfer(tw, t)) : 0,

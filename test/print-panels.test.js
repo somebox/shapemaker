@@ -12,7 +12,7 @@ import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, normal
 import { buildSheet } from "../src/sheet/index.js";
 import { PRINT_BEDS } from "../src/sheet/printclips.js";
 import { standing } from "../src/sheet/connectors.js";
-import { slotDepth } from "../src/sheet/printpanels.js";
+import { PLAYS, slotDepth } from "../src/sheet/printpanels.js";
 
 let M;
 before(async () => { M = await initManifold(); M.setup(); });
@@ -224,6 +224,63 @@ describe("printed panels", () => {
   });
 });
 
+describe("Play", () => {
+  const made = new Map();
+  before(async () => { for (const [name, tabPlayMm] of PLAYS) made.set(name, await make({}, { tabPlayMm })); });
+
+  it("changes the connectors and nothing else", () => {
+    const bytes = (prod, id) => Buffer.from(listArtifacts(prod).find((f) => f.id === id).bytes());
+    const normal = made.get("Normal");
+    for (const name of ["Tighter", "Looser"]) {
+      for (const id of ["fit-tile", "triangles", "pentagons"]) assert.ok(bytes(made.get(name), id).equals(bytes(normal, id)), `${name}: ${id}`);
+      for (const id of ["corner-test", "connectors"]) assert.ok(!bytes(made.get(name), id).equals(bytes(normal, id)), `${name}: ${id}`);
+    }
+    const volumes = PLAYS.map(([name]) => {
+      const { items } = made.get(name).sheet.tests.find((x) => x.id === "corner-test"), m = solidOf(localTris(items.find((i) => i.part.kind === "connector").part.mesh)), v = m.volume();
+      m.delete();
+      return v;
+    });
+    assert.ok(volumes[0] > volumes[1] && volumes[1] > volumes[2], volumes.join());
+  });
+
+  it("lets the walls be further out of true with each step", () => {
+    // Four walls share what Fit leaves, and what Play does on both sides of the tab.
+    const jams = (prod, grow) => {
+      const { connector, panels } = printedCorner(prod, grow);
+      return panels.some((p) => { const both = p.m.translate(p.normal.map((x) => 0.6 * x)).intersect(connector), mm3 = both.volume(); both.delete(); return mm3 > 0.02; });
+    };
+    for (const [name, mm] of PLAYS) {
+      const prod = made.get(name), most = prod.sheet.dims.c / 4 + mm / 2;
+      assert.ok(!jams(prod, most - 0.005), `${name} goes on`);
+      assert.ok(jams(prod, most + 0.02), `${name} is no looser than it says`);
+    }
+  });
+
+  it("goes together at either end of Fit", async () => {
+    for (const [clearanceMm, tabPlayMm] of [[0, 0], [0.4, 0.1]]) {
+      assert.deepEqual(clashes(await make({}, { clearanceMm, tabPlayMm })), [], `Fit ${clearanceMm}, Play ${tabPlayMm}`);
+    }
+  });
+
+  it("makes loose clips to match", () => {
+    for (const [name, tabPlayMm] of PLAYS) {
+      const clip = plan({ base: "random", circumdiameterMm: 200 }, { tabPlayMm }).sheet.parts.find((p) => p.kind === "clip");
+      assert.ok(Math.abs(clip.thick - (2.5 - 2 * tabPlayMm)) < 1e-9, `${name}: ${clip.thick}`);
+    }
+  });
+
+  it("is what the instructions say to change first", () => {
+    const steps = (name) => listArtifacts(made.get(name)).at(-1).bytes();
+    assert.match(steps("Normal"), /tabs are 1 step looser.*If they need force, set Play, beside Fit, to Looser.*set it to Tighter/s);
+    assert.match(steps("Looser"), /tabs are 2 steps looser.*If they still need force, take the next Fit up.*back to Normal/s);
+    assert.match(steps("Tighter"), /tabs are the same size.*If they need force, set Play, beside Fit, back to Normal.*next Fit down/s);
+  });
+
+  it("is a setting of Panels alone", () => {
+    for (const process of ["cut", "fold"]) assert.ok(!JOB_DEFS[process].some((d) => d.key === "tabPlayMm"), process);
+  });
+});
+
 describe("the Panels process", () => {
   it("builds from the shape alone, on plates and no boards", () => {
     assert.ok(shapeOnly("panels") && !shapeOnly("print") && !shapeOnly("nonsense"));
@@ -298,6 +355,8 @@ describe("the Panels process", () => {
     const job = normalizeJob({ process: "panels", panels: { sheetMm: 4, tabs: "through", clearanceMm: 0.3, printBed: "bambu-a1-mini" } });
     assert.deepEqual(normalizeJob(serializeJob(job)), job);
     assert.equal(job.panels.plates, "shape");
+    assert.equal(job.panels.tabPlayMm, 0.05, "a project from before Play opens as it was made");
+    for (const [, tabPlayMm] of PLAYS) assert.equal(normalizeJob(serializeJob(normalizeJob({ process: "panels", panels: { tabPlayMm } }))).panels.tabPlayMm, tabPlayMm);
     // Fit's steps are the slots on the tile.
     assert.deepEqual(JOB_DEFS.panels.find((d) => d.key === "clearanceMm").options.map(([mm, text]) => [Math.round(mm * 10), text]), [[0, "0"], [1, "1"], [2, "2"], [3, "3"], [4, "4"]]);
   });

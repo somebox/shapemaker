@@ -30,8 +30,10 @@ const SEAM_GAP = 0.05;
 /**
  * How much smaller all round a connector's tab is than the fit tile's, mm.
  * The tile finds the slot one tab is snug in, but a panel goes on several at
- * once, each a little out of place.
+ * once, each a little out of place; how far out depends on the printer and
+ * the filament. Each step is one of Fit's, and changes the connectors alone.
  */
+export const PLAYS = Object.freeze([["Tighter", 0], ["Normal", 0.05], ["Looser", 0.1]]);
 export const TAB_PLAY = 0.05;
 /** How far a pocket's mouth is opened, to lead the tab in, mm. */
 const LEAD = 0.2;

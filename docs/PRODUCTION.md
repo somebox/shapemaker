@@ -2,7 +2,7 @@
 
 Status: Cut and Fold shipped in 0.17.0 (2026-12-11), behind the Build switch in
 the Build tab. Panels, printed faces and connectors, is built in 0.20.0; its
-test pieces fit, but no whole model has been printed yet (35–45). This file,
+test pieces fit, but no whole model has been printed yet (35–46). This file,
 begun 2026-10-31 as the design for that release, holds the architecture, the
 decisions and their state, and what's left (§5). [SPEC.md](SPEC.md) is binding
 for everything else, and doesn't cover them until §1 and §4 move into it.
@@ -262,6 +262,7 @@ has been.
 | 43 | Numbers are left off, whatever Labels says, where any panel fits any place for its shape, as in the default design: they would only take print time. Otherwise they are recessed 0.4 mm on the inside. The instructions list which edges take which loose clip, where there is more than one kind. | Built |
 | 44 | Parts allow for how they print, not only for their exact shapes. A tab that's snug at a Fit has used all of it, so each wall is taken to grow by a quarter of Fit. A sloping side also stands out by half a layer's step, taken as 0.1 mm of height. So panels stay back from their seams by 0.05 mm, a quarter of Fit and that step, and leaning tabs are thinned by it. The fit tile's tabs lean like the connectors'. Before this, seams and tabs ran into each other once printed, though the exact shapes were clear. Cut's printed connectors don't have it. Built 2026-12-30. | Built, seams and edges line up in print |
 | 45 | Connectors' tabs, and loose clips', are 0.05 mm smaller on every side than the fit tile's, which is one step of Fit. The tile finds the slot a single tab is snug in, but a panel goes on several at once. The slots don't change, so panels already printed still fit. Built 2026-12-30. | Built, fits in print |
+| 46 | How much smaller they are is a setting, **Play**, beside Fit: Tighter, Normal or Looser, for 0, 0.05 or 0.1 mm on every side. It's for other printers and filaments: the tile sets Fit, then the corner test sets Play. It changes the connectors alone, so trying another prints one connector and not the panels, which a new Fit does. Normal is what has been printed. Agreed and built 2026-12-31. | Built, only Normal printed |
 
 Left for later: a colour for each face, one 3MF for the whole job, faces split
 across two plates, tabs that snap in, and seams held by glue alone. Spiked
@@ -324,10 +325,10 @@ Written to move into the spec:
    Print's.
    Panels came in 0.20.0 and works the same way. Its fit tile and corner test
    fit (42); it needs one finished model printed before the README can say more.
-   **An adjustment for tolerance is wanted**, asked for 2026-12-30, so that
-   other printers and filaments can be made to fit. Today only Fit can be
-   changed: the allowances in 44 and 45 are fixed, and come from a few test
-   pieces. Not designed yet.
+   Fit and Play (46) adjust it to other printers and filaments. The allowances
+   in 44 are fixed, and come from a few test pieces. If those two aren't
+   enough, a wider Fit or saved settings for each printer and filament come
+   next; neither is designed.
 4. **Give closed faces a way out: to do.** When no Border opens them, offer the
    size that does, found the same way the Border fix is.
 5. **The zip: to do** (§3, 21). Links are done (23).

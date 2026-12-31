@@ -11,7 +11,7 @@
 import { BOARD_PROFILES } from "../sheet/layout.js";
 import { GRIPS, MIN_TAB } from "../sheet/cut.js";
 import { PRINT_BEDS } from "../sheet/printclips.js";
-import { FITS, RIDGE_MM } from "../sheet/printpanels.js";
+import { FITS, PLAYS, RIDGE_MM, TAB_PLAY } from "../sheet/printpanels.js";
 
 export const PROCESSES = Object.freeze(["print", "panels", "cut", "fold"]);
 
@@ -78,6 +78,7 @@ export const JOB_DEFS = Object.freeze({
     ], { group: "clips" }),
     // Tenths of a millimetre, as the fit tile's slots are marked.
     choice("clearanceMm", "Fit", 0.2, FITS.map((mm) => [mm, String(Math.round(mm * 10)), `The slot marked ${Math.round(mm * 10)} on the fit tile: ${mm} mm wider than the tab`]), { group: "clips" }),
+    choice("tabPlayMm", "Play", TAB_PLAY, PLAYS.map(([name, mm]) => [mm, name, `Tabs ${mm ? `${mm} mm smaller on every side than` : "the same size as"} the fit tile's. Changes the connectors only: faces already printed still fit`]), { group: "clips" }),
     sprues({ group: "clips" }),
     bed({ group: "stock" }),
     LABELS,

@@ -144,11 +144,14 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
       !usesConnectors(m) && (m.clipsBy === "print" ? `printed ${fmt(Math.max(m.clipWidthMm, m.sheetMm))} mm` : "laser"),
     ].filter(Boolean).join(" · ");
   });
-  const fitOf = (process) => JOB_DEFS[process].find((d) => d.key === "clearanceMm").options.find(([v]) => v === S.job[process].clearanceMm)[1];
+  const defOf = (process, key) => JOB_DEFS[process].find((d) => d.key === key);
+  /** What the chosen option of a setting is called. */
+  const nameOf = (process, key) => defOf(process, key).options.find(([v]) => v === S.job[process][key])[1];
+  const fitOf = (process) => nameOf(process, "clearanceMm");
   const joinCluster = cluster("Connectors", rowsIn("panels", "clips"), () => {
-    // Which size Auto came to is in the status line: there's no room here.
-    const m = S.job.panels;
-    return [m.clipSize, `${fmt(m.clipWidthMm)} mm`, `fit ${fitOf("panels")}`, m.gripMm && "ridge"].filter(Boolean).join(" · ");
+    // The line is full with all of these on, so Width and an Auto size are left out.
+    const m = S.job.panels, play = m.tabPlayMm !== defOf("panels", "tabPlayMm").default && nameOf("panels", "tabPlayMm").toLowerCase();
+    return [m.clipSize !== "auto" && nameOf("panels", "clipSize"), ["fit", fitOf("panels"), play].filter(Boolean).join(" "), m.gripMm && "ridge"].filter(Boolean).join(" · ");
   });
   const cutAdvanced = cluster("Advanced", rowsIn("cut", "advanced"), () => {
     const m = S.job.cut;

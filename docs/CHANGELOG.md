@@ -23,6 +23,9 @@ onward every release gets a full entry here, and breaking changes to the
   - A **fit tile** and a **corner test** come first in the Files tab: slots
     for each step of Fit with a smooth and a ridged tab to try in them, then
     one real connector with the faces round it, trimmed.
+  - **Fit** and **Play** adjust the joints to your printer and filament. Fit is
+    read off the tile. Play makes the connectors' tabs tighter or looser, and
+    faces already printed still fit them.
   - The command line makes the same files with `--process=panels`.
 
 ## [0.19.0] — Unreleased
