@@ -101,6 +101,7 @@ const SHAPES = [
   ["tetrahedron", { base: "tetrahedron" }, {}],
   ["cube", { base: "cube" }, {}],
   ["cube, thick", { base: "cube" }, { sheetMm: 6 }],
+  ["truncated icosahedron", { base: "truncatedicosa" }, {}],
   ["cuboctahedron", { base: "cuboctahedron" }, {}],
   ["icosidodecahedron, flat holes", {}, { raisedHoles: false }],
   ["rhombicosidodecahedron", { base: "rhombicosidodeca", circumdiameterMm: 150 }, { sheetMm: 2.5 }],

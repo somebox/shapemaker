@@ -55,9 +55,9 @@ workflow first.
 ## Later — shape vocabulary
 
 Shipped in 0.7.0: cuboctahedron, rhombic dodecahedron, rhombic triacontahedron,
-and a lat/long globe (Density → meridians). Since then: the
-rhombicosidodecahedron, the rhombic enneacontahedron, the twisted globe, the
-dual operator, and ellipse openings (together, the ring-ball form). Further
+and a lat/long globe (Density → meridians). Since then: the truncated
+icosahedron, the rhombicosidodecahedron, the rhombic enneacontahedron, the
+twisted globe, the dual operator, and ellipse openings (together, the ring-ball form). Further
 vocabulary ideas:
 
 - More opening generators, such as mirrored-face openings. Ellipse shipped as

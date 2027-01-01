@@ -34,9 +34,9 @@ general CAD.
 
 ### Version 1
 
-- Icosidodecahedron, Platonic solids, cuboctahedron, rhombicosidodecahedron,
-  Catalan rhombics (dodecahedron / triacontahedron), the rhombic
-  enneacontahedron, lat/long globe, twisted globe, fibonacci
+- Icosidodecahedron, Platonic solids, cuboctahedron, truncated icosahedron,
+  rhombicosidodecahedron, Catalan rhombics (dodecahedron / triacontahedron),
+  the rhombic enneacontahedron, lat/long globe, twisted globe, fibonacci
   sphere, and seeded random convex polyhedra. Dual swaps faces and vertices
   of any of them. Spike (after truncate) grows origin-star-
   convex pyramids or dimples on every face; named stars and ring balls are
@@ -126,9 +126,9 @@ star-convex (`assertStarShaped`), not necessarily convex.
 
 Base generators produce origin-centered point clouds normalized to unit
 circumradius (max vertex radius = 1): Platonic solids, the default
-icosidodecahedron, the cuboctahedron, the rhombicosidodecahedron, Catalan
-rhombic solids (vertices at two radii — the inner ring stays inside the
-circumsphere), the rhombic enneacontahedron (the zonohedron of the ten
+icosidodecahedron, the cuboctahedron, the truncated icosahedron, the
+rhombicosidodecahedron, Catalan rhombic solids (vertices at two radii — the
+inner ring stays inside the circumsphere), the rhombic enneacontahedron (the zonohedron of the ten
 icosahedral three-fold axes: 90 equal-edged rhombi, vertices at three
 radii, built directly as a zonotope rather than hulled from a larger cloud),
 a lat/long globe, a twisted globe (alternate latitude rings rotated half a
@@ -181,8 +181,9 @@ operator that cuts every corner: each edge contributes the points at t and
 1−t of its length, and the re-hull (with coplanar merge) is the truncated
 solid, renormalized to unit circumradius so Size keeps meaning
 circumdiameter. Classic stops fall out of the slider: a cube at 50 is the
-cuboctahedron, an icosahedron at 33 is the truncated icosahedron (the
-soccer ball), a dodecahedron at 50 the icosidodecahedron. On irregular or
+cuboctahedron, an icosahedron at 33 is close to the truncated icosahedron
+(the soccer ball; its sides differ by 3%, and the base of that name has them
+equal), a dodecahedron at 50 the icosidodecahedron. On irregular or
 jittered solids the cut points are generally not coplanar and the hull
 approximates the cut with triangles — still convex, degrading gradually.
 **Spike** (0–4, parent circumradius units) is the next skeleton operator:
