@@ -248,10 +248,20 @@ describe("Fit", () => {
   it("changes the slots alone, so faces from two printers go in one model", () => {
     const files = made.map((prod) => listArtifacts(prod)), bytes = (i, id) => Buffer.from(files[i].find((f) => f.id === id).bytes());
     const faces = (prod) => prod.sheet.parts.filter((p) => p.kind === "panel").map(({ body: { outer, inner, openings } }) => ({ outer, inner, openings }));
+    const slots = (prod) => prod.sheet.parts.filter((p) => p.kind === "panel").flatMap((p) => p.body.pockets), first = slots(made[0]);
+    // One in each corner of each panel, so two for every edge.
+    assert.equal(first.length, 2 * made[0].sheet.extracted.joints.length);
     for (const i of [1, 2]) {
       assert.deepEqual(faces(made[i]), faces(made[0]));
       assert.ok(bytes(i, "connectors").equals(bytes(0, "connectors")));
-      assert.ok(!bytes(i, "pentagons").equals(bytes(0, "pentagons")));
+      // Each straight side of a slot moves out by half of what Fit adds. The files' own bytes would
+      // differ whatever the slots did, as the name in them has Fit in it.
+      slots(made[i]).forEach((ring, k) => first[k].forEach(([x, y], n) => {
+        const [u, v] = first[k][(n + 1) % first[k].length], l = Math.hypot(u - x, v - y);
+        if (l < 1) return;
+        const out = ((ring[n][0] - x) * (v - y) - (ring[n][1] - y) * (u - x)) / l;
+        assert.ok(Math.abs(out - (FIT[i] - FIT[0]) / 2) < 1e-6, `slot ${k}, side ${n}: ${out} mm further out at Fit ${FIT[i]}`);
+      }));
     }
   });
 
