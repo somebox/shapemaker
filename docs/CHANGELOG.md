@@ -7,6 +7,34 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.22.0] — Unreleased
+
+### Added
+
+- **Panels: Raised holes**, on by default with Hidden tabs. Each hole gets a
+  collar on the face's inside and the connectors' tabs are longer, so a 3 mm
+  face holds its tab over 2.9 mm instead of 1.1. Collars are lower beside sharp
+  edges. Nothing changes on the outside. Not printed yet.
+  - Faces and connectors made with it don't go with ones made without. Their
+    files have `raised` in their names, and a design saved before opens with it
+    off, so that new parts go with the ones already printed.
+
+### Changed
+
+- **Panels: faces from two printers or filaments go in one model**, each made
+  at its own Fit. Fit now changes only the slots, where it also moved the
+  faces' edges. The faces' files say which Fit they are, as in
+  `…_pentagons_fit1.stl`.
+- **Panels: the fit tile's tabs are the size of the connectors'**, with Play on
+  Normal, so the slot that fits is the Fit to set. A tile printed before this
+  reads one step too high.
+- Panels: seams close more tightly. Printed faces are designed to sit about
+  0.1 mm apart, where the default Fit left 0.19, so they come out about 0.1 mm
+  wider than in 0.20.
+- Panels already printed from 0.20 go with new parts made with Raised holes off.
+  Connectors are the same as before, and so are the slots in the faces. Only the
+  faces' edges have moved.
+
 ## [0.20.0] — Unreleased
 
 ### Added

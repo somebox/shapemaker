@@ -63,6 +63,10 @@ export const JOB_DEFS = Object.freeze({
       ["hidden", "Hidden", "The slots stop 1 mm short of the outside. Once pushed home, a tab is hard to get out again"],
       ["through", "Through", "The slots go right through: the tabs show outside, and can be pushed back out"],
     ], { group: "main", wide: true }),
+    choice("raisedHoles", "Raised holes", true, [
+      [true, "On", "A collar round each hole, inside, and longer tabs: faces sit firmer. Faces and connectors made with this on don't go with ones made with it off"],
+      [false, "Off", "Holes only as deep as the faces allow. Use this to add to a model whose parts were printed without collars"],
+    ], { group: "main", when: (m) => m.tabs === "hidden", wide: true }),
     choice("plates", "Plates", "shape", [
       ["shape", "By shape", "Triangles, pentagons and so on have files of their own, so each can have its own filament"],
       ["together", "Together", "All the faces mixed, on as few plates as they take"],
@@ -77,8 +81,8 @@ export const JOB_DEFS = Object.freeze({
       [RIDGE_MM, "Ridge", `A ridge ${RIDGE_MM} mm high on each side of a tab presses on its slot`],
     ], { group: "clips" }),
     // Tenths of a millimetre, as the fit tile's slots are marked.
-    choice("clearanceMm", "Fit", 0.2, FITS.map((mm) => [mm, String(Math.round(mm * 10)), `The slot marked ${Math.round(mm * 10)} on the fit tile: ${mm} mm wider than the tab`]), { group: "clips" }),
-    choice("tabPlayMm", "Play", TAB_PLAY, PLAYS.map(([name, mm]) => [mm, name, `Tabs ${mm ? `${mm} mm smaller on every side than` : "the same size as"} the fit tile's. Changes the connectors only: faces already printed still fit`]), { group: "clips" }),
+    choice("clearanceMm", "Fit", 0.2, FITS.map((mm) => [mm, String(Math.round(mm * 10)), `The slot marked ${Math.round(mm * 10)} on the fit tile; each step is 0.1 mm wider. Changes the faces only: connectors already printed still fit`]), { group: "clips" }),
+    choice("tabPlayMm", "Play", TAB_PLAY, PLAYS.map(([name, mm]) => [mm, name, `Tabs ${mm === TAB_PLAY ? "the same size as" : `${Math.abs(mm - TAB_PLAY)} mm ${mm < TAB_PLAY ? "larger" : "smaller"} on every side than`} the fit tile's. Changes the connectors only: faces already printed still fit`]), { group: "clips" }),
     sprues({ group: "clips" }),
     bed({ group: "stock" }),
     LABELS,
@@ -187,6 +191,20 @@ export function upgradeCut(cut) {
 }
 
 /**
+ * Panels settings from before 0.22, which had no raised holes: a design saved
+ * then has every other setting written out, and new parts for it have to go
+ * with the ones already printed.
+ * @param {object} [panels]
+ */
+function upgradePanels(panels) {
+  if (!panels || typeof panels !== "object" || "raisedHoles" in panels) return panels;
+  return JOB_DEFS.panels.every(({ key }) => key === "raisedHoles" || key in panels) ? { ...panels, raisedHoles: false } : panels;
+}
+
+/** What an older version's settings of a process are today. */
+const UPGRADES = { cut: upgradeCut, panels: upgradePanels };
+
+/**
  * A complete job from anything: missing or invalid settings take their
  * defaults, so an old or hand-edited file still opens.
  * @param {object} [raw]
@@ -194,7 +212,7 @@ export function upgradeCut(cut) {
 export function normalizeJob(raw) {
   const job = { process: PROCESSES.includes(raw?.process) ? raw.process : "print" };
   for (const process of SETTLED) {
-    const from = (process === "cut" ? upgradeCut(raw?.cut) : raw?.[process]) ?? {};
+    const from = (UPGRADES[process] ? UPGRADES[process](raw?.[process]) : raw?.[process]) ?? {};
     job[process] = Object.fromEntries(
       JOB_DEFS[process].map((def) => [def.key, validSetting(def, from[def.key]) ? structuredClone(from[def.key]) : structuredClone(def.default)]),
     );

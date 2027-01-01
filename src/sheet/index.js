@@ -79,7 +79,7 @@ function printedSheet(extracted, res, opts) {
   const toTry = (test, label, parts, more) => onBed(parts, bed).forEach((plate, i, all) =>
     tests.push({ id: i ? `${test}-${i + 1}` : test, test, label: all.length > 1 ? `${label} ${i + 1}` : label, ...more, ...plate }));
   if (opts.coupon) {
-    toTry("fit-tile", "Fit tile", fitTile(dims, toothProfile));
+    toTry("fit-tile", "Fit tile", fitTile(dims, (long, grip) => toothProfile(long, grip, dims.teeth)));
     // The corner most of the design's are like.
     const kind = connectorKinds.reduce((best, k) => (best && best.uses.length >= k.uses.length ? best : k), null);
     if (kind) {

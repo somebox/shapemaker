@@ -4,7 +4,7 @@
  *
  * A connector stands on a flat base that faces the middle of the shape, the
  * side nobody sees, and prints in that pose, without supports unless its tabs
- * are thin and lean far over (overhangOf). Seen along
+ * are thin and lean far over (needsSupports). Seen along
  * its axis the panels round a vertex never overlap, so everything under
  * them is open and each part can rise straight up from the bed:
  *
@@ -26,7 +26,7 @@
 
 import { fromFaceFrame } from "../faceframe.js";
 import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly, cornerRadii, roundCorners } from "./geom2.js";
-import { hullBody } from "./bodies.js";
+import { bodiesOverlap, hullBody } from "./bodies.js";
 import { loft, strokeRings } from "./prism.js";
 import { postTo } from "./sprues.js";
 import { strokeText, textWidth } from "./font.js";
@@ -74,7 +74,18 @@ export const RIM = 0.4;
  * it, so on a sloping side its edge stands out by what the side runs in over
  * this height.
  */
-export const LAYER_STEP = 0.1;
+export const LAYER_STEP = 0.1, LAYER = 2 * LAYER_STEP;
+
+/**
+ * A collar round a tab's hole, mm: the least it stands out from the tab's
+ * shape, how far it stays from the seam's plane, and the lowest worth making.
+ */
+export const COLLAR = 1;
+const COLLAR_GAP = 0.2, COLLAR_LEAST = 0.6;
+/** How much of a foot, down from its top, is tried against the collars beside it, mm. */
+const DROP = 10;
+/** A tab this long that hangs over further than this needs supports, in mm and from upright. */
+const HANG_LONG = 2, HANG_MAX = (60 * Math.PI) / 180;
 
 /** Shoulder round a tab, by clip size. */
 export const LIPS = Object.freeze({ small: 1, medium: 1.5, large: 2 });
@@ -167,13 +178,15 @@ function cornerTab(sides, w, tw, wide) {
 /**
  * The connector for some of the panel corners at a vertex; null when it
  * can't be made (fewer than two, or a panel too steep).
- * @param {{ panel: object, k: number, trims: number[] }[]} corners  panel,
- *   its corner's index, and how far the two sides there (before the corner,
- *   after it) are cut back
- * @param {{ w: number, tw: number, c: number, web: number, lip: number, wide: number, corner?: number }} d
+ * @param {{ panel: object, k: number, trims: number[], most?: number, seams?: object[] }[]} corners
+ *   panel, its corner's index, and how far the two sides there (before the
+ *   corner, after it) are cut back; most: how high a collar the panel may
+ *   have there, and seams: what it has to clear (collarOf)
+ * @param {{ w: number, tw: number, c: number, web: number, lip: number, wide: number, corner?: number, longOf: (raise: number) => number }} d
  *   w × tw: what a tab has to hold with; c: how much wider its slot is;
  *   wide: one of tabWidths; corner: how far to ease a tab's corners, mm,
- *   less on a narrow tab, whose flanks need their length for teeth
+ *   less on a narrow tab, whose flanks need their length for teeth;
+ *   longOf: a tab's length, by the height of its hole's collar
  * @param {object[]} [around]  every corner at the vertex, with those left out
  */
 export function connectorAt(vertex, corners, d, around = corners) {
@@ -186,7 +199,7 @@ export function connectorAt(vertex, corners, d, around = corners) {
   const flat = (p) => { const q = sub3(p, origin); return [dot3(q, ax), dot3(q, ay), dot3(q, axis)]; };
   const turn = (q) => [dot3(q, ax), dot3(q, ay), dot3(q, axis)];
 
-  const arms = corners.map(({ panel, k, trims }) => {
+  const arms = corners.map(({ panel, k, trims, most = 0, seams }) => {
     const P = panel.outline, n = P.length, v = P[k], f = panel.frame;
     const into = unit(sub(P[(k + 1) % n], v)), back = unit(sub(P[(k - 1 + n) % n], v));
     // Inward normals of the corner's two sides, and the way between them.
@@ -211,12 +224,16 @@ export function connectorAt(vertex, corners, d, around = corners) {
       off = mul(mid, Math.max(...sides.flatMap(([m, trim]) => [trim + d.web + past(shape.ring(-FIT_ROOM), m), EDGE_GAP + past(shape.ring(-d.lip), m)])) / rise);
     }
     const center = add(v, off), at = (q) => add(center, on(q));
-    const pad = shape.ring(-d.lip).map(at), top = pad.map((q) => flat(fromFaceFrame(f, ...q)));
+    const pad = shape.ring(-d.lip).map(at);
+    // Round a raised hole the shoulder is lower, by the collar that stands on it.
+    const risen = most > 0 && collarOf(most, d.lip, (out) => shape.ring(-out).map(at), seams);
+    const collar = risen && !hangsOver({ lean, shape, long: d.longOf(risen.high) }) ? risen : null, raise = collar?.high ?? 0, out = collar?.out ?? d.lip;
+    const rim = collar ? shape.ring(-out).map(at) : pad, below = (q) => sub3(fromFaceFrame(f, ...q), mul3(f.normal, raise));
     return {
-      panel, k, center, mid, shape, slot: shape.ring(-d.c / 2).map(at), pad, top, lean,
+      panel, k, center, mid, shape, slot: shape.ring(-d.c / 2).map(at), pad, rim, out, raise, long: d.longOf(raise), top: rim.map((q) => flat(below(q))), lean,
       far: len(off), corner: v, sides: [{ along: back, m: m0, trim: trims[0] }, { along: into, m: m1, trim: trims[1] }],
       // The tab's own axes, in local directions.
-      c3: flat(fromFaceFrame(f, ...center)),
+      c3: flat(below(center)),
       g3: turn(add3(mul3(f.u, g[0]), mul3(f.w, g[1]))), h3: turn(add3(mul3(f.u, h[0]), mul3(f.w, h[1]))), n3: turn(f.normal),
     };
   });
@@ -231,7 +248,8 @@ export function connectorAt(vertex, corners, d, around = corners) {
     return { into, back, n: turn(f.normal) };
   });
   const roof = roofOf(wedges);
-  for (const a of arms) a.ledge = ledgeBehind(a, roof);
+  const collars = arms.map((a) => (a.raise ? hullBody(a.pad.map((q) => flat(fromFaceFrame(a.panel.frame, ...q))), a.top) : null));
+  arms.forEach((a, i) => { a.ledge = ledgeBehind(a, roof, collars.filter((x, j) => x && j !== i)); });
 
   const plate = convexHull(arms.flatMap((a) => [...a.top, ...a.ledge].map(([x, y]) => [x, y])));
   // The base goes as high as the panels over it allow: lowest at a corner of
@@ -251,6 +269,33 @@ export function connectorAt(vertex, corners, d, around = corners) {
   return { vertex, arms, plate, world, roof: (q) => roof(q) - z0 };
 }
 
+/**
+ * How high a collar the hole for a tab can have, `most` or less by whole
+ * layers, and how far it stands out from the tab's shape at the top. Inward,
+ * the panels either side of a seam close in on each other, so beside a sharp
+ * edge it's lower, and narrower than the shoulder's lip. Null where there's
+ * no room for one.
+ * @param {(out: number) => number[][]} ringAt  the tab's outline on its panel, let out by this much
+ * @param {{ from: number[], m: number[], trim: number, slope: number }[]} seams
+ *   the panel's sides: a point, the way in, how far it's cut back, and how
+ *   much further in the seam's plane is for each mm below the inside face
+ */
+function collarOf(most, lip, ringAt, seams) {
+  const clear = (high, out) => ringAt(out).every((q) => seams.every(({ from, m, trim, slope }) => dot(sub(q, from), m) > trim + slope * high + COLLAR_GAP - 1e-6));
+  for (let n = 0, high; (high = Math.round((most - n * LAYER) * 1e6) / 1e6) >= COLLAR_LEAST; n++) {
+    if (!clear(high, COLLAR)) continue;
+    let out = COLLAR, over = lip;
+    if (clear(high, lip)) return { high, out: lip };
+    for (let i = 0; i < 12; i++) {
+      const half = (out + over) / 2;
+      if (clear(high, half)) out = half;
+      else over = half;
+    }
+    return { high, out };
+  }
+  return null;
+}
+
 /** Height of the panels' inside faces over a point of the base, from the vertex; as low as can be where there is none. */
 function roofOf(wedges) {
   const turnTo = ([ax, ay], [bx, by]) => {
@@ -267,10 +312,10 @@ function roofOf(wedges) {
 
 /**
  * A steep foot would end in a blade at its high side. The two corners of a
- * flat ledge behind it, toward the vertex, as large as the panels allow;
- * none on a gentle slope.
+ * flat ledge behind it, toward the vertex, as large as the panels and the
+ * other holes' collars allow; none on a gentle slope.
  */
-function ledgeBehind(a, roof) {
+function ledgeBehind(a, roof, collars) {
   if (a.lean < LEDGE_LEAN) return [];
   const [p, q] = [a.top[0], a.top.at(-1)], back = unit([-a.g3[0], -a.g3[1]]);
   // Narrower than the foot where the next panels close in on it.
@@ -283,7 +328,8 @@ function ledgeBehind(a, roof) {
         const at = add3(mid, mul3(sub3(r, mid), wide));
         return [...add(at.slice(0, 2), mul(back, deep)), r[2]];
       });
-      if ([...ends, mul3(add3(...ends), 0.5)].every((r) => roof(r) > r[2] + 0.2)) [best, most] = [ends, deep * (0.5 + wide)];
+      const ring = [ends[0], p, q, ends[1]], under = collars.length && hullBody(ring.map(([x, y, z]) => [x, y, z - DROP]), ring);
+      if ([...ends, mul3(add3(...ends), 0.5)].every((r) => roof(r) > r[2] + 0.2) && !collars.some((x) => bodiesOverlap(under, x, -COLLAR_GAP))) [best, most] = [ends, deep * (0.5 + wide)];
     }
   }
   return best;
@@ -314,6 +360,10 @@ export function connectorBodies(con) {
     ...linksOf(con).map(({ strip, top }) => hullBody(low(strip), top.map(con.world))),
   ];
 }
+
+/** The collars its tabs' holes have, the same way. */
+export const collarBodies = (con) => con.arms.filter((a) => a.raise).map(({ panel: { frame: f }, pad, rim, raise }) =>
+  hullBody(pad.map((q) => fromFaceFrame(f, ...q)), rim.map((q) => sub3(fromFaceFrame(f, ...q), mul3(f.normal, raise)))));
 
 /**
  * Sort connectors into kinds: the same piece, turned. A mirror image is
@@ -358,14 +408,14 @@ export function standing(kind, { con, first }) {
  * A connector as closed convex solids to join, and the strokes of its letter
  * to cut out of the base, as triangles in local coordinates.
  * @param {{ con: object, letter: string, even: boolean }} kind
- * @param {{ long: number, tw: number, teeth: number[][], sprues?: boolean }} d
- *   long: a tab's length; teeth: a tab's tooth profile from the shoulder up,
- *   as [height, how far out]; sprues: with posts that hold up the ends of
+ * @param {{ tw: number, teethOn: (long: number) => number[][], sprues?: boolean }} d
+ *   teethOn: a tab's tooth profile from the shoulder up, by its length, as
+ *   [height, how far out]; sprues: with posts that hold up the ends of
  *   steep tabs; made: for printed panels, where leaning tabs are thinned by
  *   what their layers add, so Fit means the same however far one leans;
  *   play: how much smaller than its shape a tab is all round
  */
-export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues = false, made = false, play = 0 }) {
+export function connectorSolids({ con, letter, even }, { tw, teethOn, sprues = false, made = false, play = 0 }) {
   const posts = [];
   const add_ = [upright(con.plate, ringAt(con.plate, BASE))];
   for (const a of con.arms) {
@@ -373,18 +423,18 @@ export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues
     const top = l0 ? [l0, ...a.top, l1] : a.top;
     add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, n, n + 1], a.top.map((_, i) => i + 1)]));
     const place = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
-    const slope = undercut(a, long);
-    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope, thin: made ? thinning(a.lean) : 0, play }));
-    if (sprues && a.lean > LEAN_MAX) posts.push(...postsFor(con, a, long, slope, place));
+    const slope = undercut(a);
+    add_.push(...tabSolids(a.shape, place, { t: a.long, tw, teeth: teethOn(a.long), slope, thin: made ? thinning(a.lean) : 0, play }));
+    if (sprues && a.lean > LEAN_MAX) posts.push(...postsFor(con, a, slope, place));
   }
   for (const { strip, top } of linksOf(con)) add_.push(loft([ringAt(strip, RIM), top]));
   return { solids: add_, cuts: letterCuts(con, letter, even), posts };
 }
 
 /** Posts under a steep tab: one near its end, two when it's wide. */
-function postsFor(con, a, long, slope, place) {
+function postsFor(con, a, slope, place) {
   // The tab as it is where the points go in: cut back below, and narrower there on a corner tab.
-  const z = long - 0.45, ring = a.shape.ring(0.15, slope * z), low = Math.max(...ring.map((q) => q[0]));
+  const z = a.long - 0.45, ring = a.shape.ring(0.15, slope * z), low = Math.max(...ring.map((q) => q[0]));
   const ys = ring.filter((q) => q[0] > low - 0.3).map((q) => q[1]), lo = Math.min(...ys), hi = Math.max(...ys);
   const out = unit(a.g3.slice(0, 2));
   return (hi - lo > 5 ? [lo + 1, hi - 1] : [(lo + hi) / 2]).map((y) => postTo(place(low - 0.25, y, z), out, con.plate));
@@ -408,10 +458,11 @@ const thinning = (lean) => LAYER_STEP * Math.sin(lean);
  * standing, as a connector does, so its teeth come out the same. Its outline
  * from above, and the solids to join and to cut.
  * @param {TabShape} shape
- * @param {{ long: number, tw: number, teeth: number[][], notches: number, lean?: number }} d
- *   lean: how far the tab leans from upright, as on the connector
+ * @param {{ long: number, tw: number, teeth: number[][], notches: number, lean?: number, play?: number }} d
+ *   lean: how far the tab leans from upright, as on the connector;
+ *   play: how much smaller than its shape it is all round
  */
-export function tabHandle(shape, { long, tw, teeth, notches, lean = 0 }) {
+export function tabHandle(shape, { long, tw, teeth, notches, lean = 0, play = 0 }) {
   const W = Math.max(18, shape.wide + 8) / 2, D = Math.max(12, shape.deep + 6) / 2, step = 4;
   // The top slopes down to the notches, the tab square to it.
   const c = Math.cos(lean), s = Math.sin(lean), H = lean ? 5 + D * (s / c) : 8, high = H + D * (s / c);
@@ -421,7 +472,7 @@ export function tabHandle(shape, { long, tw, teeth, notches, lean = 0 }) {
   const place = (x, y, z) => [y, -x * c - z * s, H - x * s + z * c];
   return {
     outline: [[-W, -D], ...grooves.flatMap((x) => [[x - 1, -D], [x - 1, 1.5 - D], [x + 1, 1.5 - D], [x + 1, -D]]), [W, -D], [W, D], [-W, D]],
-    solids: [upright(block, block.map(([x, y]) => [x, y, H + y * (s / c)])), ...tabSolids(shape, place, { t: long, tw, teeth, thin: thinning(lean) })],
+    solids: [upright(block, block.map(([x, y]) => [x, y, H + y * (s / c)])), ...tabSolids(shape, place, { t: long, tw, teeth, thin: thinning(lean), play })],
     cuts: grooves.map((x) => {
       const ring = [[x - 1, -D - 1], [x + 1, -D - 1], [x + 1, 1.5 - D], [x - 1, 1.5 - D]];
       return loft([ringAt(ring, -1), ringAt(ring, high + 1)]);
@@ -472,14 +523,16 @@ function roofOver(con, a, b, zp, zq) {
 }
 
 /** How fast the underside of a steep tab, `deep` down the slope, is cut back, so it prints on its own; less where too little tab would be left. */
-function undercut({ lean, shape: { deep } }, t) {
+function undercut({ lean, long, shape: { deep } }) {
   const over = lean - LEAN_MAX;
-  return over > 0 ? Math.min(Math.tan(over), Math.max(0, deep - Math.max(1.2, 0.4 * deep)) / t) : 0;
+  return over > 0 ? Math.min(Math.tan(over), Math.max(0, deep - Math.max(1.2, 0.4 * deep)) / long) : 0;
 }
 
-/** How far the connector's tabs hang over, at worst, in degrees from upright. */
-export const overhangOf = (con, { long }) =>
-  (Math.max(...con.arms.map((a) => a.lean - Math.atan(undercut(a, long)))) * 180) / Math.PI;
+/** Does a tab hang over too far to print without supports? Short ones do without. */
+const hangsOver = (a) => a.long >= HANG_LONG && a.lean - Math.atan(undercut(a)) > HANG_MAX;
+
+/** Does any of the connector's? */
+export const needsSupports = (con) => con.arms.some(hangsOver);
 
 /**
  * A tab, sunk into its foot, with teeth on its flanks. The teeth bite over
