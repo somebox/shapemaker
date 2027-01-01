@@ -5,7 +5,8 @@ can be built from cut sheet and folded or sewn stock, what the prior art does,
 and what a working prototype established. It is not a specification. What
 ships is [SPEC.md](../SPEC.md); the design and the decisions for the first
 release are in [PRODUCTION.md](../PRODUCTION.md). Where this file differs from
-either, they win. Nothing here has been cut, folded or sewn for real yet.
+either, they win. Nothing here had been cut, folded or sewn when it was
+written; the one result since is at the end of §8.2.
 
 Pictures of every joint are in §9. [connectors.html](connectors.html) sits
 beside this file: the joint options by angle and thickness, interactive; open
@@ -416,6 +417,13 @@ eye.
   body per clip.
 - Fit still comes from the slots (Advanced → Fit). Print one clip of each
   shape and try it in the coupon's slots before printing the plates.
+- **First result on material (2026-12-27, 2 mm plywood).** The grip test's
+  printed handles in the fit strip's slots: 0.35 mm teeth held through several
+  goes, 0.2 mm wore loose and 0.1 mm fell out, so Ply is 0.35 mm. Char on the
+  slots wears away and leaves them loose, so rub it off before reading a fit.
+  Printed tabs are now 0.2 mm longer than the sheet, to come out level with
+  it. The tabs were still rectangles then; the corner-shaped ones that came
+  after haven't been tried.
 
 ![Laser clip with rounded ends (left) and printed clip with chamfers (right), seated and pulled apart](images/clip-cut-vs-printed.png)
 

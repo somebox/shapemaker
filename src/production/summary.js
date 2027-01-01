@@ -20,7 +20,8 @@ export const sandAngle = ({ angles }) => `${span([angles[0], angles.at(-1)])}°`
  * @param {string} key  a setting's key in JOB_DEFS
  */
 export function settingNote(prod, key) {
-  if (!prod?.ok || prod.process !== "cut") return "";
+  if (!prod?.ok || !["cut", "panels"].includes(prod.process)) return "";
+  if (key === "labels") return prod.process === "panels" && prod.sheet.stats.alike && prod.job.panels.labels ? "Not needed here: any panel fits any place for its shape." : "";
   if (key === "edges") {
     const { on, angles, addMm, gapMm, marked } = prod.sheet.stats.sanding;
     if (!gapMm) return "";
@@ -59,6 +60,23 @@ function cutLines(prod) {
     ...(sanding.on && sanding.angles.length ? [`sand  ${sandAngle(sanding)} from square · ${span(sanding.addMm)} mm off the inside of each edge`] : []),
   ];
 }
+
+/** What holds a Panels job together, for its lines. */
+const panelJoins = ({ connectors, clips = {}, glued }, size = "") => {
+  const loose = Object.values(clips).reduce((a, n) => a + n, 0);
+  return [connectors && `${plural(connectors, "connector")}${size}`, loose && plural(loose, "clip"), glued && `${glued} glued`].filter(Boolean);
+};
+
+function panelLines(prod) {
+  const m = prod.job.panels, st = prod.sheet.stats, kinds = prod.sheet.connectorKinds.length, c = prod.connectors;
+  const size = ` (${kinds > 1 ? `${kinds} kinds, ` : ""}${m.clipSize === "auto" ? `${st.clipSize}, auto` : st.clipSize})`;
+  return [
+    `panels ${plural(st.panels, "face")} · ${panelJoins(st, size).join(" + ")} · ${plural(st.plates, "plate")} · ${fmt(m.sheetMm)} mm thick`,
+    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm · tabs ${m.tabs === "hidden" ? "hidden" : "right through"}${c?.pending ? " · making the parts…" : c?.error ? " · parts not made" : ""}`,
+  ];
+}
+
+const panelHeadline = ({ sheet: { stats } }) => [plural(stats.panels, "panel"), ...panelJoins(stats), plural(stats.plates, "plate")].join(" · ");
 
 function foldLines(prod) {
   const m = prod.job.fold, st = prod.sheet.stats, sew = m.join === "sew";
@@ -101,7 +119,7 @@ function foldHeadline(prod) {
 export function headline(prod) {
   if (!prod.ok) return prod.error;
   if (!settingsOf(prod.job)) return printLines(prod)[0];
-  return prod.process === "cut" ? cutHeadline(prod) : foldHeadline(prod);
+  return { panels: panelHeadline, cut: cutHeadline, fold: foldHeadline }[prod.process](prod);
 }
 
 /**
@@ -111,5 +129,5 @@ export function headline(prod) {
 export function summarize(prod) {
   if (!prod.ok) return [prod.error];
   if (!settingsOf(prod.job)) return printLines(prod);
-  return prod.process === "cut" ? cutLines(prod) : foldLines(prod);
+  return { panels: panelLines, cut: cutLines, fold: foldLines }[prod.process](prod);
 }

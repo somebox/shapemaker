@@ -14,8 +14,9 @@ To build them all and look at them on one page, open
 node scripts/build-examples.mjs
 ```
 
-The tests build every one of these, so they stay current. They were rendered,
-not made: nothing has been cut, folded or sewn yet.
+The tests build every one of these, so they stay current. The pictures are
+renders: none of these designs has been recorded as made yet. What has been
+tried on material is in [PRODUCTION.md §5](../PRODUCTION.md#5-order-of-work).
 
 ## Cut
 

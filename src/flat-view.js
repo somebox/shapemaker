@@ -4,7 +4,7 @@
  * one hands it back to the caller.
  */
 
-import { LAYERS, LAYER_NAMES, PLATE_CLIP, SHEET_FILL, fmt, placePoint, plural, sheetViews } from "./production/index.js";
+import { LAYERS, LAYER_NAMES, PLATE_CLIP, SHEET_FILL, panelTint, fmt, placePoint, plural, sheetViews } from "./production/index.js";
 import { el } from "./controls.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -15,13 +15,15 @@ function svgEl(name, attrs = {}) {
   return node;
 }
 
-function partLabel(part) {
+function partLabel(part, process) {
   const see = "click to see it on the model";
   if (part.kind === "panel") return `Panel ${part.panel + 1} · ${see}`;
   if (part.kind === "clip") return `Clip ${part.name.replace(/^clip /, "")} · edge ${part.joint}${part.print ? " · printed" : ""} · ${see}`;
   if (part.kind === "net") return `Net ${part.name.replace(/^net /, "")} · ${plural(part.panels.length, "face")} · ${see}`;
   if (part.kind === "connector") return `Connector ${part.name.replace(/^connector /, "")} · ${see}`;
-  if (part.kind === "gauge") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · try it in the fit strip`;
+  if (part.kind === "gauge") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · try it in the fit ${process === "panels" ? "tile" : "strip"}`;
+  if (part.kind === "tile") return "Fit tile · print this first to check the slot fit";
+  if (part.kind === "corner") return `Part of panel ${part.panel + 1}, to try the joint · ${see}`;
   if (part.kind === "sprue") return "Sprue · snap the parts off its points";
   if (part.kind === "coupon") return `${part.name[0].toUpperCase()}${part.name.slice(1)} · cut this first to check the slot fit`;
   return part.name;
@@ -45,11 +47,14 @@ export function createFlatView(host, { onPick }) {
   /** Which tab: boards first, then print plates. */
   let index = 0;
 
+  /** What a plate's parts are drawn in; Panels' plates have a tint for each shape of face. */
+  const tintOf = (view) => (view.plate?.panels ? panelTint(view.plate.group) : PLATE_CLIP);
+
   function paint(prod) {
     const views = sheetViews(prod);
     index = Math.min(index, Math.max(0, views.length - 1));
     const view = views[index];
-    const plate = view.kind !== "board";
+    const plate = view.plate;
     const size = view.size;
     tip.hidden = true;
     tabs.replaceChildren(
@@ -65,7 +70,7 @@ export function createFlatView(host, { onPick }) {
     const used = new Set(view.items.flatMap((it) => it.part.paths.map((p) => p.layer)));
     legend.replaceChildren(
       ...(plate
-        ? [el("span", { className: "sheet-legend-item", style: `--c:${PLATE_CLIP}`, textContent: `printed clips · ${size.label}` })]
+        ? [el("span", { className: "sheet-legend-item", style: `--c:${tintOf(view)}`, textContent: `${plate.panels ? "panels, outside down" : prod.process === "panels" ? "printed parts" : "printed clips"} · ${size.label}` })]
         : Object.entries(LAYERS)
             .filter(([k]) => used.has(k))
             .map(([k, { color }]) => el("span", { className: "sheet-legend-item", style: `--c:${color}`, textContent: LAYER_NAMES[k] }))),
@@ -78,7 +83,7 @@ export function createFlatView(host, { onPick }) {
       return `${fmt(x, 2)},${fmt(size.h - y, 2)}`;
     };
     for (const { part, tf } of view.items) {
-      const g = svgEl("g", { class: `sheet-part sheet-part--${part.kind}${plate ? " sheet-part--printed" : ""}` });
+      const g = svgEl("g", { class: `sheet-part sheet-part--${part.kind}${plate ? " sheet-part--printed" : ""}`, ...(plate && { style: `--tint:${tintOf(view)}` }) });
       // The piece's area takes the hover fill (evenodd leaves its holes
       // open). A net's outline is open cut runs, so its faces and flaps
       // stand in for it.
@@ -94,7 +99,7 @@ export function createFlatView(host, { onPick }) {
       }
       const showTip = () => {
         tip.hidden = false;
-        tip.textContent = partLabel(part);
+        tip.textContent = partLabel(part, prod.process);
       };
       const hideTip = () => {
         tip.hidden = true;
@@ -102,11 +107,11 @@ export function createFlatView(host, { onPick }) {
       g.addEventListener("pointerenter", showTip);
       g.addEventListener("pointerleave", hideTip);
       g.addEventListener("click", () => onPick(part));
-      // The fit strip has nothing to find on the model.
-      if (part.kind !== "coupon") {
+      // The fit strip and tile have nothing to find on the model.
+      if (!["coupon", "tile"].includes(part.kind)) {
         g.setAttribute("tabindex", "0");
         g.setAttribute("role", "button");
-        g.setAttribute("aria-label", partLabel(part));
+        g.setAttribute("aria-label", partLabel(part, prod.process));
         g.addEventListener("focus", showTip);
         g.addEventListener("blur", hideTip);
         g.addEventListener("keydown", (e) => {

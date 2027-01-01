@@ -4,7 +4,7 @@
  * are made of.
  */
 
-import { area, apply, offsetPolygon } from "./geom2.js";
+import { add, sub, mul, unit, area, apply, offsetPolygon } from "./geom2.js";
 import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 
 /** Chamfer on a printed clip's faces, mm. */
@@ -139,3 +139,10 @@ export function loft(rings, caps = null) {
   }
   return tris;
 }
+
+/** Lines drawn `width` across: an outline for each straight piece, overlapping where they meet. */
+export const strokeRings = (lines, width) =>
+  lines.flatMap((line) => line.slice(1).map((q, i) => {
+    const p = line[i], u = mul(unit(sub(q, p)), width / 2), m = [-u[1], u[0]];
+    return [sub(sub(p, u), m), sub(add(q, u), m), add(add(q, u), m), add(sub(p, u), m)];
+  }));

@@ -27,7 +27,7 @@
 import { fromFaceFrame } from "../faceframe.js";
 import { add, sub, mul, dot, unit, len, leftNormal, cutBy, area, centroid, convexHull, offsetPolygon, pointInPoly, cornerRadii, roundCorners } from "./geom2.js";
 import { hullBody } from "./bodies.js";
-import { loft } from "./prism.js";
+import { loft, strokeRings } from "./prism.js";
 import { postTo } from "./sprues.js";
 import { strokeText, textWidth } from "./font.js";
 
@@ -45,7 +45,7 @@ const BRACE = 0.7;
 /** Feet steeper than this get a ledge behind their crest. */
 const LEDGE_LEAN = 0.7;
 /** A tab leaning further than this from upright loses its underside. */
-const LEAN_MAX = (50 * Math.PI) / 180;
+export const LEAN_MAX = (50 * Math.PI) / 180;
 /** Panels steeper than this to the axis leave no room for a foot. */
 const STEEP = Math.cos((85 * Math.PI) / 180);
 /** A shoulder keeps this far from its panel's edges, mm. */
@@ -67,8 +67,14 @@ const TIP = 1.6, END = 0.6;
 const SKEW = 0.2, LEVEL = 0.05;
 /** Letter: how deep and how wide its strokes are cut into the base. */
 const CUT = 0.4, STROKE = 0.7;
-/** The base's bottom rim is drawn in by this, for the first layer's squash. */
-const RIM = 0.4;
+/** A bottom rim is drawn in by this, for the first layer's squash. */
+export const RIM = 0.4;
+/**
+ * Half a layer of 0.2 mm. Slicers draw each layer as the shape is halfway up
+ * it, so on a sloping side its edge stands out by what the side runs in over
+ * this height.
+ */
+export const LAYER_STEP = 0.1;
 
 /** Shoulder round a tab, by clip size. */
 export const LIPS = Object.freeze({ small: 1, medium: 1.5, large: 2 });
@@ -109,7 +115,7 @@ function axisOf(normals) {
 export const slotRadii = (shape, grow) => (shape.radii ?? shape.ring().map(() => 0)).map((r) => (r > 0 ? Math.max(0, r + grow) : 0));
 
 /** A plain tab, tw down the slope and w across it. @returns {TabShape} */
-function plainTab(w, tw) {
+export function plainTab(w, tw) {
   const ring = (inset = 0, back = 0) => {
     const x0 = inset - tw / 2, x1 = tw / 2 - inset - back, y = w / 2 - inset;
     return [[x0, -y], [x1, -y], [x1, y], [x0, y]];
@@ -355,9 +361,11 @@ export function standing(kind, { con, first }) {
  * @param {{ long: number, tw: number, teeth: number[][], sprues?: boolean }} d
  *   long: a tab's length; teeth: a tab's tooth profile from the shoulder up,
  *   as [height, how far out]; sprues: with posts that hold up the ends of
- *   steep tabs
+ *   steep tabs; made: for printed panels, where leaning tabs are thinned by
+ *   what their layers add, so Fit means the same however far one leans;
+ *   play: how much smaller than its shape a tab is all round
  */
-export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues = false }) {
+export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues = false, made = false, play = 0 }) {
   const posts = [];
   const add_ = [upright(con.plate, ringAt(con.plate, BASE))];
   for (const a of con.arms) {
@@ -366,7 +374,7 @@ export function connectorSolids({ con, letter, even }, { long, tw, teeth, sprues
     add_.push(upright(top.map(([x, y]) => [x, y]), top, l0 && [[0, 1, n, n + 1], a.top.map((_, i) => i + 1)]));
     const place = (x, y, z) => add3(a.c3, add3(add3(mul3(a.g3, x), mul3(a.h3, y)), mul3(a.n3, z)));
     const slope = undercut(a, long);
-    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope }));
+    add_.push(...tabSolids(a.shape, place, { t: long, tw, teeth, slope, thin: made ? thinning(a.lean) : 0, play }));
     if (sprues && a.lean > LEAN_MAX) posts.push(...postsFor(con, a, long, slope, place));
   }
   for (const { strip, top } of linksOf(con)) add_.push(loft([ringAt(strip, RIM), top]));
@@ -392,25 +400,31 @@ function upright(ring, top, caps) {
   return loft([ringAt(spare ? inner : ring, 0), ringAt(ring, RIM), top], caps);
 }
 
+/** What a tab leaning this far loses from its high side and its low one, mm: the steps its layers leave there. */
+const thinning = (lean) => LAYER_STEP * Math.sin(lean);
+
 /**
  * A tab like a connector's on a handle, to try in the fit strip: it prints
  * standing, as a connector does, so its teeth come out the same. Its outline
  * from above, and the solids to join and to cut.
  * @param {TabShape} shape
- * @param {{ long: number, tw: number, teeth: number[][], notches: number }} d
+ * @param {{ long: number, tw: number, teeth: number[][], notches: number, lean?: number }} d
+ *   lean: how far the tab leans from upright, as on the connector
  */
-export function tabHandle(shape, { long, tw, teeth, notches }) {
-  const W = Math.max(18, shape.wide + 8) / 2, D = Math.max(12, shape.deep + 6) / 2, H = 8, step = 4;
+export function tabHandle(shape, { long, tw, teeth, notches, lean = 0 }) {
+  const W = Math.max(18, shape.wide + 8) / 2, D = Math.max(12, shape.deep + 6) / 2, step = 4;
+  // The top slopes down to the notches, the tab square to it.
+  const c = Math.cos(lean), s = Math.sin(lean), H = lean ? 5 + D * (s / c) : 8, high = H + D * (s / c);
   const block = [[-W, -D], [W, -D], [W, D], [-W, D]];
   const grooves = Array.from({ length: notches }, (_, i) => (i - (notches - 1) / 2) * step);
   // Across the handle, tip away from the notches.
-  const place = (x, y, z) => [y, -x, z + H];
+  const place = (x, y, z) => [y, -x * c - z * s, H - x * s + z * c];
   return {
     outline: [[-W, -D], ...grooves.flatMap((x) => [[x - 1, -D], [x - 1, 1.5 - D], [x + 1, 1.5 - D], [x + 1, -D]]), [W, -D], [W, D], [-W, D]],
-    solids: [upright(block, ringAt(block, H)), ...tabSolids(shape, place, { t: long, tw, teeth })],
+    solids: [upright(block, block.map(([x, y]) => [x, y, H + y * (s / c)])), ...tabSolids(shape, place, { t: long, tw, teeth, thin: thinning(lean) })],
     cuts: grooves.map((x) => {
       const ring = [[x - 1, -D - 1], [x + 1, -D - 1], [x + 1, 1.5 - D], [x - 1, 1.5 - D]];
-      return loft([ringAt(ring, -1), ringAt(ring, H + 1)]);
+      return loft([ringAt(ring, -1), ringAt(ring, high + 1)]);
     }),
   };
 }
@@ -472,15 +486,19 @@ export const overhangOf = (con, { long }) =>
  * the same length on every shape of tab, that of a plain one's side, so Grip
  * means the same on each.
  * @param {TabShape} shape
- * @param {(x: number, y: number, z: number) => number[]} place  from the tab's axes, z up from its foot
- * @param {{ t: number, tw: number, teeth: number[][], slope?: number }} d  slope: how fast its low side draws in
+ * @param {(x: number, y: number, z: number) => number[]} stand  from the tab's axes, z up from its foot
+ * @param {{ t: number, tw: number, teeth: number[][], slope?: number, thin?: number, play?: number }} d
+ *   slope: how fast its low side draws in; thin: how far its high side and its low one are moved in;
+ *   play: how far all of its sides are
  */
-function tabSolids(shape, place, { t, tw, teeth, slope = 0 }) {
+function tabSolids(shape, stand, { t, tw, teeth, slope = 0, thin = 0, play = 0 }) {
   const lead = Math.min(0.5, 0.3 * t), nip = 0.3;
   const { radii } = shape, eased = (ring) => (radii ? roundCorners(ring, radii) : ring);
-  const ring = (z, inset) => eased(shape.ring(inset, slope * Math.max(0, z))).map(([x, y]) => place(x, y, z));
+  // The low side comes in by twice `thin` and the whole tab moves down by it, so each side loses it once.
+  const place = (x, y, z) => stand(x + thin, y, z), back = (z) => slope * Math.max(0, z) + 2 * thin;
+  const ring = (z, inset) => eased(shape.ring(play + inset, back(z))).map(([x, y]) => place(x, y, z));
   const out = [loft([ring(-0.8, 0), ring(0, 0), ring(t - lead, 0), ring(t, nip)])];
-  const tip = shape.ring(0, slope * t);
+  const tip = shape.ring(play, back(t));
   for (const i of teeth.length ? shape.flanks : []) {
     const p = tip[i], q = tip[(i + 1) % tip.length], u = unit(sub(q, p)), o = [u[1], -u[0]];
     // Clear of the eased corners.
@@ -519,11 +537,7 @@ function letterCuts(con, letter, even) {
     const p = con.arms[0].c3.slice(0, 2);
     if (pointInPoly(p, room)) strokes.push([add(p, [-0.4, 0]), add(p, [0.4, 0])]);
   }
-  return strokes.flatMap((line) => line.slice(1).map((q, i) => {
-    const p = line[i], u = mul(unit(sub(q, p)), STROKE / 2), m = [-u[1], u[0]];
-    const ring = [sub(sub(p, u), m), sub(add(q, u), m), add(add(q, u), m), add(sub(p, u), m)];
-    return loft([ring.map(([x, y]) => [x, y, -1]), ring.map(([x, y]) => [x, y, CUT])]);
-  }));
+  return strokeRings(strokes, STROKE).map((ring) => loft([ringAt(ring, -1), ringAt(ring, CUT)]));
 }
 
 /** A convex polygon cut down to what lies inside another, both counter-clockwise. */

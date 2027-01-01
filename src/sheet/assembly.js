@@ -36,7 +36,7 @@ const FELT_MM = 1.5;
  * @param {{ positions: Float64Array }} skeleton
  * @param {ReturnType<import('./index.js').buildSheet>} sheet
  * @param {{ sheetMm?: number, openings?: object|null }} [opts]
- * @returns {{ solids: { tag: string, tris: number[][][], lines: number[][][], panel?: number, joint?: number, vertex?: number, anchor: number[] }[] }}
+ * @returns {{ solids: { tag: string, tris: number[][][], lines: number[][][], panel?: number, joint?: number, vertex?: number, group?: number, anchor: number[] }[] }}
  */
 export function buildAssembly(skeleton, sheet, opts = {}) {
   const { panels, joints } = sheet.extracted;
@@ -48,6 +48,8 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
 
   if (sheet.mode === "cut") {
     const t = sheet.dims.t;
+    // Which set of plates each printed panel is in, for its colour.
+    const groupOf = new Map(sheet.plates.filter((p) => p.panels).flatMap((p) => p.items.map(({ part }) => [part.panel, p.group])));
     for (const kind of sheet.connectorKinds ?? []) {
       // The finished piece, or the solids it will be made of.
       const local = kind.mesh ? meshTris(kind.mesh) : kind.solids.flat();
@@ -67,7 +69,9 @@ export function buildAssembly(skeleton, sheet, opts = {}) {
         for (const p of part.paths.filter((x) => x.layer === "mark")) {
           for (let i = 0; i + 1 < p.pts.length; i++) solid.lines.push([v.add(to3(p.pts[i]), lift), v.add(to3(p.pts[i + 1]), lift), "mark"]);
         }
-        solids.push({ ...solid, panel: part.panel, anchor: f.origin });
+        // Printed ones once they're made: outside down, seen from inside.
+        const tris = part.mesh && meshTris(part.mesh).map((tri) => tri.map(([x, y, z]) => v.add(to3([x, y]), v.mul(f.normal, t - z))));
+        solids.push({ ...solid, ...(tris && { tris }), ...(part.print && { tag: "ppanel", group: groupOf.get(part.panel) ?? 0 }), panel: part.panel, anchor: f.origin });
       } else if (part.kind === "clip") {
         const j = joints[part.joint - 1];
         const { to3, e, E, tw } = clipFrame(skeleton, panels, j, part, t);

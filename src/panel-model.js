@@ -40,9 +40,10 @@ export function validTab(id) {
 /**
  * The Build tab's caption.
  * @param {object} state
- * @param {{ process: string, cut: object, fold: object } | null} [job]
+ * @param {{ process: string, panels: object, cut: object, fold: object } | null} [job]
  */
 export function buildCaption(state, job = null) {
+  if (job?.process === "panels") return `Panels ${fmt(job.panels.sheetMm)} mm`;
   if (job?.process === "cut") return `Cut ${fmt(job.cut.sheetMm)} mm`;
   if (job?.process === "fold") return `Fold ${job.fold.join}`;
   return state.depth === "solid" ? "Print solid" : `Print ${fmt(state.wallMm)} mm`;

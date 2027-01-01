@@ -58,9 +58,11 @@ general CAD.
   boolean internally; Kepler–Poinsot pentagram faces are not in scope.
 - Slicing, or scored orientation of the unsplit model (Split already
   ranks session-only print poses; click-to-rest stays a face pick).
-- Toolpaths, Gerber generation, or slicer output. Laser-cut and folded
-  output is designed in [`PRODUCTION.md`](PRODUCTION.md) and joins this
-  specification when it ships; the app offers it as Cut and Fold in the Build tab.
+- Toolpaths, Gerber generation, or slicer output. Laser-cut and folded output
+  has shipped since 0.17.0, as Cut and Fold in the Build tab, and faces
+  printed flat are Panels in 0.20.0, but they aren't specified here yet: their
+  decisions and acceptance are in
+  [`PRODUCTION.md`](PRODUCTION.md) until they move into this file.
 - Opening styles beyond polygon and ellipse, several openings per face, or
   editable operator stacks.
 - Valley / concave fillets, or resin drain-hole design. Convex dihedral
@@ -1242,8 +1244,8 @@ state plus optional view and descriptive metadata; generated meshes and
 exports remain derived artifacts.
 
 Projects use portable UTF-8 JSON files with the extension
-`.shapemaker.json`. They are opened and downloaded locally in the browser, so
-no account or backend is required. The versioned schema, migration behavior,
+`.shapemaker.json`. They are opened, or dropped on the page, and downloaded
+locally in the browser, so no account or backend is required. The versioned schema, migration behavior,
 canonical serialization, and example file are defined in
 [`PROJECT_FORMAT.md`](PROJECT_FORMAT.md).
 
@@ -1253,7 +1255,8 @@ without discarding undo history. Unsupported future versions are never
 silently overwritten.
 
 URL state is the compact sharing format, while project files are the durable
-and human-readable format. Optional local recovery may retain an unsaved
+and human-readable format. Outside Print the URL also carries the process
+and its settings, after the state. Optional local recovery may retain an unsaved
 session, but does not replace explicit project files.
 
 ### Session model (browse → edit)
@@ -1294,7 +1297,7 @@ src/
   solid/               the printed shell, spikes, mesh booleans
   mesh.js, orient.js, metrics.js, limits.js, split.js
   export/              STL and SVG writers
-  sheet/               laser and fold engine: panels, cut, fold, nets, layout
+  sheet/               laser, fold and printed-panel engine: panels, cut, fold, nets, layout
   production/          shape and job to files; used by app and CLI
   main.js, ui.js, controls.js, viewer.js   the app
 scripts/               shapemaker.mjs (CLI), acceptance, examples
