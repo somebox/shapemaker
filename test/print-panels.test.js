@@ -9,6 +9,7 @@ import initManifold from "../vendor/manifold/manifold.js";
 import { compileShape } from "../src/compile.js";
 import { fromFaceFrame } from "../src/faceframe.js";
 import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, mergeJob, normalizeJob, produce, runJob, serializeJob, settingNote, sheetOptions, sheetViews, shapeOnly, summarize } from "../src/production/index.js";
+import { bodiesOverlap, hullBody } from "../src/sheet/bodies.js";
 import { buildSheet } from "../src/sheet/index.js";
 import { PRINT_BEDS } from "../src/sheet/printclips.js";
 import { standing } from "../src/sheet/connectors.js";
@@ -334,6 +335,14 @@ describe("Raised holes", () => {
         for (const kind of ["panel", "tile"]) { const mm = wall(prod, kind); assert.ok(mm > 0.79 && mm < 2, `${JSON.stringify(state)}, Fit ${clearanceMm}, ${kind}: ${mm}`); }
       }
     }
+  });
+
+  it("keep the next foot's ledge its distance, corner to corner too", () => {
+    const cube = (at) => hullBody(...[0, 1].map((z) => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => [x + at, y + at, z + at])));
+    // Corners pointing at each other, `gap` apart.
+    const near = (gap, eps) => bodiesOverlap(cube(0), cube(1 + gap / Math.sqrt(3)), eps);
+    assert.deepEqual([near(0.01, -0.2), near(0.19, -0.2), near(0.21, -0.2)], [true, true, false]);
+    assert.deepEqual([near(0.01), near(-0.1)], [false, true]);
   });
 
   it("cost no shape a joint, and no connector its freedom from supports", () => {

@@ -128,7 +128,7 @@ export function bodyIndex(cell = 25) {
 
 /** Do two bodies overlap by more than `eps` mm, or if that's negative, come closer than it? Separating axis test. */
 export function bodiesOverlap(a, b, eps = 0.01) {
-  if (Math.hypot(...sub3(a.c, b.c)) >= a.r + b.r) return false;
+  if (Math.hypot(...sub3(a.c, b.c)) >= a.r + b.r - Math.min(0, eps)) return false;
   const apart = (n) => {
     const l = Math.hypot(...n);
     if (l < 1e-9) return false;
