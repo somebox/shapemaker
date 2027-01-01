@@ -408,10 +408,11 @@ const thinning = (lean) => LAYER_STEP * Math.sin(lean);
  * standing, as a connector does, so its teeth come out the same. Its outline
  * from above, and the solids to join and to cut.
  * @param {TabShape} shape
- * @param {{ long: number, tw: number, teeth: number[][], notches: number, lean?: number }} d
- *   lean: how far the tab leans from upright, as on the connector
+ * @param {{ long: number, tw: number, teeth: number[][], notches: number, lean?: number, play?: number }} d
+ *   lean: how far the tab leans from upright, as on the connector;
+ *   play: how much smaller than its shape it is all round
  */
-export function tabHandle(shape, { long, tw, teeth, notches, lean = 0 }) {
+export function tabHandle(shape, { long, tw, teeth, notches, lean = 0, play = 0 }) {
   const W = Math.max(18, shape.wide + 8) / 2, D = Math.max(12, shape.deep + 6) / 2, step = 4;
   // The top slopes down to the notches, the tab square to it.
   const c = Math.cos(lean), s = Math.sin(lean), H = lean ? 5 + D * (s / c) : 8, high = H + D * (s / c);
@@ -421,7 +422,7 @@ export function tabHandle(shape, { long, tw, teeth, notches, lean = 0 }) {
   const place = (x, y, z) => [y, -x * c - z * s, H - x * s + z * c];
   return {
     outline: [[-W, -D], ...grooves.flatMap((x) => [[x - 1, -D], [x - 1, 1.5 - D], [x + 1, 1.5 - D], [x + 1, -D]]), [W, -D], [W, D], [-W, D]],
-    solids: [upright(block, block.map(([x, y]) => [x, y, H + y * (s / c)])), ...tabSolids(shape, place, { t: long, tw, teeth, thin: thinning(lean) })],
+    solids: [upright(block, block.map(([x, y]) => [x, y, H + y * (s / c)])), ...tabSolids(shape, place, { t: long, tw, teeth, thin: thinning(lean), play })],
     cuts: grooves.map((x) => {
       const ring = [[x - 1, -D - 1], [x + 1, -D - 1], [x + 1, 1.5 - D], [x - 1, 1.5 - D]];
       return loft([ringAt(ring, -1), ringAt(ring, high + 1)]);

@@ -7,6 +7,20 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.22.0] — Unreleased
+
+### Changed
+
+- **Panels: faces from two printers or filaments go in one model**, each made
+  at its own Fit. Fit now changes only the slots, where it also moved the
+  faces' edges. The faces' files say which Fit they are, as in
+  `…_pentagons_fit1.stl`.
+- **Panels: the fit tile's tabs are the size of the connectors'**, with Play on
+  Normal, so the slot that fits is the Fit to set. A tile printed before this
+  reads one step too high. Connectors already printed still fit.
+- Panels: seams close more tightly. Printed faces are designed to sit about
+  0.1 mm apart, where the default Fit left 0.19.
+
 ## [0.20.0] — Unreleased
 
 ### Added

@@ -12,7 +12,7 @@ import { JOB_DEFS, assemblyOf, finishProduction, headline, listArtifacts, normal
 import { buildSheet } from "../src/sheet/index.js";
 import { PRINT_BEDS } from "../src/sheet/printclips.js";
 import { standing } from "../src/sheet/connectors.js";
-import { PLAYS, slotDepth } from "../src/sheet/printpanels.js";
+import { PLAYS, TAB_PLAY, slotDepth } from "../src/sheet/printpanels.js";
 
 let M;
 before(async () => { M = await initManifold(); M.setup(); });
@@ -51,14 +51,18 @@ function clashes(prod, least = 0.02) {
 
 /**
  * A part as a printer makes it: 0.2 mm layers, each the outline halfway up
- * it, and every wall `grow` out of true.
+ * it, with every wall `grow` out of true, but its outside ones `edge`.
  */
-function asPrinted(mesh, grow, layer = 0.2) {
+function asPrinted(mesh, grow, edge = grow, layer = 0.2) {
   const m = solidOf(localTris(mesh)), high = m.boundingBox().max[2], layers = [];
   for (let z = 0; z < high - 1e-6; z += layer) {
-    const cut = m.slice(z + layer / 2), wide = cut.offset(grow, "Miter", 2);
+    const cut = m.slice(z + layer / 2);
+    if (cut.isEmpty()) { cut.delete(); continue; }
+    // The outlines without their holes, then the holes by themselves.
+    const solid = M.CrossSection.ofPolygons(cut.toPolygons().filter((r) => r.reduce((s, [x, y], i) => { const [u, v] = r[(i + 1) % r.length]; return s + x * v - u * y; }, 0) > 0));
+    const holes = solid.subtract(cut), out = solid.offset(edge, "Miter", 2), left = holes.offset(-grow, "Miter", 2), wide = out.subtract(left);
     if (!wide.isEmpty()) layers.push(wide.extrude(layer + 1e-4).translate([0, 0, z]));
-    cut.delete(); wide.delete();
+    for (const x of [cut, solid, holes, out, left, wide]) x.delete();
   }
   const all = M.Manifold.union(layers);
   for (const x of [m, ...layers]) x.delete();
@@ -71,6 +75,12 @@ function stood(m, to) {
   return m.transform([...axes.flatMap((a) => [...a, 0]), ...o, 1]);
 }
 
+/**
+ * How far out of true a panel's outline prints, at most, mm. Two printers whose
+ * slots differ by 0.2 mm both left the gap the design has: 0.19, measured as 0.2.
+ */
+const EDGE = 0.03;
+
 /** The corner test's parts, printed that much out of true and put together: the connector, and the panels with their normals. */
 function printedCorner({ sheet }, grow) {
   const { tests, connectorKinds, extracted, dims } = sheet, { items, vertex } = tests.find((x) => x.id === "corner-test");
@@ -79,7 +89,7 @@ function printedCorner({ sheet }, grow) {
   const panels = items.filter((i) => i.part.kind === "corner").map(({ part }) => {
     const f = extracted.panels[part.panel].frame;
     const to = ([x, y, z]) => fromFaceFrame(f, -x, y).map((q, i) => q + f.normal[i] * (dims.t - z));
-    return { id: part.panel, normal: f.normal, to, body: part.body, m: stood(asPrinted(part.mesh, grow), to) };
+    return { id: part.panel, normal: f.normal, to, body: part.body, m: stood(asPrinted(part.mesh, grow, Math.min(grow, EDGE)), to) };
   });
   return { connector, panels, arms: use.con.arms };
 }
@@ -140,12 +150,12 @@ describe("printed panels", () => {
           // The side of A nearest B, halfway along.
           const ring = corners[j.a], mids = ring.map((a, i) => a.map((x, k) => (x + ring[(i + 1) % ring.length][k]) / 2));
           const gap = Math.min(...mids.map((q) => toEdge(q, corners[j.b])));
-          assert.ok(gap < 0.35, `edge ${j.id} is ${gap.toFixed(2)} mm open`);
+          assert.ok(gap < 0.25, `edge ${j.id} is ${gap.toFixed(2)} mm open`);
         }
       });
 
       it("go together as printed too, with walls out of true by what Fit allows and a little more", () => {
-        // A tab that's snug at a Fit has used all of it: a quarter for each of the four walls.
+        // A tab that's snug at a Fit has used all of it: a quarter for each of the four walls that meet.
         const { connector, panels } = printedCorner(prod, prod.sheet.dims.c / 4 + 0.02);
         const shared = (a, b) => { const both = a.intersect(b), mm3 = both.volume(); both.delete(); return mm3; };
         const out = (p, mm) => p.m.translate(p.normal.map((x) => x * mm));
@@ -210,6 +220,13 @@ describe("printed panels", () => {
     assert.deepEqual(sheet.tests.map((x) => x.id), ["fit-tile", "corner-test"]);
     assert.deepEqual(tile.items.map((i) => i.part.kind), ["tile", "gauge", "gauge"]);
     assert.equal(tile.items[0].part.body.pockets.length, 10);
+    // The handles' tabs are the connectors' at Normal, so the slot one is snug in is the Fit to set.
+    const across = (pts) => Math.max(...pts.map((q) => q[0])) - Math.min(...pts.map((q) => q[0]));
+    for (const { part } of tile.items.slice(1)) {
+      // Its block first, then the tab.
+      const wide = across(part.solids[1].flat());
+      assert.ok(Math.abs(across(tile.items[0].part.body.pockets[0]) - 2 * TAB_PLAY - wide) < 1e-3, `${part.name}: ${wide}`);
+    }
     // Each step of Fit makes the slot a tenth wider all round.
     const wide = tile.items[0].part.body.pockets.filter((_, i) => i % 2 === 0).map((p) => Math.max(...p.map((q) => q[0])) - Math.min(...p.map((q) => q[0])));
     wide.slice(1).forEach((w, i) => assert.ok(Math.abs(w - wide[i] - 0.1) < 0.02, wide.join()));
@@ -221,6 +238,27 @@ describe("printed panels", () => {
       m.delete();
       if (part.kind === "corner") assert.equal(part.body.pockets.length, 1);
     }
+  });
+});
+
+describe("Fit", () => {
+  const FIT = [0.1, 0.2, 0.4], made = [];
+  before(async () => { for (const clearanceMm of FIT) made.push(await make({}, { clearanceMm })); });
+
+  it("changes the slots alone, so faces from two printers go in one model", () => {
+    const files = made.map((prod) => listArtifacts(prod)), bytes = (i, id) => Buffer.from(files[i].find((f) => f.id === id).bytes());
+    const faces = (prod) => prod.sheet.parts.filter((p) => p.kind === "panel").map(({ body: { outer, inner, openings } }) => ({ outer, inner, openings }));
+    for (const i of [1, 2]) {
+      assert.deepEqual(faces(made[i]), faces(made[0]));
+      assert.ok(bytes(i, "connectors").equals(bytes(0, "connectors")));
+      assert.ok(!bytes(i, "pentagons").equals(bytes(0, "pentagons")));
+    }
+  });
+
+  it("is in the names of the files that depend on it, and no others", () => {
+    const names = (prod) => listArtifacts(prod).map((f) => f.name.split("3mm_")[1]).filter(Boolean);
+    assert.deepEqual(names(made[0]), ["fit-tile.stl", "corner-test_fit1.stl", "triangles_fit1.stl", "pentagons_fit1.stl", "connectors.stl", "instructions.md"]);
+    assert.ok(names(made[2]).includes("pentagons_fit4.stl"));
   });
 });
 
@@ -271,9 +309,9 @@ describe("Play", () => {
 
   it("is what the instructions say to change first", () => {
     const steps = (name) => listArtifacts(made.get(name)).at(-1).bytes();
-    assert.match(steps("Normal"), /tabs are 1 step looser.*If they need force, set Play, beside Fit, to Looser.*set it to Tighter/s);
-    assert.match(steps("Looser"), /tabs are 2 steps looser.*If they still need force, take the next Fit up.*back to Normal/s);
-    assert.match(steps("Tighter"), /tabs are the same size.*If they need force, set Play, beside Fit, back to Normal.*next Fit down/s);
+    assert.match(steps("Normal"), /tabs are the same size.*If they need force, set Play, beside Fit, to Looser.*set it to Tighter/s);
+    assert.match(steps("Looser"), /tabs are a step looser while Play is Looser.*If they still need force, take the next Fit up.*back to Normal/s);
+    assert.match(steps("Tighter"), /tabs are a step tighter while Play is Tighter.*If they need force, set Play, beside Fit, back to Normal.*next Fit down/s);
   });
 
   it("is a setting of Panels alone", () => {
@@ -303,7 +341,7 @@ describe("the Panels process", () => {
   it("lists the tests first, and gives every file bytes", async () => {
     const prod = await make({ base: "cube" });
     const files = listArtifacts(prod), stem = "cube_100mm_panels_3mm";
-    assert.deepEqual(files.map((f) => f.name), ["_fit-tile.stl", "_corner-test.stl", "_quads.stl", "_connectors.stl", ".shapemaker.json", "_instructions.md"].map((end) => stem + end));
+    assert.deepEqual(files.map((f) => f.name), ["_fit-tile.stl", "_corner-test_fit2.stl", "_quads_fit2.stl", "_connectors.stl", ".shapemaker.json", "_instructions.md"].map((end) => stem + end));
     assert.deepEqual(files.map((f) => f.group).slice(0, 3), ["Fit test", "Fit test", "Model files"]);
     for (const f of files) assert.ok((f.bytes().byteLength ?? f.bytes().length) > 100, f.name);
     // Nothing about lasers, boards or sanding in what it says.

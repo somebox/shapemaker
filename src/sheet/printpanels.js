@@ -25,13 +25,16 @@ export const JOINT_MM = 2;
 const SKIN = 1, DEEPEST = 3;
 /** A hidden tab stops this short of its pocket's floor, mm. */
 const TIP_GAP = 0.2;
-/** Each panel stays this far back from the seam once printed, mm. */
+/**
+ * Each panel stays this far back from the seam once printed, mm. It's the same
+ * at every Fit: printed outlines come out true, on two printers whose slots
+ * differ by 0.2 mm, and faces made at different Fits then go together.
+ */
 const SEAM_GAP = 0.05;
 /**
- * How much smaller all round a connector's tab is than the fit tile's, mm.
- * The tile finds the slot one tab is snug in, but a panel goes on several at
- * once, each a little out of place; how far out depends on the printer and
- * the filament. Each step is one of Fit's, and changes the connectors alone.
+ * How much smaller all round than its shape a connector's tab is, mm. The fit
+ * tile's are always Normal's, so the slot one is snug in there is the Fit to
+ * set. Each step is one of Fit's, and changes the connectors alone.
  */
 export const PLAYS = Object.freeze([["Tighter", 0], ["Normal", 0.05], ["Looser", 0.1]]);
 export const TAB_PLAY = 0.05;
@@ -152,20 +155,18 @@ export function panelSolid(body) {
 
 /**
  * The faces a panel is printed between, seen from inside, back from the seams
- * by a hair and what printing adds. Fit says how much that is: a tab snug in
- * a slot `fit` wider has used up half of it on each side, where a wall of the
- * tab and one of the slot meet, so each wall has grown by a quarter. A
- * sloping one has its layers' steps as well. `cut` is the outside outline where that is larger. A dented
- * panel whose two outlines don't match keeps upright sides.
- * @param {{ t: number, fit: number }} d
+ * by a hair, and on a sloping side by its layers' steps too. `cut` is the
+ * outside outline where that is larger. A dented panel whose two outlines
+ * don't match keeps upright sides.
+ * @param {number} t  the panel's thickness
  * @returns {{ outer: number[][], inner: number[][] }}
  */
-export function panelFaces(outline, cut, { t, fit }) {
+export function panelFaces(outline, cut, t) {
   const reach = (poly, m) => Math.max(...poly.map((q) => dot(q, m)));
   const back = (poly) => {
     const out = insetEdges(poly, poly.map((p, i) => {
       const m = mul(leftNormal(unit(sub(poly[(i + 1) % poly.length], p))), -1);
-      return SEAM_GAP + fit / 4 + (cut ? LAYER_STEP * Math.max(0, reach(cut, m) - reach(outline, m)) / t : 0);
+      return SEAM_GAP + (cut ? LAYER_STEP * Math.max(0, reach(cut, m) - reach(outline, m)) / t : 0);
     }));
     return out.length > 2 ? out : poly;
   };
@@ -173,7 +174,7 @@ export function panelFaces(outline, cut, { t, fit }) {
   return isConvex(inner) && isConvex(outer) ? { outer, inner } : { outer: outer.length === inner.length ? outer : inner, inner };
 }
 
-/** Fit's steps, mm: how much wider than its tab a slot is. The fit tile has one of each. */
+/** Fit's steps, mm: how much wider a slot is than its tab's shape. The fit tile has one of each. */
 export const FITS = Object.freeze([0, 0.1, 0.2, 0.3, 0.4]);
 /** How far a ridge on a tab stands out, mm. */
 export const RIDGE_MM = 0.2;
@@ -182,7 +183,8 @@ export const RIDGE_MM = 0.2;
  * What to try the fit with: a tile with a slot for each step, marked in
  * tenths, once for a smooth tab and once for a ridged one, and a handle with
  * each of those, marked with as many notches as its row has strokes.
- * The handles' tabs lean as the connectors' do, so what fits here fits there.
+ * The handles' tabs lean as the connectors' do and are as much smaller, so what
+ * fits here fits there.
  * @param {{ t: number, deep: number, long: number, tab: import('./connectors.js').TabShape | null, tabLean: number, w: number, tw: number }} dims
  * @param {(long: number, high: number) => number[][]} teethAt  toothProfile, from cut.js
  */
@@ -213,7 +215,7 @@ export function fitTile({ t, deep, long, tab, tabLean, w, tw }, teethAt) {
     body: { t, outer: outline, inner: outline, openings: [], pockets, deep, strokes },
   };
   const handles = [0, RIDGE_MM].map((high, i) => {
-    const { outline: pts, solids, cuts } = tabHandle(shape, { long, tw, teeth: teethAt(long, high), notches: i + 1, lean: tabLean });
+    const { outline: pts, solids, cuts } = tabHandle(shape, { long, tw, teeth: teethAt(long, high), notches: i + 1, lean: tabLean, play: TAB_PLAY });
     return { name: high ? "ridged tab" : "smooth tab", kind: "gauge", print: true, paths: [{ layer: "cut", closed: true, pts }], solids, cuts };
   });
   return [tile, ...handles];

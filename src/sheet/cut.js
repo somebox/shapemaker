@@ -117,7 +117,7 @@ const CLIP_SIZES = Object.freeze({
  *     at each vertex, with a tab for every panel there (connectors.js)
  *   clipWidthMm?: number,  printed clips only; laser clips are the sheet's thickness
  *   clearanceMm?: number,
- *   tabPlayMm?: number,  printed panels only: how much smaller all round their connectors' tabs are than the fit tile's
+ *   tabPlayMm?: number,  printed panels only: how much smaller all round than their shape the connectors' tabs are
  *   kerfMm?: number,
  *   gripMm?: number,  how far the teeth on a clip's tabs stand out; 0 for none
  *   tieHoleMm?: number,
@@ -383,7 +383,7 @@ function cutWith(extracted, opts, size) {
     const opened = openings.map((h) => roundCorners(offsetPolygon(h, -kerf / 2), Math.max(0, corner - kerf / 2)));
     const slotted = holes.map(({ pts, radii }) => easedHole(pts, radii, kerf));
     if (made) {
-      const { outer, inner: face } = panelFaces(outline, cutTo, { t, fit: c });
+      const { outer, inner: face } = panelFaces(outline, cutTo, t);
       parts.push({
         name: `P${panel.id + 1}`, kind: "panel", panel: panel.id, print: true, filled: Boolean(opts.openings) && !openings.length,
         paths: [{ layer: "cut", closed: true, pts: outer }, ...opened.map((pts) => ({ layer: "cut", closed: true, pts })), ...marked(slotted, marks)],

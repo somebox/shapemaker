@@ -77,8 +77,8 @@ export const JOB_DEFS = Object.freeze({
       [RIDGE_MM, "Ridge", `A ridge ${RIDGE_MM} mm high on each side of a tab presses on its slot`],
     ], { group: "clips" }),
     // Tenths of a millimetre, as the fit tile's slots are marked.
-    choice("clearanceMm", "Fit", 0.2, FITS.map((mm) => [mm, String(Math.round(mm * 10)), `The slot marked ${Math.round(mm * 10)} on the fit tile: ${mm} mm wider than the tab`]), { group: "clips" }),
-    choice("tabPlayMm", "Play", TAB_PLAY, PLAYS.map(([name, mm]) => [mm, name, `Tabs ${mm ? `${mm} mm smaller on every side than` : "the same size as"} the fit tile's. Changes the connectors only: faces already printed still fit`]), { group: "clips" }),
+    choice("clearanceMm", "Fit", 0.2, FITS.map((mm) => [mm, String(Math.round(mm * 10)), `The slot marked ${Math.round(mm * 10)} on the fit tile; each step is 0.1 mm wider. Changes the faces only: connectors already printed still fit`]), { group: "clips" }),
+    choice("tabPlayMm", "Play", TAB_PLAY, PLAYS.map(([name, mm]) => [mm, name, `Tabs ${mm === TAB_PLAY ? "the same size as" : `${Math.abs(mm - TAB_PLAY)} mm ${mm < TAB_PLAY ? "larger" : "smaller"} on every side than`} the fit tile's. Changes the connectors only: faces already printed still fit`]), { group: "clips" }),
     sprues({ group: "clips" }),
     bed({ group: "stock" }),
     LABELS,
