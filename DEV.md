@@ -98,11 +98,11 @@ Exit codes: 0 done, 1 the design doesn't build, 2 usage.
 ### Production and the sheet engine
 
 `compile()` makes the shape and printed shell; `src/production/` turns a shape
-and a job into files; `src/sheet/` is the laser and fold engine under it. In
-the app, the Print / Cut / Fold switch at the top of the Build tab picks the
-process; Cut and Fold add their rows, the Flat view and their files in the
-Files tab (`src/sheet-mode.js`). The
-design, the layer rules and the decisions for the first release are in
+and a job into files; `src/sheet/` is the laser, fold and printed-panel engine under it. In
+the app, the Print / Panels / Cut / Fold switch at the top of the Build tab
+picks the process; all but Print add their rows, the Flat view and their files
+in the Files tab (`src/sheet-mode.js`). The
+design, the layer rules, the decisions and what's left to do are in
 [docs/PRODUCTION.md](docs/PRODUCTION.md). To add a setting, add a row to
 `JOB_DEFS` in `src/production/job.js`: the panel, flags and file format follow.
 
@@ -115,7 +115,7 @@ when the flags ask for Through.
 
 Authoring state lives in [`src/schema.js`](src/schema.js) (`DEFAULT_STATE`,
 `STATE_KEYS`, control definitions). The same codec round-trips through project
-files, the URL hash, and dirty tracking. In Cut and Fold the hash has a second
+files, the URL hash, and dirty tracking. Outside Print the hash has a second
 part, the job: `#v1.<state>.<job>` (`src/hashcodec.js`).
 
 | key | default | meaning |
@@ -178,9 +178,9 @@ src/
   solid/spike.js    face pyramids / dimples (origin-star-convex)
   export/stl.js     binary STL writer
   export/svg.js     camera-projected SVG
-  sheet/            laser and fold engine: panels, cut, fold, unfold, seams, layout, svg, assembly
+  sheet/            laser, fold and printed-panel engine: panels, cut, printpanels, fold, unfold, seams, layout, svg, assembly
   production/       shape + job → files: job schema, produce(), listArtifacts(), summarize()
-  sheet-mode.js     Cut and Fold rows, Flat toggle and files; flat-view.js draws the boards
+  sheet-mode.js     Panels, Cut and Fold rows, Flat toggle and files; flat-view.js draws the boards
   viewer.js         only module that imports Three.js
 prototype/          Python reference (meshcheck, original generator)
 test/               node --test + fixtures; mini-dom.js runs the real panel
@@ -207,7 +207,8 @@ Static hosting only:
 
 - Every path is `./`-relative — no leading `/`
 - `.nojekyll` at the repo root so Pages does not run Jekyll on `vendor/`
-- Published artifact: `index.html`, `src/`, `vendor/`, `.nojekyll` (~1.4 MB)
+- Published artifact: `index.html`, `src/`, `vendor/`, `presets.json`,
+  `.nojekyll` (~4 MB)
 
 **Pages source must be "GitHub Actions"** (*Settings → Pages*), not "Deploy
 from a branch" — `docs/` is documentation, not the site root.
@@ -218,7 +219,7 @@ from a branch" — `docs/` is documentation, not the site root.
   `node --test`.
 - `compile(state)` is the only regeneration API; `compileShape(state)` is the
   same path without the shell, and `compileShapeView(state)` adds the bare
-  faces as a mesh, which is what the app shows and builds in Cut and Fold.
+  faces as a mesh, which is what the app shows and builds outside Print.
 - `src/production/` and `src/sheet/` must not touch the DOM or a viewer, and the
   shape pipeline must not import them (`test/production.test.js` checks).
 - What a design makes is `listArtifacts()`, for the app and the CLI alike.
@@ -229,7 +230,7 @@ from a branch" — `docs/` is documentation, not the site root.
 
 - [`docs/SPEC.md`](docs/SPEC.md) — product behavior and architecture
 - [`docs/PROJECT_FORMAT.md`](docs/PROJECT_FORMAT.md) — portable projects
-- [`docs/PRODUCTION.md`](docs/PRODUCTION.md) — shape vs production, and first-release decisions
+- [`docs/PRODUCTION.md`](docs/PRODUCTION.md) — shape vs production, decisions, and what's left
 - [`docs/examples/`](docs/examples/) — designs for each output, and test cuts
 - [`docs/research/`](docs/research/sheet-output.md) — research notes, not binding
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — future work

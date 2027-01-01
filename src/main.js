@@ -6,7 +6,7 @@
 import { compile, compileShapeView, faceSkeletons, limitsForState, restOnFace } from "./compile.js";
 import { shapeMeasures } from "./metrics.js";
 import { createViewer } from "./viewer.js";
-import { produce, pinnedArtifacts } from "./production/index.js";
+import { produce, pinnedArtifacts, shapeOnly } from "./production/index.js";
 import { createPanel, normalizePatch } from "./ui.js";
 import { serializeProjectV1, parseProject } from "./project-format.js";
 import { acceptDrops } from "./drop.js";
@@ -457,10 +457,10 @@ function openProjectText(text) {
 
 /** @param {ReturnType<typeof parseProject>} parsed */
 function openParsed(parsed) {
-  // Check the shape the way its own process builds it: a Cut or Fold
-  // project needs no printable shell.
+  // Check the shape the way its own process builds it: only a Print project
+  // needs a printable shell.
   const process = parsed.ok ? parsed.project.production?.process : null;
-  const check = parsed.ok ? (process === "cut" || process === "fold" ? compileShapeView : compile)(parsed.state) : null;
+  const check = parsed.ok ? (shapeOnly(process ?? "print") ? compileShapeView : compile)(parsed.state) : null;
   const decision = classifyOpen({
     parseOk: parsed.ok,
     compileOk: Boolean(check?.validation?.ok),
@@ -770,14 +770,14 @@ const badgeQueue = createBadgeQueue({
  * @param {object} state
  * @param {() => void} run
  */
-/** The process the app builds now: Cut and Fold need no shell. */
+/** The process the app builds now: only Print needs the shell. */
 function currentProcess() {
   return sheetMode?.job()?.process ?? "print";
 }
 
-/** Only Print builds the shell, so only Print waits for Through's library. Anything not Cut or Fold is Print, as normalizeJob() reads it. */
+/** Only Print builds the shell, so only Print waits for Through's library. */
 function needsCsgFor(state, process = currentProcess()) {
-  return process !== "cut" && process !== "fold" && needsCsg(state);
+  return !shapeOnly(process) && needsCsg(state);
 }
 
 function whenCsgReady(state, run, process = currentProcess()) {

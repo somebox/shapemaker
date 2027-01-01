@@ -7,6 +7,27 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.20.0] — Unreleased
+
+### Added
+
+- **Panels, a fourth way to build**, between Print and Cut on the Build
+  switch: every face printed flat with its outside on the bed, and printed
+  connectors to join them where edges meet. The faces' edges are angled so the
+  seams close, and need no supports. Only test pieces have been printed so far.
+  - **Tabs** can stay hidden inside the faces or go right through them.
+  - **Plates** By shape gives triangles, pentagons and so on their own files,
+    so each can have its own filament; Together mixes them.
+  - Faces are 2.5 to 6 mm thick. The joints stay the same size whatever the
+    thickness, so the default 100 mm shape keeps all its openings.
+  - A **fit tile** and a **corner test** come first in the Files tab: slots
+    for each step of Fit with a smooth and a ridged tab to try in them, then
+    one real connector with the faces round it, trimmed.
+  - **Fit** and **Play** adjust the joints to your printer and filament. Fit is
+    read off the tile. Play makes the connectors' tabs tighter or looser, and
+    faces already printed still fit them.
+  - The command line makes the same files with `--process=panels`.
+
 ## [0.19.0] — Unreleased
 
 ### Added

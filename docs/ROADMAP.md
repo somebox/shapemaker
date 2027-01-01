@@ -42,8 +42,9 @@ Possible project/export companion data:
 
 ### More specialized 2D outputs
 
-Laser cutting and folded or sewn stock now have a defined workflow, a working
-engine and locked decisions for their first release: see
+Laser cutting and folded or sewn stock shipped in 0.17.0 as Cut and Fold.
+Panels, in 0.20.0, prints the faces flat on the same engine.
+Their decisions, what's left to do and their own later ideas are in
 [PRODUCTION.md](PRODUCTION.md), with the findings in
 [research/sheet-output.md](research/sheet-output.md).
 
@@ -144,8 +145,8 @@ Consistency and maintainability; none change current product behavior.
 - Optional JSDoc imports for `types.js` so the SPEC contract module cannot
   drift (it stays unimported on purpose today).
 - Direct tests for `face-families`.
-- Full headless DOM coverage for `main.js` / `ui.js` flows (beyond pure
-  helpers already extracted for panel ergonomics).
+- Headless DOM coverage for `main.js` flows. The panel, the Cut and Fold rows
+  and dropping a project are covered, through `test/mini-dom.js`.
 - Plane-perturb at jitter 20–50 can escape `compile()` as uncaught errors and
   contradict SPEC's "degrade gradually" — needs a fuzz test + graceful
   degradation policy.

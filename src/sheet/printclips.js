@@ -10,6 +10,8 @@
 import { packParts } from "./layout.js";
 import { apply } from "./geom2.js";
 import { clipPrism } from "./prism.js";
+import { panelSolid } from "./printpanels.js";
+import { faceFamilies } from "../face-families.js";
 import { spruesFor, SPRUE_GAP, SPRUE_MARGIN } from "./sprues.js";
 
 /** The `letter` of a plate of connectors. */
@@ -42,6 +44,22 @@ export function clipPlates(clips, bed, sprues = false) {
     for (const board of onBed(set, bed, sprues)) plates.push({ letter, ...board, oversize: !!board.oversize });
   }
   return plates;
+}
+
+/**
+ * Printed panels on beds, outside down: a set of plates for each number of
+ * sides, so triangles and pentagons can have a filament each, or all of them
+ * mixed.
+ * @param {{ panel: number }[]} panels
+ * @param {(part: object) => number} sidesOf
+ * @returns {{ letter: string, panels: true, group: number, items: object[], oversize: boolean }[]}
+ *   letter: what's on it, "triangles"; group: which set it's in, from 0
+ */
+export function panelPlates(panels, sidesOf, bed, together = false) {
+  const sets = together
+    ? [{ letter: "faces", parts: panels }]
+    : faceFamilies(panels.map((p) => ({ length: sidesOf(p) }))).map(({ label, indices }) => ({ letter: `${label}s`, parts: indices.map((i) => panels[i]) }));
+  return sets.flatMap(({ letter, parts }, group) => (parts.length ? onBed(parts, bed).map((board) => ({ letter, panels: true, group, ...board, oversize: !!board.oversize })) : []));
 }
 
 /**
@@ -115,24 +133,59 @@ export const looseWarning = (n) =>
 
 /** What to say about parts too big for the bed; null when they all fit. */
 export function bedWarning(plates) {
-  const n = plates.filter((p) => p.oversize).length;
+  const over = plates.filter((p) => p.oversize), n = over.length;
+  if (n && over.every((p) => p.panels)) return `${n} ${n === 1 ? "face is" : "faces are"} larger than the print bed: try a smaller Size, or a larger bed`;
   return n ? `${n} printed ${n === 1 ? "part is" : "parts are"} larger than the print bed` : null;
+}
+
+/** How long to work on panels before letting others have a turn, ms. */
+const SLICE_MS = 40;
+
+/** A printed panel, or the like, with its mesh. */
+const withSolid = (part, buildSolid) => {
+  const { solids, cuts } = panelSolid(part.body);
+  return { ...part, mesh: buildSolid(solids, cuts) };
+};
+
+/**
+ * The printed panels made solid, by part, for buildConnectors: in slices,
+ * since a globe has hundreds.
+ * @param {ReturnType<import('./index.js').buildSheet>} sheet
+ * @param {(solids: object[], cuts: object[]) => object} buildSolid
+ * @param {() => Promise<boolean>} pause  between slices; false to give up
+ * @returns {Promise<Map<object, object> | null>}  null when given up
+ */
+export async function panelMeshes(sheet, buildSolid, pause) {
+  const made = new Map();
+  let since = performance.now();
+  for (const part of sheet.parts.filter((p) => p.body)) {
+    if (performance.now() - since > SLICE_MS) {
+      if (!(await pause())) return null;
+      since = performance.now();
+    }
+    made.set(part, withSolid(part, buildSolid));
+  }
+  return made;
 }
 
 /**
  * Build each kind of connector's mesh, once, and hand it to every part of
- * that kind; and the grip test's, where its handles carry a connector's tab.
+ * that kind; the grip test's, where its handles carry a connector's tab; and
+ * the printed panels'.
  * Then join every plate that has sprues to them.
  * @param {ReturnType<import('./index.js').buildSheet>} sheet
  * @param {(solids: number[][][][], cuts: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} buildSolid
  *   from solid/csg.js, loaded
  * @param {(meshes: object[], solids: number[][][][]) => { positions: Float64Array, indices: Uint32Array }} [joinSolids]
  *   from there too
+ * @param {Map<object, object>} [panels]  from panelMeshes, if they're made already
  */
-export function buildConnectors(sheet, buildSolid, joinSolids) {
+export function buildConnectors(sheet, buildSolid, joinSolids, panels = new Map()) {
   const connectorKinds = sheet.connectorKinds.map((kind) => ({ ...kind, mesh: buildSolid(kind.solids, kind.cuts) }));
   const withMesh = (it) => (it.part.kind === "connector" ? { ...it, part: { ...it.part, mesh: connectorKinds[it.part.connector].mesh } } : it);
-  const solid = (it) => (it.part.solids ? { ...it, part: { ...it.part, mesh: buildSolid(it.part.solids, it.part.cuts) } } : it);
+  // Once for each: a panel is on a plate and in the model.
+  const panelMesh = (part) => panels.get(part) ?? panels.set(part, withSolid(part, buildSolid)).get(part);
+  const solid = (it) => (it.part.body ? { ...it, part: panelMesh(it.part) } : it.part.solids ? { ...it, part: { ...it.part, mesh: buildSolid(it.part.solids, it.part.cuts) } } : it);
   const placed = ({ mesh: { positions: P, indices }, tf }) => {
     const positions = new Float64Array(P.length);
     for (let k = 0; k < P.length; k += 3) positions.set([...apply(tf, [P[k], P[k + 1]]), P[k + 2]], k);
@@ -145,5 +198,6 @@ export function buildConnectors(sheet, buildSolid, joinSolids) {
     return { ...plate, mesh: joinSolids(made, [...flat, ...plate.sprue.solids]) };
   };
   const gripTest = sheet.gripTest && onSprue({ ...sheet.gripTest, items: sheet.gripTest.items.map(solid) });
-  return { ...sheet, connectorKinds, gripTest, plates: sheet.plates.map((p) => onSprue({ ...p, items: p.items.map(withMesh) })) };
+  return { ...sheet, connectorKinds, gripTest, plates: sheet.plates.map((p) => onSprue({ ...p, items: p.items.map(withMesh).map(solid) })),
+    ...(sheet.tests && { tests: sheet.tests.map((p) => ({ ...p, items: p.items.map(withMesh).map(solid) })), parts: sheet.parts.map((p) => panels.get(p) ?? p) }) };
 }

@@ -1,9 +1,8 @@
 /**
- * The Cut and Fold modes in the panel. It adds the Print / Cut / Fold switch
- * to the Build tab, swaps the
- * rows each mode doesn't use for its own, shows the cut parts put together
- * in the viewer, adds a Flat view of the boards, and lists each mode's files
- * in the Files tab.
+ * The Panels, Cut and Fold modes in the panel. It adds the Print / Panels /
+ * Cut / Fold switch to the Build tab, swaps the rows each mode doesn't use for
+ * its own, shows the parts put together in the viewer, adds a Flat view of the
+ * boards and plates, and lists each mode's files in the Files tab.
  *
  * This file is only the panel. The rows come from JOB_DEFS and everything
  * they make comes from src/production/, the same path the CLI runs. It
@@ -15,7 +14,7 @@
 
 import {
   produce, finishProduction, assemblyOf, listArtifacts, summarize, headline, normalizeJob, mergeJob, serializeJob,
-  settingsOf, settingApplies, settingNote, boardOf, printsClips, usesConnectors, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
+  settingsOf, settingApplies, settingNote, boardOf, printsClips, usesConnectors, waitsFor, panelTint, fmt, JOB_DEFS, PROCESSES, PROCESS_STOCK, BOARD_PROFILES, PRINT_BEDS,
 } from "./production/index.js";
 import { createFlatView } from "./flat-view.js";
 import { PRINT_KEYS } from "./schema.js";
@@ -117,7 +116,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
     prod = null;
     if (v === "print") viewer.setAltModel(null);
     changed(false);
-    // Print builds the shell, Cut and Fold the shape alone; the rebuild lays
+    // Print builds the shell, the others the shape alone; the rebuild lays
     // the parts out again through onResult.
     onProcessChange();
   });
@@ -145,22 +144,32 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
       !usesConnectors(m) && (m.clipsBy === "print" ? `printed ${fmt(Math.max(m.clipWidthMm, m.sheetMm))} mm` : "laser"),
     ].filter(Boolean).join(" · ");
   });
+  const defOf = (process, key) => JOB_DEFS[process].find((d) => d.key === key);
+  /** What the chosen option of a setting is called. */
+  const nameOf = (process, key) => defOf(process, key).options.find(([v]) => v === S.job[process][key])[1];
+  const fitOf = (process) => nameOf(process, "clearanceMm");
+  const joinCluster = cluster("Connectors", rowsIn("panels", "clips"), () => {
+    // The line is full with all of these on, so Width and an Auto size are left out.
+    const m = S.job.panels, play = m.tabPlayMm !== defOf("panels", "tabPlayMm").default && nameOf("panels", "tabPlayMm").toLowerCase();
+    return [m.clipSize !== "auto" && nameOf("panels", "clipSize"), ["fit", fitOf("panels"), play].filter(Boolean).join(" "), m.gripMm && "ridge"].filter(Boolean).join(" · ");
+  });
   const cutAdvanced = cluster("Advanced", rowsIn("cut", "advanced"), () => {
-    const m = S.job.cut, def = JOB_DEFS.cut.find((d) => d.key === "clearanceMm");
-    const fit = def.options.find(([v]) => v === m.clearanceMm)[1];
-    return `kerf ${fmt(m.kerfMm, 2)} · fit ${fit}${printsClips(m) ? ` · ${PRINT_BEDS[m.printBed].label.split(" /")[0]}` : ""}`;
+    const m = S.job.cut;
+    return `kerf ${fmt(m.kerfMm, 2)} · fit ${fitOf("cut")}${printsClips(m) ? ` · ${PRINT_BEDS[m.printBed].label.split(" /")[0]}` : ""}`;
   });
   // Sheet and Labels are half-width, so they share a row.
   const [cutSheet, ...cutMain] = rowsIn("cut", "main");
   const [cutBoard, cutLabels] = rowsIn("cut", "stock");
+  const [thick, ...panelMain] = rowsIn("panels", "main"), [bed, panelLabels] = rowsIn("panels", "stock");
   buildRow.root.after(
+    thick, panelLabels, ...panelMain, joinCluster.root, bed,
     cutSheet, cutLabels, ...cutMain, clipCluster.root, cutBoard,
     ...rowsIn("fold", "main"), ...rowsIn("fold", "stock"),
   );
   buildBody.append(cutAdvanced.root);
 
   // ── Viewport: Flat toggle, board tabs ──
-  const flatToggle = el("label", { className: "section-hud-toggle sheet-flat-toggle", title: "Show the boards laid out flat" });
+  const flatToggle = el("label", { className: "section-hud-toggle sheet-flat-toggle", title: "Show the boards and plates laid out flat" });
   const flatInput = el("input", { type: "checkbox" });
   flatToggle.append(flatInput, el("span", { textContent: "Flat" }));
   flatInput.addEventListener("change", () => {
@@ -208,10 +217,11 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
     }
     clipCluster.root.hidden = process !== "cut" || S.job.cut.join === "ties";
     cutAdvanced.root.hidden = process !== "cut";
+    joinCluster.root.hidden = process !== "panels";
     materialNote.textContent = PROCESS_STOCK[process] ?? "";
     materialNote.hidden = !sheetMode;
-    // Cut has no face to choose; a click there still finds the panel.
-    faceRow.hidden = process === "cut";
+    // Only Print and Fold have a face to choose; a click elsewhere still finds the panel.
+    faceRow.hidden = process === "cut" || process === "panels";
     faceLabel.textContent = process === "fold" ? "Net centres on" : "Rests on";
     faceHint.textContent = process === "fold" ? "Click a face on the model to centre the first net on it." : faceHintPrint;
     ui.showFace(process === "fold" ? rootFace() : null);
@@ -220,6 +230,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
     buildRow.sync();
     cutAdvanced.sync();
     clipCluster.sync();
+    joinCluster.sync();
   }
 
   function scheduleBuild() {
@@ -257,7 +268,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
     if (prod.connectors?.pending) {
       // The mesh library loads on demand; a newer build wins.
       const pending = prod;
-      finishProduction(pending).then((done) => {
+      finishProduction(pending, { stale: () => prod !== pending }).then((done) => {
         if (prod !== pending) return;
         prod = done;
         showAssembly();
@@ -284,7 +295,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
   /** Leave Flat and light the part up on the model. */
   function showPart(part) {
     const keys =
-      part.kind === "panel" ? [`p${part.panel}`]
+      part.kind === "panel" || part.kind === "corner" ? [`p${part.panel}`]
       : part.kind === "clip" ? [`j${part.joint}`]
       : part.kind === "net" ? part.panels.map((p) => `p${p}`)
       : part.kind === "connector" ? [`v${part.vertex}`]
@@ -315,7 +326,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
       for (const [a, b] of s.lines ?? []) linePts.push(...a, ...b);
       return {
         positions,
-        color: COLORS[s.tag] ?? COLORS.panel,
+        color: s.tag === "ppanel" ? parseInt(panelTint(s.group).slice(1), 16) : COLORS[s.tag] ?? COLORS.panel,
         opacity: s.tag === "tape" ? 0.8 : 1,
         key: s.panel != null ? `p${s.panel}` : s.joint != null ? `j${s.joint}` : s.vertex != null ? `v${s.vertex}` : null,
         faceId: s.panel != null ? panels.find((p) => p.id === s.panel)?.faces?.[0] ?? null : null,
@@ -329,6 +340,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
     const { process } = S.job;
     const m = settingsOf(S.job), board = boardOf(m).label;
     if (process === "fold") return `Thin stock on ${board}.`;
+    if (process === "panels") return `${fmt(m.sheetMm)} mm panels and their connectors, on ${board}.`;
     return `${fmt(m.sheetMm)} mm sheet on ${board}.${prod?.sheet?.plates?.length ? ` Clips print on ${PRINT_BEDS[m.printBed].label}.` : ""}`;
   }
 
@@ -341,7 +353,7 @@ export function mountSheetMode({ viewer, ui, getLast, download, saveProject, pri
     const files = prod?.ok
       ? listArtifacts(prod).map((f) => ({ ...f, run: () => (f.id === "project" ? saveProject(state, job, f.name) : download(f.bytes(), f.name, f.mime)) }))
       : [];
-    const note = prod?.connectors?.pending ? `Making the ${prod.sheet.connectorKinds.length ? "connectors" : "sprues"}… the print files and instructions follow in a moment.` : "";
+    const note = prod?.connectors?.pending ? `Making the ${waitsFor(prod)}… the print files and instructions follow in a moment.` : "";
     ui.setFiles({ intro: fileIntro(), files, note });
   }
 

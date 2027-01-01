@@ -12,10 +12,10 @@
  * file's own production block picks the process; flags override it and its
  * shape.
  *
- * Flags: --process=print|cut|fold, any state key (--base=cube --diameter=120),
+ * Flags: --process=print|panels|cut|fold, any state key (--base=cube --diameter=120),
  * any setting of the process (--sheet-mm=3 --join=sew --board=500x300),
  * --fix (take the app's offered fixes, such as a wider Border),
- * --split (print: two halves), --pictures (cut, fold: renders of the model),
+ * --split (print: two halves), --pictures (all but print: renders of the model),
  * --save=FILE (write the design back out as a project file).
  *
  * Exit codes: 0 done, 1 the design doesn't build, 2 usage.
