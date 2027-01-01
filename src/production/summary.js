@@ -22,6 +22,12 @@ export const sandAngle = ({ angles }) => `${span([angles[0], angles.at(-1)])}°`
 export function settingNote(prod, key) {
   if (!prod?.ok || !["cut", "panels"].includes(prod.process)) return "";
   if (key === "labels") return prod.process === "panels" && prod.sheet.stats.alike && prod.job.panels.labels ? "Not needed here: any panel fits any place for its shape." : "";
+  if (key === "raisedHoles") {
+    const { raisedMm, flatHoles } = prod.sheet.stats;
+    if (!prod.job.panels.raisedHoles) return "";
+    if (!raisedMm) return "No room for them on this shape: the holes stay flat.";
+    return `Collars ${span(raisedMm)} mm high${raisedMm[0] < raisedMm[1] ? ", lower beside sharp edges" : ""}.${flatHoles ? ` ${plural(flatHoles, "hole")} had no room for one.` : ""}`;
+  }
   if (key === "edges") {
     const { on, angles, addMm, gapMm, marked } = prod.sheet.stats.sanding;
     if (!gapMm) return "";
@@ -72,7 +78,7 @@ function panelLines(prod) {
   const size = ` (${kinds > 1 ? `${kinds} kinds, ` : ""}${m.clipSize === "auto" ? `${st.clipSize}, auto` : st.clipSize})`;
   return [
     `panels ${plural(st.panels, "face")} · ${panelJoins(st, size).join(" + ")} · ${plural(st.plates, "plate")} · ${fmt(m.sheetMm)} mm thick`,
-    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm · tabs ${m.tabs === "hidden" ? "hidden" : "right through"}${c?.pending ? " · making the parts…" : c?.error ? " · parts not made" : ""}`,
+    `edges ${fmt(st.dihedralDeg[0], 0)}–${fmt(st.dihedralDeg[1], 0)}° · shortest side ${fmt(st.smallestSideMm)} mm · tabs ${m.tabs === "hidden" ? "hidden" : "right through"}${st.raisedMm ? `, holes raised ${span(st.raisedMm)} mm` : ""}${c?.pending ? " · making the parts…" : c?.error ? " · parts not made" : ""}`,
   ];
 }
 
