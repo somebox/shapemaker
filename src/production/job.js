@@ -196,8 +196,10 @@ export function upgradeCut(cut) {
  * the same again.
  * @param {object} [panels]
  */
-const upgradePanels = (panels) =>
-  (panels && !("raisedHoles" in panels) && JOB_DEFS.panels.every(({ key }) => key === "raisedHoles" || key in panels) ? { ...panels, raisedHoles: false } : panels);
+function upgradePanels(panels) {
+  if (!panels || typeof panels !== "object" || "raisedHoles" in panels) return panels;
+  return JOB_DEFS.panels.every(({ key }) => key === "raisedHoles" || key in panels) ? { ...panels, raisedHoles: false } : panels;
+}
 
 /** What an older version's settings of a process are today. */
 const UPGRADES = { cut: upgradeCut, panels: upgradePanels };

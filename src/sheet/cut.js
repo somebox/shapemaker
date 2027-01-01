@@ -34,7 +34,7 @@ import { armBody, bodyIndex, panelBodies, panelClashes } from "./bodies.js";
 import { collarBodies, connectorAt, connectorBodies, connectorKinds, connectorSolids, needsSupports, slotRadii, sturdy, tabHandle, LEAN_MAX, LIPS, tabWidths } from "./connectors.js";
 import { chamferOf, chamferedOutline } from "./prism.js";
 import { strokeText, textWidth } from "./font.js";
-import { CLOSE_MOST, EASE_MM, JOINT_MM, TAB_PLAY, collarMost, marked, panelFaces, raisedLong, slotDepth } from "./printpanels.js";
+import { CLOSE_MOST, EASE_MM, JOINT_MM, TAB_PLAY, collarLead, collarMost, marked, panelFaces, raisedLong, slotDepth } from "./printpanels.js";
 
 const D2R = Math.PI / 180;
 
@@ -359,7 +359,7 @@ function cutWith(extracted, opts, size) {
     const tabsHere = tabsOn.get(panel.id) ?? [];
     holes.push(...tabsHere.map((x) => ({
       pts: view.flipPoly(x.slot), radii: slotRadii(x.shape, c / 2).reverse(),
-      ...(x.raise && { collar: { base: view.flipPoly(x.pad), top: view.flipPoly(x.rim), high: x.raise } }),
+      ...(x.raise && { collar: { base: view.flipPoly(x.pad), top: view.flipPoly(x.rim), high: x.raise, lead: collarLead(x.out - c / 2) } }),
     })));
     footprints.push(...tabsHere.map((x) => offsetPolygon(view.flipPoly(x.pad), bridge)));
 

@@ -312,6 +312,30 @@ describe("Raised holes", () => {
     }
   });
 
+  it("stay that thick where the hole's mouth is opened", async () => {
+    // The thinnest wall just under the collars' tops, as made.
+    const wall = (prod, kind) => Math.min(...[...prod.sheet.parts, ...prod.sheet.tests[0].items.map((i) => i.part)].filter((p) => p.kind === kind).flatMap(({ mesh, body }) => {
+      const m = solidOf(localTris(mesh));
+      const walls = [...new Set(body.collars.map((x) => x.high))].map((high) => {
+        const cut = m.slice(body.t + high - 0.002), rings = cut.toPolygons(), area = (r) => r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - y * r[(i + 1) % r.length][0], 0);
+        cut.delete();
+        const outer = rings.filter((r) => area(r) > 0);
+        return Math.min(...rings.filter((r) => area(r) < 0).flat().map(([x, y]) => Math.min(...outer.flatMap((ring) => ring.map(([a, b], i) => {
+          const [c, d] = ring[(i + 1) % ring.length], [u, v] = [c - a, d - b], k = Math.min(1, Math.max(0, ((x - a) * u + (y - b) * v) / (u * u + v * v)));
+          return Math.hypot(x - a - k * u, y - b - k * v);
+        })))));
+      });
+      m.delete();
+      return walls;
+    }));
+    for (const [state, panels] of [[{ base: "cube" }, { clipSize: "small" }], [{ base: "tetrahedron" }, {}], [{}, {}]]) {
+      for (const clearanceMm of [0, 0.2, 0.4]) {
+        const prod = await make(state, { ...panels, clearanceMm });
+        for (const kind of ["panel", "tile"]) { const mm = wall(prod, kind); assert.ok(mm > 0.79 && mm < 2, `${JSON.stringify(state)}, Fit ${clearanceMm}, ${kind}: ${mm}`); }
+      }
+    }
+  });
+
   it("cost no shape a joint, and no connector its freedom from supports", () => {
     const costs = ({ sheet: { stats: s } }) => [s.lockedPairs, s.weakPanels, s.glued, s.looseEdges, s.shortConnectors];
     for (const state of [{ base: "random" }, { base: "globe" }, { base: "rhombicenneaconta" }, { base: "cube", spike: 0.5, circumdiameterMm: 200 }, { base: "icosahedron", spike: 0.3, circumdiameterMm: 200 }]) {
@@ -353,6 +377,7 @@ describe("Raised holes", () => {
       assert.deepEqual(panels, { ...before, raisedHoles: false });
       assert.equal(serializeJob({ process: "panels", panels }).panels.raisedHoles, false, "and once saved again");
     }
+    for (const panels of ["garbage", 5, null, [1]]) assert.equal(normalizeJob({ process: "print", panels }).panels.raisedHoles, true, JSON.stringify(panels));
     // Settings that were never a whole design take today's default.
     assert.equal(normalizeJob({ process: "panels", panels: { sheetMm: 4 } }).panels.raisedHoles, true);
   });

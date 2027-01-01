@@ -44,6 +44,8 @@ export const PLAYS = Object.freeze([["Tighter", 0], ["Normal", 0.05], ["Looser",
 export const TAB_PLAY = 0.05;
 /** How far a pocket's mouth is opened, to lead the tab in, mm. */
 const LEAD = 0.2;
+/** What that leaves of a collar at least, two lines of a 0.4 mm nozzle, mm. */
+const COLLAR_WALL = 0.8;
 /** Numbers: how wide and how deep their strokes are, mm. */
 const STROKE = 0.6, RECESS = 0.4;
 /** Corners of openings, tabs and pockets are eased by this, mm. */
@@ -60,6 +62,9 @@ export function slotDepth(t, hidden) {
 /** The highest collar a hidden tab's hole gets, where the seams leave it room: its top is on a whole layer, or it would print half a one higher. */
 export const collarMost = (t, deep) => Math.floor((t + RAISED_DEEP - deep) / LAYER + 1e-6) * LAYER - t;
 
+/** How far the mouth of a hole is opened whose collar is `wall` thick at the top, mm. */
+export const collarLead = (wall) => Math.max(0, Math.min(LEAD, wall - COLLAR_WALL));
+
 /** How long a tab is whose hole goes `deep` into the panel and has a collar. */
 export const raisedLong = (deep, raise) => deep + raise - RAISED_GAP;
 
@@ -68,9 +73,10 @@ export const raisedLong = (deep, raise) => deep + raise - RAISED_GAP;
  * @typedef {{
  *   t: number, outer: number[][], inner: number[][],  its outside and inside faces
  *   openings: number[][][], pockets: number[][][], deep: number,
- *   collars: { slot: number[][], base: number[][], top: number[][], high: number }[],
+ *   collars: { slot: number[][], base: number[][], top: number[][], high: number, lead: number }[],
  *     what stands round some of the pockets on the inside: which one, its
- *     outline at the panel and at its top, and how high it is
+ *     outline at the panel and at its top, how high it is, and how far the
+ *     pocket's mouth is opened there
  *   strokes: number[][][],
  * }} PanelBody
  */
@@ -144,10 +150,11 @@ function through(ring, t) {
   return stack([atHeight(offsetPolygon(poly, RIM + 1), -1), atHeight(poly, RIM), atHeight(poly, t + 1)]);
 }
 
-/** A pocket from its mouth at height `top` down to `floor`, the mouth opened a little. */
-function pocket(ring, top, floor) {
+/** A pocket from its mouth at height `top` down to `floor`, the mouth opened by `lead`. */
+function pocket(ring, top, floor, lead = LEAD) {
   const poly = area(ring) < 0 ? ring.slice().reverse() : ring;
-  return stack([atHeight(poly, floor), atHeight(poly, top - LEAD), atHeight(offsetPolygon(poly, LEAD + 1), top + 1)]);
+  if (lead < 1e-6) return stack([atHeight(poly, floor), atHeight(poly, top + 1)]);
+  return stack([atHeight(poly, floor), atHeight(poly, top - lead), atHeight(offsetPolygon(poly, lead + 1), top + 1)]);
 }
 
 /** A collar on the inside face, one with the panel. */
@@ -161,12 +168,12 @@ function collarSolid({ base, top, high }, t) {
  * @param {PanelBody} body
  */
 export function panelSolid(body) {
-  const { t, deep, openings, pockets, collars, strokes } = body, above = new Map(collars.map(({ slot, high }) => [slot, high]));
+  const { t, deep, openings, pockets, collars, strokes } = body, above = new Map(collars.map((x) => [x.slot, x]));
   return {
     solids: [block(body), ...collars.map((x) => collarSolid(x, t))],
     cuts: [
       ...openings.map((h) => through(h, t)),
-      ...pockets.flatMap((h) => (deep < t ? [pocket(h, t + (above.get(h) ?? 0), t - deep)] : [through(h, t), pocket(h, t, t / 2)])),
+      ...pockets.flatMap((h) => (deep < t ? [pocket(h, t + (above.get(h)?.high ?? 0), t - deep, above.get(h)?.lead)] : [through(h, t), pocket(h, t, t / 2)])),
       ...(strokes.length ? [{ rings: strokeRings(strokes, STROKE), z0: t - RECESS, z1: t + 1 }] : []),
     ],
   };
@@ -220,7 +227,7 @@ export function fitTile({ t, deep, tab, tabLean, tabLong: long, tabRaise, w, tw 
       const b = bbox(slotAt(c)), put = (ring) => ring.map((q) => add(q, [x - (b.minX + b.maxX) / 2, 2 + row * (r + 0.5) - (b.minY + b.maxY) / 2]));
       const slot = put(slotAt(c)), round = put(across(shape.ring(-COLLAR)));
       pockets.push(slot);
-      if (tabRaise) collars.push({ slot, base: round, top: round, high: tabRaise });
+      if (tabRaise) collars.push({ slot, base: round, top: round, high: tabRaise, lead: collarLead(COLLAR - c / 2) });
     }
     strokes.push(...strokeText(String(Math.round(c * 10)), 4.5, [x, H - 5], [1, 0], [0, 1]));
   });

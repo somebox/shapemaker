@@ -227,10 +227,10 @@ export function connectorAt(vertex, corners, d, around = corners) {
     const pad = shape.ring(-d.lip).map(at);
     // Round a raised hole the shoulder is lower, by the collar that stands on it.
     const risen = most > 0 && collarOf(most, d.lip, (out) => shape.ring(-out).map(at), seams);
-    const collar = risen && !hangsOver({ lean, shape, long: d.longOf(risen.high) }) ? risen : null, raise = collar?.high ?? 0;
-    const rim = collar ? shape.ring(-collar.out).map(at) : pad, below = (q) => sub3(fromFaceFrame(f, ...q), mul3(f.normal, raise));
+    const collar = risen && !hangsOver({ lean, shape, long: d.longOf(risen.high) }) ? risen : null, raise = collar?.high ?? 0, out = collar?.out ?? d.lip;
+    const rim = collar ? shape.ring(-out).map(at) : pad, below = (q) => sub3(fromFaceFrame(f, ...q), mul3(f.normal, raise));
     return {
-      panel, k, center, mid, shape, slot: shape.ring(-d.c / 2).map(at), pad, rim, raise, long: d.longOf(raise), top: rim.map((q) => flat(below(q))), lean,
+      panel, k, center, mid, shape, slot: shape.ring(-d.c / 2).map(at), pad, rim, out, raise, long: d.longOf(raise), top: rim.map((q) => flat(below(q))), lean,
       far: len(off), corner: v, sides: [{ along: back, m: m0, trim: trims[0] }, { along: into, m: m1, trim: trims[1] }],
       // The tab's own axes, in local directions.
       c3: flat(below(center)),
