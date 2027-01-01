@@ -16,7 +16,7 @@
 import { triangulate as earcut } from "../../vendor/earcut/earcut.js";
 import { add, sub, mul, dot, len, unit, area, bbox, cutBy, insetEdges, isConvex, leftNormal, offsetPolygon, pointInPoly, roundCorners } from "./geom2.js";
 import { strokeRings } from "./prism.js";
-import { plainTab, slotRadii, tabHandle, LAYER_STEP, RIM } from "./connectors.js";
+import { plainTab, slotRadii, tabHandle, COLLAR, LAYER, LAYER_STEP, RIM } from "./connectors.js";
 import { strokeText } from "./font.js";
 
 /** Joints are sized as for a sheet this thick, whatever the panels are: thicker ones don't need a wider border. */
@@ -25,6 +25,10 @@ export const JOINT_MM = 2;
 const SKIN = 1, DEEPEST = 3;
 /** A hidden tab stops this short of its pocket's floor, mm. */
 const TIP_GAP = 0.2;
+/** With a collar round it on the inside, a hole is this deep in all, and its tab stops two layers short: one blob on the floor then holds nothing up. */
+const RAISED_DEEP = 4, RAISED_GAP = 0.4;
+/** How far a collar is sunk into its panel, to be one with it, mm. */
+const ROOT = 0.5;
 /**
  * Each panel stays this far back from the seam once printed, mm. It's the same
  * at every Fit: printed outlines come out true, on two printers whose slots
@@ -53,11 +57,20 @@ export function slotDepth(t, hidden) {
   return { deep, long: hidden ? deep - TIP_GAP : t };
 }
 
+/** The highest collar a hidden tab's hole gets, where the seams leave it room: its top is on a whole layer, or it would print half a one higher. */
+export const collarMost = (t, deep) => Math.floor((t + RAISED_DEEP - deep) / LAYER + 1e-6) * LAYER - t;
+
+/** How long a tab is whose hole goes `deep` into the panel and has a collar. */
+export const raisedLong = (deep, raise) => deep + raise - RAISED_GAP;
+
 /**
  * A panel as it's printed, for panelSolid.
  * @typedef {{
  *   t: number, outer: number[][], inner: number[][],  its outside and inside faces
  *   openings: number[][][], pockets: number[][][], deep: number,
+ *   collars: { slot: number[][], base: number[][], top: number[][], high: number }[],
+ *     what stands round some of the pockets on the inside: which one, its
+ *     outline at the panel and at its top, and how high it is
  *   strokes: number[][][],
  * }} PanelBody
  */
@@ -131,10 +144,16 @@ function through(ring, t) {
   return stack([atHeight(offsetPolygon(poly, RIM + 1), -1), atHeight(poly, RIM), atHeight(poly, t + 1)]);
 }
 
-/** A pocket from the inside face down, its mouth opened a little. */
-function pocket(ring, t, deep) {
+/** A pocket from its mouth at height `top` down to `floor`, the mouth opened a little. */
+function pocket(ring, top, floor) {
   const poly = area(ring) < 0 ? ring.slice().reverse() : ring;
-  return stack([atHeight(poly, t - deep), atHeight(poly, t - LEAD), atHeight(offsetPolygon(poly, LEAD + 1), t + 1)]);
+  return stack([atHeight(poly, floor), atHeight(poly, top - LEAD), atHeight(offsetPolygon(poly, LEAD + 1), top + 1)]);
+}
+
+/** A collar on the inside face, one with the panel. */
+function collarSolid({ base, top, high }, t) {
+  const [low, rim] = area(base) < 0 ? [base, top].map((ring) => ring.slice().reverse()) : [base, top];
+  return stack([atHeight(low, t - ROOT), atHeight(low, t), atHeight(rim, t + high)]);
 }
 
 /**
@@ -142,12 +161,12 @@ function pocket(ring, t, deep) {
  * @param {PanelBody} body
  */
 export function panelSolid(body) {
-  const { t, deep, openings, pockets, strokes } = body;
+  const { t, deep, openings, pockets, collars, strokes } = body, above = new Map(collars.map(({ slot, high }) => [slot, high]));
   return {
-    solids: [block(body)],
+    solids: [block(body), ...collars.map((x) => collarSolid(x, t))],
     cuts: [
       ...openings.map((h) => through(h, t)),
-      ...pockets.flatMap((h) => (deep < t ? [pocket(h, t, deep)] : [through(h, t), pocket(h, t, t / 2)])),
+      ...pockets.flatMap((h) => (deep < t ? [pocket(h, t + (above.get(h) ?? 0), t - deep)] : [through(h, t), pocket(h, t, t / 2)])),
       ...(strokes.length ? [{ rings: strokeRings(strokes, STROKE), z0: t - RECESS, z1: t + 1 }] : []),
     ],
   };
@@ -183,23 +202,25 @@ export const RIDGE_MM = 0.2;
  * What to try the fit with: a tile with a slot for each step, marked in
  * tenths, once for a smooth tab and once for a ridged one, and a handle with
  * each of those, marked with as many notches as its row has strokes.
- * The handles' tabs lean as the connectors' do and are as much smaller, so what
- * fits here fits there.
- * @param {{ t: number, deep: number, long: number, tab: import('./connectors.js').TabShape | null, tabLean: number, w: number, tw: number }} dims
+ * The handles' tabs lean as the connectors' do and are as much smaller, and the
+ * slots have the collars that most of the panels' do, so what fits here fits there.
+ * @param {{ t: number, deep: number, tab: import('./connectors.js').TabShape | null, tabLean: number, tabLong: number, tabRaise: number, w: number, tw: number }} dims
  * @param {(long: number, high: number) => number[][]} teethAt  toothProfile, from cut.js
  */
-export function fitTile({ t, deep, long, tab, tabLean, w, tw }, teethAt) {
+export function fitTile({ t, deep, tab, tabLean, tabLong: long, tabRaise, w, tw }, teethAt) {
   const shape = tab ?? plainTab(w, tw);
   // Lying across the tile, its high side down.
-  const slotAt = (c) => roundCorners(shape.ring(-c / 2), slotRadii(shape, c / 2)).map(([x, y]) => [-y, x]);
+  const across = (ring) => ring.map(([x, y]) => [-y, x]), slotAt = (c) => across(roundCorners(shape.ring(-c / 2), slotRadii(shape, c / 2)));
   const pitch = Math.max(12, shape.wide + 6), row = shape.deep + 6, left = 8;
   const W = left + pitch * FITS.length + 2, H = 2 * row + 10;
-  const strokes = [], pockets = [];
+  const strokes = [], pockets = [], collars = [];
   FITS.forEach((c, i) => {
     const x = left + pitch * (i + 0.5);
     for (const r of [0, 1]) {
-      const b = bbox(slotAt(c));
-      pockets.push(slotAt(c).map((q) => add(q, [x - (b.minX + b.maxX) / 2, 2 + row * (r + 0.5) - (b.minY + b.maxY) / 2])));
+      const b = bbox(slotAt(c)), put = (ring) => ring.map((q) => add(q, [x - (b.minX + b.maxX) / 2, 2 + row * (r + 0.5) - (b.minY + b.maxY) / 2]));
+      const slot = put(slotAt(c)), round = put(across(shape.ring(-COLLAR)));
+      pockets.push(slot);
+      if (tabRaise) collars.push({ slot, base: round, top: round, high: tabRaise });
     }
     strokes.push(...strokeText(String(Math.round(c * 10)), 4.5, [x, H - 5], [1, 0], [0, 1]));
   });
@@ -212,7 +233,7 @@ export function fitTile({ t, deep, long, tab, tabLean, w, tw }, teethAt) {
   const tile = {
     name: "fit tile", kind: "tile", print: true,
     paths: [{ layer: "cut", closed: true, pts: outline }, ...marked(pockets, strokes)],
-    body: { t, outer: outline, inner: outline, openings: [], pockets, deep, strokes },
+    body: { t, outer: outline, inner: outline, openings: [], pockets, collars, deep, strokes },
   };
   const handles = [0, RIDGE_MM].map((high, i) => {
     const { outline: pts, solids, cuts } = tabHandle(shape, { long, tw, teeth: teethAt(long, high), notches: i + 1, lean: tabLean, play: TAB_PLAY });
@@ -246,13 +267,13 @@ export function cornerPanels(con, partOf) {
     const ways = [...sides.map(({ along }) => [flip(along), far]), [unit(flip(mid)), far + BESIDE]];
     const trim = (poly) => (isConvex(poly) ? ways.reduce((left, [way, d]) => cutBy(left, add(from, mul(way, d)), mul(way, -1)), poly) : poly);
     const outer = trim(body.outer), inner = trim(body.inner), c = flip(center);
-    const pockets = body.pockets.filter((p) => pointInPoly(c, p));
+    const pockets = body.pockets.filter((p) => pointInPoly(c, p)), collars = body.collars.filter((x) => pockets.includes(x.slot));
     const room = insetEdges(inner, inner.map(() => 1));
     const strokes = grouped(body.strokes).filter((g) => g.flat().every((q) => pointInPoly(q, room))).flat();
     return {
       name: `corner of ${name}`, kind: "corner", panel: panel.id, print: true,
       paths: [{ layer: "cut", closed: true, pts: outer }, ...marked(pockets, strokes)],
-      body: { ...body, outer, inner, openings: [], pockets, strokes },
+      body: { ...body, outer, inner, openings: [], pockets, collars, strokes },
     };
   });
 }

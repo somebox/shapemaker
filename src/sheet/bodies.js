@@ -76,10 +76,11 @@ export function panelBodies({ outline, frame, top = null }, t, up = 0) {
  * through the other on the way, neither can be the second one in.
  * @param {{ panel: object, outline: number[][], top?: number[][] | null }[]} cut
  *   outlines as cut, in each panel's frame
+ * @param {(panel: object) => number} [longOn]  how long the tabs on a panel are
  */
-export function panelClashes(cut, t, long = t) {
-  const bodies = (up) => cut.map(({ panel, outline, top }) => (outline.length ? panelBodies({ outline, top, frame: panel.frame }, t, up) : []));
-  const still = bodies(0), lifted = bodies(long);
+export function panelClashes(cut, t, longOn = () => t) {
+  const bodies = (upOf) => cut.map(({ panel, outline, top }) => (outline.length ? panelBodies({ outline, top, frame: panel.frame }, t, upOf(panel)) : []));
+  const still = bodies(() => 0), lifted = bodies(longOn);
   const index = bodyIndex();
   still.forEach((list, i) => list.forEach((body) => index.add(Object.assign(body, { owner: i }))));
   const hit = (list, i, eps) => new Set(list.flatMap((body) => index.near(body).filter((o) => o.owner !== i && bodiesOverlap(body, o, eps)).map((o) => o.owner)));
@@ -125,8 +126,8 @@ export function bodyIndex(cell = 25) {
   };
 }
 
-/** Do two bodies overlap by more than `eps` mm? Separating axis test. */
-function bodiesOverlap(a, b, eps = 0.01) {
+/** Do two bodies overlap by more than `eps` mm, or if that's negative, come closer than it? Separating axis test. */
+export function bodiesOverlap(a, b, eps = 0.01) {
   if (Math.hypot(...sub3(a.c, b.c)) >= a.r + b.r) return false;
   const apart = (n) => {
     const l = Math.hypot(...n);
