@@ -17,7 +17,7 @@ onward every release gets a full entry here, and breaking changes to the
   edges. Nothing changes on the outside. Not printed yet.
   - Faces and connectors made with it don't go with ones made without. Their
     files have `raised` in their names, and a design saved before opens with it
-    off, so its parts stay the same.
+    off, so that new parts go with the ones already printed.
 
 ### Changed
 
@@ -27,10 +27,13 @@ onward every release gets a full entry here, and breaking changes to the
   `…_pentagons_fit1.stl`.
 - **Panels: the fit tile's tabs are the size of the connectors'**, with Play on
   Normal, so the slot that fits is the Fit to set. A tile printed before this
-  reads one step too high. Connectors already printed still fit faces made with
-  Raised holes off.
+  reads one step too high.
 - Panels: seams close more tightly. Printed faces are designed to sit about
-  0.1 mm apart, where the default Fit left 0.19.
+  0.1 mm apart, where the default Fit left 0.19, so they come out about 0.1 mm
+  wider than in 0.20.
+- Panels already printed from 0.20 go with new parts made with Raised holes off.
+  Connectors are the same as before, and so are the slots in the faces. Only the
+  faces' edges have moved.
 
 ## [0.20.0] — Unreleased
 

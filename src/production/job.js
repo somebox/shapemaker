@@ -192,8 +192,8 @@ export function upgradeCut(cut) {
 
 /**
  * Panels settings from before 0.22, which had no raised holes: a design saved
- * then has every other setting written out, and parts printed from it need
- * the same again.
+ * then has every other setting written out, and new parts for it have to go
+ * with the ones already printed.
  * @param {object} [panels]
  */
 function upgradePanels(panels) {
