@@ -265,11 +265,12 @@ function clipEdges({ sheet: { parts } }) {
 }
 
 const ALONE = "and print the connector again by itself: the panels still fit it";
-/** What to change after the corner test, by what Play is: Play first, as it spares the panels, then Fit. */
+const PANELS = "and print the test's panels again: they still go on the same connector";
+/** What to change after the corner test, by what Play is: Play first, as it spares the panels, then Fit, which spares the connector. */
 const PLAY_ADVICE = Object.freeze({
-  Tighter: `If they need force, set Play, beside Fit, back to Normal ${ALONE}. If they sit loosely, take the next Fit down and print it all again.`,
+  Tighter: `If they need force, set Play, beside Fit, back to Normal ${ALONE}. If they sit loosely, take the next Fit down ${PANELS}.`,
   Normal: `If they need force, set Play, beside Fit, to Looser ${ALONE}. If they sit loosely, set it to Tighter in the same way.`,
-  Looser: `If they still need force, take the next Fit up and print it all again. If they sit loosely, set Play, beside Fit, back to Normal ${ALONE}.`,
+  Looser: `If they still need force, take the next Fit up ${PANELS}. If they sit loosely, set Play, beside Fit, back to Normal ${ALONE}.`,
 });
 
 /** The same for Panels. */

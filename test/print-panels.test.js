@@ -242,7 +242,7 @@ describe("printed panels", () => {
 });
 
 describe("Fit", () => {
-  const FIT = [0.1, 0.2, 0.4], made = [];
+  const FIT = [0, 0.1, 0.2, 0.4], made = [];
   before(async () => { for (const clearanceMm of FIT) made.push(await make({}, { clearanceMm })); });
 
   it("changes the slots alone, so faces from two printers go in one model", () => {
@@ -251,9 +251,10 @@ describe("Fit", () => {
     const slots = (prod) => prod.sheet.parts.filter((p) => p.kind === "panel").flatMap((p) => p.body.pockets), first = slots(made[0]);
     // One in each corner of each panel, so two for every edge.
     assert.equal(first.length, 2 * made[0].sheet.extracted.joints.length);
-    for (const i of [1, 2]) {
+    for (const i of [1, 2, 3]) {
       assert.deepEqual(faces(made[i]), faces(made[0]));
-      assert.ok(bytes(i, "connectors").equals(bytes(0, "connectors")));
+      // The tile has a slot for every Fit, so it doesn't change either.
+      for (const id of ["connectors", "fit-tile"]) assert.ok(bytes(i, id).equals(bytes(0, id)), `${id} at Fit ${FIT[i]}`);
       // Each straight side of a slot moves out by half of what Fit adds. The files' own bytes would
       // differ whatever the slots did, as the name in them has Fit in it.
       slots(made[i]).forEach((ring, k) => first[k].forEach(([x, y], n) => {
@@ -267,8 +268,7 @@ describe("Fit", () => {
 
   it("is in the names of the files that depend on it, and no others", () => {
     const names = (prod) => listArtifacts(prod).map((f) => f.name.split("3mm_")[1]).filter(Boolean);
-    assert.deepEqual(names(made[0]), ["fit-tile.stl", "corner-test_fit1.stl", "triangles_fit1.stl", "pentagons_fit1.stl", "connectors.stl", "instructions.md"]);
-    assert.ok(names(made[2]).includes("pentagons_fit4.stl"));
+    [0, 1, 2, 4].forEach((n, i) => assert.deepEqual(names(made[i]), ["fit-tile.stl", `corner-test_fit${n}.stl`, `triangles_fit${n}.stl`, `pentagons_fit${n}.stl`, "connectors.stl", "instructions.md"]));
   });
 });
 
@@ -320,8 +320,8 @@ describe("Play", () => {
   it("is what the instructions say to change first", () => {
     const steps = (name) => listArtifacts(made.get(name)).at(-1).bytes();
     assert.match(steps("Normal"), /tabs are the same size.*If they need force, set Play, beside Fit, to Looser.*set it to Tighter/s);
-    assert.match(steps("Looser"), /tabs are a step looser while Play is Looser.*If they still need force, take the next Fit up.*back to Normal/s);
-    assert.match(steps("Tighter"), /tabs are a step tighter while Play is Tighter.*If they need force, set Play, beside Fit, back to Normal.*next Fit down/s);
+    assert.match(steps("Looser"), /tabs are a step looser while Play is Looser.*If they still need force, take the next Fit up and print the test's panels again.*back to Normal/s);
+    assert.match(steps("Tighter"), /tabs are a step tighter while Play is Tighter.*If they need force, set Play, beside Fit, back to Normal.*next Fit down and print the test's panels again/s);
   });
 
   it("is a setting of Panels alone", () => {
