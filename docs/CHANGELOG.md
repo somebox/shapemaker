@@ -16,6 +16,8 @@ onward every release gets a full entry here, and breaking changes to the
   0.1 mm of room in the slot instead of 0.3. Only the connectors change, so
   faces already printed still fit. A test connector this size snapped in well on
   a Bambu A1 mini at Fit 2, where Normal was loose. Normal is still the default.
+- Panels: files of connectors, loose clips and the corner test say which Play
+  they are when it isn't Normal, as in `…_connectors_tightest.stl`.
 
 ## [0.22.0] — Unreleased
 

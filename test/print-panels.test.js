@@ -462,6 +462,15 @@ describe("Play", () => {
     assert.match(steps("Tightest"), /tabs are two steps tighter while Play is Tightest.*If they need force, set Play, beside Fit, back to Tighter.*next Fit down and print the test's panels again/s);
   });
 
+  it("is in the names of the files that depend on it, unless it's Normal", () => {
+    const names = (prod) => listArtifacts(prod).map((f) => f.name.split("3mm_raised_")[1]).filter(Boolean);
+    for (const [name, at] of [["Tightest", "_tightest"], ["Tighter", "_tighter"], ["Normal", ""], ["Looser", "_looser"]]) {
+      assert.deepEqual(names(made.get(name)), ["fit-tile.stl", `corner-test_fit2${at}.stl`, "triangles_fit2.stl", "pentagons_fit2.stl", `connectors${at}.stl`]);
+    }
+    const clips = names(plan({ base: "random", circumdiameterMm: 200 }, { tabPlayMm: -0.05 })).filter((name) => name.startsWith("clips"));
+    assert.ok(clips.length > 0 && clips.every((name) => /^clips[A-Z]+(-\d+)?_tightest\.stl$/.test(name)), clips.join());
+  });
+
   it("is a setting of Panels alone", () => {
     for (const process of ["cut", "fold"]) assert.ok(!JOB_DEFS[process].some((d) => d.key === "tabPlayMm"), process);
   });
