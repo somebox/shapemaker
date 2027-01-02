@@ -411,7 +411,7 @@ describe("Play", () => {
   it("changes the connectors and nothing else", () => {
     const bytes = (prod, id) => Buffer.from(listArtifacts(prod).find((f) => f.id === id).bytes());
     const normal = made.get("Normal");
-    for (const name of ["Tighter", "Looser"]) {
+    for (const name of ["Tightest", "Tighter", "Looser"]) {
       for (const id of ["fit-tile", "triangles", "pentagons"]) assert.ok(bytes(made.get(name), id).equals(bytes(normal, id)), `${name}: ${id}`);
       for (const id of ["corner-test", "connectors"]) assert.ok(!bytes(made.get(name), id).equals(bytes(normal, id)), `${name}: ${id}`);
     }
@@ -420,7 +420,7 @@ describe("Play", () => {
       m.delete();
       return v;
     });
-    assert.ok(volumes[0] > volumes[1] && volumes[1] > volumes[2], volumes.join());
+    assert.ok(volumes.every((v, i) => !i || volumes[i - 1] > v), volumes.join());
   });
 
   it("lets the walls be further out of true with each step", () => {
@@ -437,9 +437,14 @@ describe("Play", () => {
   });
 
   it("goes together at either end of Fit", async () => {
-    for (const [clearanceMm, tabPlayMm] of [[0, 0], [0.4, 0.1]]) {
+    for (const [clearanceMm, tabPlayMm] of [[0, 0], [0.1, -0.05], [0.4, 0.1]]) {
       assert.deepEqual(clashes(await make({}, { clearanceMm, tabPlayMm })), [], `Fit ${clearanceMm}, Play ${tabPlayMm}`);
     }
+  });
+
+  it("presses on the slots only when both are as tight as they go", async () => {
+    const pairs = clashes(await make({}, { clearanceMm: 0, tabPlayMm: -0.05 }));
+    assert.ok(pairs.length > 0 && pairs.every((p) => /panel/.test(JSON.stringify(p)) && /connector/.test(JSON.stringify(p))), JSON.stringify(pairs.slice(0, 3)));
   });
 
   it("makes loose clips to match", () => {
@@ -451,9 +456,10 @@ describe("Play", () => {
 
   it("is what the instructions say to change first", () => {
     const steps = (name) => listArtifacts(made.get(name)).at(-1).bytes();
-    assert.match(steps("Normal"), /tabs are the same size.*If they need force, set Play, beside Fit, to Looser.*set it to Tighter/s);
+    assert.match(steps("Normal"), /tabs are the same size.*If they need force, set Play, beside Fit, to Looser.*set it to Tighter, then Tightest/s);
     assert.match(steps("Looser"), /tabs are a step looser while Play is Looser.*If they still need force, take the next Fit up and print the test's panels again.*back to Normal/s);
-    assert.match(steps("Tighter"), /tabs are a step tighter while Play is Tighter.*If they need force, set Play, beside Fit, back to Normal.*next Fit down and print the test's panels again/s);
+    assert.match(steps("Tighter"), /tabs are a step tighter while Play is Tighter.*If they need force, set Play, beside Fit, back to Normal.*set it to Tightest in the same way/s);
+    assert.match(steps("Tightest"), /tabs are two steps tighter while Play is Tightest.*If they need force, set Play, beside Fit, back to Tighter.*next Fit down and print the test's panels again/s);
   });
 
   it("is a setting of Panels alone", () => {

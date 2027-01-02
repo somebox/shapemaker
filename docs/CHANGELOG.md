@@ -7,6 +7,16 @@ surface is still moving, and git history is the detailed record. From **1.0**
 onward every release gets a full entry here, and breaking changes to the
 [project format](PROJECT_FORMAT.md) get a migration note.
 
+## [0.24.0] — Unreleased
+
+### Added
+
+- **Panels: Play has a fourth step, Tightest**, for joints that are loose at
+  Tighter. Its tabs are 0.2 mm wider than Normal's, which at Fit 2 leaves
+  0.1 mm of room in the slot instead of 0.3. Only the connectors change, so
+  faces already printed still fit. A test connector this size snapped in well on
+  a Bambu A1 mini at Fit 2, where Normal was loose. Normal is still the default.
+
 ## [0.22.0] — Unreleased
 
 ### Added
@@ -14,7 +24,7 @@ onward every release gets a full entry here, and breaking changes to the
 - **Panels: Raised holes**, on by default with Hidden tabs. Each hole gets a
   collar on the face's inside and the connectors' tabs are longer, so a 3 mm
   face holds its tab over 2.9 mm instead of 1.1. Collars are lower beside sharp
-  edges. Nothing changes on the outside. Not printed yet.
+  edges. Nothing changes on the outside. Only test pieces have been printed.
   - Faces and connectors made with it don't go with ones made without. Their
     files have `raised` in their names, and a design saved before opens with it
     off, so that new parts go with the ones already printed.

@@ -270,8 +270,9 @@ const ALONE = "and print the connector again by itself: the panels still fit it"
 const PANELS = "and print the test's panels again: they still go on the same connector";
 /** What to change after the corner test, by what Play is: Play first, as it spares the panels, then Fit, which spares the connector. */
 const PLAY_ADVICE = Object.freeze({
-  Tighter: `If they need force, set Play, beside Fit, back to Normal ${ALONE}. If they sit loosely, take the next Fit down ${PANELS}.`,
-  Normal: `If they need force, set Play, beside Fit, to Looser ${ALONE}. If they sit loosely, set it to Tighter in the same way.`,
+  Tightest: `If they need force, set Play, beside Fit, back to Tighter ${ALONE}. If they sit loosely, take the next Fit down ${PANELS}.`,
+  Tighter: `If they need force, set Play, beside Fit, back to Normal ${ALONE}. If they sit loosely, set it to Tightest in the same way.`,
+  Normal: `If they need force, set Play, beside Fit, to Looser ${ALONE}. If they sit loosely, set it to Tighter, then Tightest, in the same way.`,
   Looser: `If they still need force, take the next Fit up ${PANELS}. If they sit loosely, set Play, beside Fit, back to Normal ${ALONE}.`,
 });
 
@@ -280,7 +281,7 @@ function panelNotes(prod) {
   const m = prod.job.panels, { stats, connectorKinds, plates, tests } = prod.sheet;
   const corner = tests.some((x) => x.id === "corner-test"), hangs = connectorKinds.some((k) => k.hangs);
   const [play] = PLAYS.find(([, mm]) => mm === m.tabPlayMm);
-  const notes = [`Print the fit tile and its two tabs on the printer you'll use for the faces, in the same filament: the slot that fits differs from one to another. They are separate parts in one file: if the connectors will be made on another printer or in another filament, split them in the slicer and print the tabs as the connectors will be. Try the tab with one notch in the row marked with one line, and the one with two, which has a ridge, in the row marked with two. Set Fit, under Connectors, to the slot that takes a tab snugly by hand; the connectors' own tabs are ${play === "Normal" ? "the same size" : `a step ${play.toLowerCase()} while Play is ${play}`}. If the ridged one holds better, set Grip to Ridge and Fit to its slot, which may be a wider one.`];
+  const notes = [`Print the fit tile and its two tabs on the printer you'll use for the faces, in the same filament: the slot that fits differs from one to another. They are separate parts in one file: if the connectors will be made on another printer or in another filament, split them in the slicer and print the tabs as the connectors will be. Try the tab with one notch in the row marked with one line, and the one with two, which has a ridge, in the row marked with two. Set Fit, under Connectors, to the slot that takes a tab snugly by hand; the connectors' own tabs are ${play === "Normal" ? "the same size" : `${play === "Tightest" ? "two steps tighter" : `a step ${play.toLowerCase()}`} while Play is ${play}`}. If the ridged one holds better, set Grip to Ridge and Fit to its slot, which may be a wider one.`];
   if (corner) notes.push(`Then print the corner test, which uses that Fit, and push its panels onto the connector. They should go home by hand, the seams close on the outside but for a fine groove, and the ends of the pieces line up. ${PLAY_ADVICE[play]} If the panels' edges meet before they're home, or seams stay open, look for a squashed first layer or blobs along the edges, or a tab that doesn't go all the way in: Fit doesn't move the edges.`);
   if (stats.raisedMm) notes.push("The holes have collars round them on the inside, and the connectors' tabs are longer to match. Only files with \"raised\" in their names go together: parts made with Raised holes off, or in a version without it, don't fit these. To add to a model printed like that, turn Raised holes off.");
   notes.push("Faces from two printers or filaments go in one model: make each lot at the Fit its own tile gives, which is in the names of the faces' files. The connectors are the same at every Fit, so if only one lot is loose or tight, change its Fit and leave Play.");
