@@ -36,11 +36,12 @@ const ROOT = 0.5;
  */
 const SEAM_GAP = 0.05;
 /**
- * How much smaller all round than its shape a connector's tab is, mm. The fit
- * tile's are always Normal's, so the slot one is snug in there is the Fit to
- * set. Each step is one of Fit's, and changes the connectors alone.
+ * How much smaller all round than its shape a connector's tab is, mm; larger
+ * when negative. The fit tile's are always Normal's, so the slot one is snug
+ * in there is the Fit to set. Each step is one of Fit's, and changes the
+ * connectors alone.
  */
-export const PLAYS = Object.freeze([["Tighter", 0], ["Normal", 0.05], ["Looser", 0.1]]);
+export const PLAYS = Object.freeze([["Tightest", -0.05], ["Tighter", 0], ["Normal", 0.05], ["Looser", 0.1]]);
 export const TAB_PLAY = 0.05;
 /** How far a pocket's mouth is opened, to lead the tab in, mm. */
 const LEAD = 0.2;

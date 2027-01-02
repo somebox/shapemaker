@@ -118,7 +118,7 @@ const CLIP_SIZES = Object.freeze({
  *     at each vertex, with a tab for every panel there (connectors.js)
  *   clipWidthMm?: number,  printed clips only; laser clips are the sheet's thickness
  *   clearanceMm?: number,
- *   tabPlayMm?: number,  printed panels only: how much smaller all round than their shape the connectors' tabs are
+ *   tabPlayMm?: number,  printed panels only: how much smaller all round than their shape the connectors' tabs are, larger when negative
  *   kerfMm?: number,
  *   gripMm?: number,  how far the teeth on a clip's tabs stand out; 0 for none
  *   tieHoleMm?: number,
